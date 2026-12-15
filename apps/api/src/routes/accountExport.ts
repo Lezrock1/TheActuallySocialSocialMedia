@@ -45,6 +45,7 @@ async function collectExport(userId: string) {
         id: true, email: true, username: true, displayName: true, bio: true,
         avatarKey: true, translationLanguage: true, createdAt: true,
         hiddenExternalPlatforms: true, ...feedPreferencesSelect,
+        forYouUsage: { select: { dayStart: true, usedMs: true } },
       },
     }),
     prisma.post.findMany({
@@ -124,12 +125,12 @@ async function collectExport(userId: string) {
   ]);
 
   const { feedMode, filterFeedByMode, showShorts, suggestionsEnabled, suggestionFeedback,
-    suggestionRevision: _revision, hiddenExternalPlatforms, ...profile } = user;
+    forYouDiscoveryPlatforms, forYouDailyMinutes, forYouUsage, suggestionRevision: _revision, hiddenExternalPlatforms, ...profile } = user;
   return {
     "profile.json": profile,
     "feed.json": {
       feedMode, filterFeedByMode, showShorts, suggestionsEnabled, suggestionFeedback,
-      hiddenExternalPlatforms, externalFollowing,
+      forYouDiscoveryPlatforms, forYouDailyMinutes, forYouUsage, hiddenExternalPlatforms, externalFollowing,
     },
     "posts.json": posts.map((post) => ({
       id: post.id, text: post.text, imageKey: post.imageKey, mediaType: post.mediaType,

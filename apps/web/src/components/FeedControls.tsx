@@ -1,12 +1,13 @@
 import { useId, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FEED_MODES } from "@app/shared";
+import { FEED_MODES, FOR_YOU_DISCOVERY_PLATFORMS, FOR_YOU_MAX_MINUTES, FOR_YOU_MIN_MINUTES } from "@app/shared";
 import type { FeedMode, FeedPreferences } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { useFeedPreferences } from "../lib/feedPreferences.js";
 import AppDialog from "./AppDialog.js";
 import FeedSourceSettings from "./FeedSourceSettings.js";
 import PreferenceSwitch from "./PreferenceSwitch.js";
+import { PLATFORM_META } from "../lib/platforms.js";
 
 const MODES: Record<FeedMode, { title: string; description: string }> = {
   classic: { title: "Classic", description: "All formats" },
@@ -14,12 +15,13 @@ const MODES: Record<FeedMode, { title: string; description: string }> = {
   entertainment: { title: "Entertainment", description: "Photos & video" },
 };
 
-type PreferencePatch = Partial<Pick<FeedPreferences, "feedMode" | "filterFeedByMode" | "showShorts" | "suggestionsEnabled">>;
+type PreferencePatch = Partial<Pick<FeedPreferences, "feedMode" | "filterFeedByMode" | "showShorts" | "suggestionsEnabled" | "forYouDiscoveryPlatforms" | "forYouDailyMinutes">>;
 
 export default function FeedControls({ userId, onFeedChanged }: { userId: string; onFeedChanged: () => void }) {
   const client = useQueryClient();
   const preferences = useFeedPreferences(userId);
   const titleId = useId();
+  const limitId = useId();
   const [resetOpen, setResetOpen] = useState(false);
   const preferenceKey = ["feed-preferences", userId];
   const save = useMutation({
@@ -68,6 +70,32 @@ export default function FeedControls({ userId, onFeedChanged }: { userId: string
         <PreferenceSwitch label="For You suggestions" checked={draft.suggestionsEnabled} disabled={save.isPending}
           onChange={(suggestionsEnabled) => save.mutate({ suggestionsEnabled })} />
       </div>
+      {draft.suggestionsEnabled && (
+        <section className="mt-4">
+          <h3 className="text-sm font-semibold">For You</h3>
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor={limitId} className="text-sm">Daily time limit</label>
+            <select id={limitId} className="min-h-11 rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900"
+              value={draft.forYouDailyMinutes ?? 10} disabled={save.isPending}
+              onChange={(event) => save.mutate({ forYouDailyMinutes: Number(event.target.value) })}>
+              {Array.from({ length: FOR_YOU_MAX_MINUTES - FOR_YOU_MIN_MINUTES + 1 }, (_, index) => {
+                const minutes = FOR_YOU_MIN_MINUTES + index;
+                return <option key={minutes} value={minutes}>{minutes} min</option>;
+              })}
+            </select>
+          </div>
+          <details className="mt-2 rounded-xl border border-gray-200 px-3">
+            <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">Discover beyond Friends</summary>
+            {FOR_YOU_DISCOVERY_PLATFORMS.map((platform) => {
+              const enabled = draft.forYouDiscoveryPlatforms ?? [];
+              return <PreferenceSwitch key={platform} label={PLATFORM_META[platform].label}
+                checked={enabled.includes(platform)} disabled={save.isPending}
+                onChange={(checked) => save.mutate({ forYouDiscoveryPlatforms: checked
+                  ? [...enabled, platform] : enabled.filter((candidate) => candidate !== platform) })} />;
+            })}
+          </details>
+        </section>
+      )}
       <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3">
         <p className="py-1 text-xs text-gray-500">Suggestions learn from the feedback you give.</p>
         {values.suggestionFeedback.length > 0 && (

@@ -1,11 +1,15 @@
 import { extractHashtags } from "./hashtags.js";
-import type { FeedItem, SuggestionFeedback } from "./index.js";
+import type { ExternalFeedPost, FeedItem, SuggestionFeedback } from "./index.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 
-export function selectSuggestions(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string) {
+export function externalSuggestionKey(post: ExternalFeedPost): string {
+  return JSON.stringify([post.platform, post.externalId, post.platform === "mastodon" ? post.url : null]);
+}
+
+export function rankSuggestionCandidates(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string) {
   const votes = new Map(feedback.map(({ key, vote }) => [key, vote]));
-  const candidates = items.flatMap((item) => {
+  return items.flatMap((item) => {
     if (item.type === "follow" || (item.type === "post" && item.post.author.id === viewerId)) return [];
     if (item.type === "external" && !/^https?:\/\//i.test(item.external.url)) return [];
 
@@ -27,6 +31,10 @@ export function selectSuggestions(items: FeedItem[], feedback: SuggestionFeedbac
       score: Date.parse(item.createdAt) + (vote === "more" ? 36 * HOUR_MS : 0),
     }];
   }).sort((a, b) => b.score - a.score);
+}
+
+export function selectSuggestions(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string) {
+  const candidates = rankSuggestionCandidates(items, feedback, viewerId);
 
   const sources = new Map<string, number>();
   const seen = new Set<string>();
@@ -35,7 +43,7 @@ export function selectSuggestions(items: FeedItem[], feedback: SuggestionFeedbac
     const item = candidate.item;
     const content = item.type === "post"
       ? item.id
-      : JSON.stringify([item.external.platform, item.external.externalId, item.external.url]);
+      : externalSuggestionKey(item.external);
     const count = sources.get(candidate.source) ?? 0;
     if (count >= 2 || seen.has(content)) continue;
     results.push(candidate);

@@ -32,6 +32,8 @@ model User {
   filterFeedByMode Boolean @default(false)
   showShorts Boolean @default(true)
   suggestionsEnabled Boolean @default(false)
+  forYouDiscoveryPlatforms String[] @default([])
+  forYouDailyMinutes Int @default(10)
   suggestionRevision Int @default(0)
   suggestionFeedback Json @default("[]")
   createdAt    DateTime @default(now())
@@ -52,6 +54,7 @@ model User {
   closeFriendedBy   CloseFriend[]       @relation("CloseFriendTarget")
   blockedUsers      BlockedUser[]       @relation("Blocker")
   blockedBy         BlockedUser[]       @relation("Blocked")
+  forYouUsage       ForYouUsage?
   reports           Report[]
   reportsAbout      Report[]            @relation("ReportSubject")
   reviewedReports   Report[]            @relation("ReportReviewer")
@@ -86,6 +89,17 @@ model User {
   musicTaste       MusicTaste?
   musicMixes       MusicMix[]
   mixComments      MusicMixComment[]
+}
+
+model ForYouUsage {
+  userId      String   @id
+  dayStart    DateTime
+  usedMs      Int      @default(0)
+  sessionId   String?
+  activeSince DateTime?
+  activeUntil DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model Follow {

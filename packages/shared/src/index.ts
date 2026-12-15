@@ -169,6 +169,28 @@ export interface FeedPage {
 export const FEED_MODES = ["classic", "reading", "entertainment"] as const;
 export type FeedMode = typeof FEED_MODES[number];
 
+export const FOR_YOU_DISCOVERY_PLATFORMS = ["youtube", "bluesky", "mastodon"] as const;
+export type ForYouDiscoveryPlatform = (typeof FOR_YOU_DISCOVERY_PLATFORMS)[number];
+export const FOR_YOU_MIN_MINUTES = 1;
+export const FOR_YOU_MAX_MINUTES = 60;
+
+export interface ForYouSession {
+  state: "active" | "paused" | "busy" | "limit" | "disabled";
+  remainingMs: number;
+  leaseMs: number;
+  resetsAt: string;
+}
+
+export interface ForYouDiscovery {
+  posts: {
+    item: Extract<FeedItem, { type: "external" }>;
+    key: string;
+    context: string;
+    vote: SuggestionFeedback["vote"] | undefined;
+  }[];
+  unavailable: ForYouDiscoveryPlatform[];
+}
+
 export interface SuggestionFeedback {
   key: string;
   vote: "more" | "less";
@@ -179,6 +201,8 @@ export interface FeedPreferences {
   filterFeedByMode: boolean;
   showShorts: boolean;
   suggestionsEnabled: boolean;
+  forYouDiscoveryPlatforms: ForYouDiscoveryPlatform[];
+  forYouDailyMinutes: number;
   suggestionRevision: number;
   suggestionFeedback: SuggestionFeedback[];
 }
@@ -974,6 +998,6 @@ export interface ModerationCase extends ReportSummary {
 
 export * from "./safetyNumber.js";
 export * from "./hashtags.js";
-export { selectSuggestions } from "./feedSuggestions.js";
+export { externalSuggestionKey, rankSuggestionCandidates, selectSuggestions } from "./feedSuggestions.js";
 
 export * from "./quality.js";
