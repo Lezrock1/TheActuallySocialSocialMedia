@@ -1,0 +1,81 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "31 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: intouch
+          POSTGRES_PASSWORD: local-ci
+          POSTGRES_DB: intouch_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U intouch -d intouch_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://intouch:local-ci@127.0.0.1:5432/intouch_ci
+      E2E_API: http://127.0.0.1:4000
+      E2E_WEB: http://127.0.0.1:5173
+      E2E_MODERATION: "1"
+      COMMUNITY_RULES_REQUIRED: "true"
+      VITE_API_BASE: http://127.0.0.1:4000
+      VITE_RELEASE: ${{ github.sha }}
+      JWT_SECRET: local-browser-fixture-jwt-secret
+      AI_KEY_ENCRYPTION_SECRET: local-browser-fixture-ai-secret
+      QUALITY_METRICS_TOKEN: local-browser-fixture-quality-token
+      S3_ENDPOINT: http://127.0.0.1:8333
+      S3_BUCKET: intouch-ci-media
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v6
+        with:
+          version: "12.8.1"
+      - run: pnpm install --frozen-lockfile
+      - name: Check published security advisories
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'dependabot[bot]'
+        run: pnpm audit --audit-level high
+      - run: pnpm --filter @app/api prisma:generate
+      - run: pnpm --filter @app/api exec prisma migrate deploy
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Start browser test storage
+        run: |
+          docker run -d --name intouch-ci-storage -p 127.0.0.1:8333:8333 chrislusf/seaweedfs:latest server -dir=/data -s3 -s3.port=8333 -ip=0.0.0.0
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --max-time 2 --retry-max-time 30 --output /dev/null http://127.0.0.1:8333/
+      - run: pnpm --dir e2e --ignore-workspace install --frozen-lockfile
+      - name: Install browser engines
+        working-directory: e2e
+        run: ./node_modules/.bin/playwright install --with-deps chromium webkit
+      - name: Critical browser flows (WebKit and Chromium)
+        working-directory: e2e
+        run: ./node_modules/.bin/playwright test tests/critical-flows.spec.mjs
+      - name: Storage diagnostics
+        if: failure()
+        run: docker logs --tail 60 intouch-ci-storage 2>/dev/null || true

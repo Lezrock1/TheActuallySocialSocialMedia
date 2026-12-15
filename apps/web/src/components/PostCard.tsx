@@ -1,3 +1,4 @@
+import { recordQualityRetry } from "../lib/quality.js";
 import { memo, useEffect, useRef, useState } from "react";
 import { getTimeZone } from "../lib/theme.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,11 +13,13 @@ import Avatar from "./Avatar.js";
 import AiChatPanel from "./AiChatPanel.js";
 import FactCheckTransparency from "./FactCheckTransparency.js";
 import CommentsSection from "./CommentsSection.js";
+import FeedPostComments from "./FeedPostComments.js";
 import SelfieReaction from "./SelfieReaction.js";
 import PollCard from "./PollCard.js";
 import LinkedMentions from "./LinkedMentions.js";
 import { detectPostLanguage } from "../lib/translationLanguage.js";
 import type { TranslationLanguage } from "@app/shared";
+import ReportButton from "./ReportButton.js";
 import AppDialog from "./AppDialog.js";
 import ImageLightbox from "./ImageLightbox.js";
 import { warmProfile } from "../lib/prefetch.js";
@@ -38,12 +41,14 @@ function PostCard({
   currentUserId,
   onDeleted,
   mediaPriority = false,
+  compact = false,
 }: {
   post: FeedPost;
   seen?: boolean;
   currentUserId?: string;
   onDeleted?: (postId: string) => void;
   mediaPriority?: boolean;
+  compact?: boolean;
 }) {
   const [commentCount, setCommentCount] = useState(post.commentCount);
   const [translation, setTranslation] = useState<string | null>(null);
@@ -117,19 +122,48 @@ function PostCard({
     }
   }
 
+  const publishedAt = (
+    <time dateTime={post.createdAt} className={compact ? "block text-xs text-gray-500" : "shrink-0 text-[11px] text-gray-400"}>
+      {new Date(post.createdAt).toLocaleString("en-US", {
+        timeZone: getTimeZone(),
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      })}
+    </time>
+  );
+  const translationLabel = translationLoading ? "Translating…" : translationVisible ? "Hide translation" : `Translate to ${languageLabel}`;
+  const translationToggle = canTranslate && (
+    <button
+      type="button"
+      onClick={() => void onTranslate()}
+      disabled={translationLoading}
+      aria-expanded={translationVisible}
+      aria-label={translationLabel}
+      className={compact ? "feed-card-action pressable disabled:opacity-50" : "text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-50"}
+    >
+      {compact && !translationVisible && !translationLoading ? "Translate" : translationLabel}
+    </button>
+  );
+  const commentProps = { postId: post.id, commentCount, onCommentAdded: () => setCommentCount((count) => count + 1) };
+
   return (
     <article className={`${card} ${seen ? "opacity-60" : ""}`}>
       <div className="mb-2 flex items-center justify-between">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Avatar avatarKey={post.author.avatarKey} username={post.author.username} />
-          <Link
-            to={`/u/${post.author.username}`}
-            onPointerDown={() => warmProfile(queryClient, post.author.username)}
-            onMouseEnter={() => warmProfile(queryClient, post.author.username)}
-            className="text-sm font-semibold hover:underline"
-          >
-            @{post.author.username}
-          </Link>
+          <div className="min-w-0">
+            <Link
+              to={`/u/${post.author.username}`}
+              onPointerDown={() => warmProfile(queryClient, post.author.username)}
+              onMouseEnter={() => warmProfile(queryClient, post.author.username)}
+              className="block truncate text-sm font-semibold hover:underline"
+            >
+              @{post.author.username}
+            </Link>
+            {compact && publishedAt}
+          </div>
           {post.visibility === "close_friends" && (
             <span className="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-800">
               Close friends
@@ -141,24 +175,18 @@ function PostCard({
             </span>
           )}
         </div>
-        {isOwn && (
+        {isOwn ? (
           <button onClick={() => setDeleteDialogOpen(true)} className={btnDanger}>
             Delete
           </button>
+        ) : currentUserId && (
+          <ReportButton type="post" id={post.id} className="pressable min-h-9 rounded-full px-3 text-xs font-medium text-gray-500 hover:bg-gray-100" />
         )}
       </div>
-      {post.text && <p className="whitespace-pre-wrap text-[15px] leading-snug"><LinkedMentions text={post.text} /></p>}
-      {canTranslate && (
+      {post.text && <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}><LinkedMentions text={post.text} /></p>}
+      {canTranslate && (!compact || translationError || (translation && translationVisible)) && (
         <div className="mt-2">
-          <button
-            type="button"
-            onClick={() => void onTranslate()}
-            disabled={translationLoading}
-            aria-expanded={translationVisible}
-            className="text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-50"
-          >
-            {translationLoading ? "Translating…" : translationVisible ? "Hide translation" : `Translate to ${languageLabel}`}
-          </button>
+          {!compact && translationToggle}
           {translationError && (
             <p role="alert" className="mt-1 text-xs text-red-600">
               {translationError} <Link to="/settings/ai" className="font-medium underline">AI Tools</Link>
@@ -167,7 +195,7 @@ function PostCard({
           {translation && translationVisible && (
             <div className="mt-2 border-l-2 border-blue-300 pl-3">
               <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">{languageLabel}</p>
-              <p className="whitespace-pre-wrap text-[15px] leading-snug">{translation}</p>
+              <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}>{translation}</p>
             </div>
           )}
         </div>
@@ -176,31 +204,27 @@ function PostCard({
       {post.imageKey && post.mediaType === "video" ? (
         <PostVideo key={`${post.id}:${post.imageKey}`} mediaKey={post.imageKey} priority={mediaPriority} />
       ) : post.imageKey && (
-        <button type="button" aria-label={`Enlarge photo by @${post.author.username}`} onClick={() => setPhotoOpen(true)} className="mt-2 block w-full cursor-zoom-in rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
+        <button type="button" aria-label={`Enlarge photo by @${post.author.username}`} onClick={() => setPhotoOpen(true)} className="feed-card-media mt-2 block w-full cursor-zoom-in rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
           <ProgressiveImage mediaKey={post.imageKey} className="rounded-lg" priority={mediaPriority} />
         </button>
       )}
       {photoOpen && post.imageKey && <ImageLightbox mediaKey={post.imageKey} onClose={() => setPhotoOpen(false)} />}
       <AiChatPanel
         postId={post.id}
-        date={
-          <time dateTime={post.createdAt} className="shrink-0 text-[11px] text-gray-400">
-            {new Date(post.createdAt).toLocaleString("en-US", {
-              timeZone: getTimeZone(),
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            })}
-          </time>
-        }
+        compact={compact}
+        leading={compact ? (
+          <div className="flex items-center gap-0.5">
+            <FeedPostComments {...commentProps} />
+            {translationToggle}
+          </div>
+        ) : publishedAt}
         actions={
           <button
             type="button"
             onClick={() => setSelfieOpen(true)}
             aria-label="React with a selfie"
             title="React with a selfie"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 text-gray-500 transition-[background-color,transform] hover:bg-gray-50 active:scale-90"
+            className={compact ? "feed-card-action pressable" : "flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 text-gray-500 transition-[background-color,transform] hover:bg-gray-50 active:scale-90"}
           >
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="8.5" />
@@ -221,11 +245,7 @@ function PostCard({
           }}
         />
       )}
-      <CommentsSection
-        postId={post.id}
-        commentCount={commentCount}
-        onCommentAdded={() => setCommentCount((count) => count + 1)}
-      />
+      {!compact && <CommentsSection {...commentProps} />}
       <FactCheckTransparency postId={post.id} />
       <AppDialog
         open={deleteDialogOpen}
@@ -275,7 +295,7 @@ function PostVideo({ mediaKey, priority }: { mediaKey: string; priority: boolean
         </span>
       )}
       {failed && (
-        <button type="button" onClick={() => { setFailed(false); videoRef.current?.load(); }} className="absolute z-10 rounded bg-black/70 px-4 py-2 text-sm text-white">
+        <button type="button" onClick={() => { recordQualityRetry("media"); setFailed(false); videoRef.current?.load(); }} className="absolute z-10 rounded bg-black/70 px-4 py-2 text-sm text-white">
           Retry video
         </button>
       )}

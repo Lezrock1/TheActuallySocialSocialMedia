@@ -1,5 +1,4 @@
 import type { FastifyInstance } from "fastify";
-import { createHash, createPublicKey } from "node:crypto";
 import {
   createGroupConversationSchema,
   encryptedMessagePayloadSchema,
@@ -13,6 +12,7 @@ import { completeUserNotifications, createUserNotification } from "../notificati
 import { emitToUsers } from "../realtime.js";
 import { isBlocked, canViewContent } from "../visibility.js";
 import { ownsMedia } from "../mediaAccess.js";
+import { checkEncryptedAudience, findPostQuantumKeys } from "../deviceEncryptionKeys.js";
 
 const DEFAULT_MESSAGES_LIMIT = 40;
 const MAX_MESSAGES_LIMIT = 100;
@@ -42,30 +42,29 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(403).send({ error: "Not available" });
       }
 
-      const existing = await prisma.conversation.findFirst({
-        where: {
-          name: null,
-          members: {
-            every: { userId: { in: [request.userId!, other.id] } },
+      const memberIds = [request.userId!, other.id].sort();
+      const result = await prisma.$transaction(async (transaction) => {
+        // A direct chat can be opened from either account, including concurrently.
+        const pair = `direct:${JSON.stringify(memberIds)}`;
+        await transaction.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${pair}, 0))`;
+        const existing = await transaction.conversation.findFirst({
+          where: {
+            name: null,
+            members: { every: { userId: { in: memberIds } } },
+            AND: memberIds.map((userId) => ({ members: { some: { userId } } })),
           },
-          AND: [
-            { members: { some: { userId: request.userId! } } },
-            { members: { some: { userId: other.id } } },
-          ],
-        },
-      });
-      if (existing) {
-        return reply.send({ conversationId: existing.id });
-      }
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          select: { id: true },
+        });
+        if (existing) return { id: existing.id, created: false };
 
-      const conversation = await prisma.conversation.create({
-        data: {
-          members: {
-            create: [{ userId: request.userId! }, { userId: other.id }],
-          },
-        },
-      });
-      return reply.code(201).send({ conversationId: conversation.id });
+        const conversation = await transaction.conversation.create({
+          data: { members: { create: memberIds.map((userId) => ({ userId })) } },
+          select: { id: true },
+        });
+        return { id: conversation.id, created: true };
+      }, { isolationLevel: "ReadCommitted" });
+      return reply.code(result.created ? 201 : 200).send({ conversationId: result.id });
     }
   );
 
@@ -289,10 +288,11 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(404).send({ error: "Conversation not found" });
       }
 
-      const keys = await prisma.encryptionKey.findMany({
-        where: { user: { conversations: { some: { conversationId: request.params.id } } } },
-        select: { userId: true, fingerprint: true, publicKey: true },
+      const members = await prisma.conversationMember.findMany({
+        where: { conversationId: request.params.id },
+        select: { userId: true },
       });
+      const keys = await findPostQuantumKeys(members.map(({ userId }) => userId));
       return reply.send({ keys });
     }
   );
@@ -303,7 +303,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const parsed = sendMessageSchema.safeParse(request.body);
       if (!parsed.success) {
-        return reply.code(400).send({ error: parsed.error.flatten() });
+        return reply.code(400).send({ error: "Sending requires the updated InTouch client and post-quantum encryption." });
       }
       const membership = await prisma.conversationMember.findUnique({
         where: {
@@ -316,15 +316,13 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       if (!membership) {
         return reply.code(404).send({ error: "Conversation not found" });
       }
-      const encryptedPayload = "encryptedPayload" in parsed.data
-        ? parsed.data.encryptedPayload
-        : null;
-      const plainText = "text" in parsed.data ? parsed.data.text : null;
-      const storyId = "storyId" in parsed.data ? parsed.data.storyId : undefined;
+      const { encryptedPayload, storyId } = parsed.data;
+      const members = await prisma.conversationMember.findMany({
+        where: { conversationId: request.params.id },
+        select: { userId: true },
+      });
+      if (!await checkEncryptedAudience(reply, members.map(({ userId }) => userId), encryptedPayload.wrappedKeys)) return;
       let mediaKey = parsed.data.mediaKey ?? null;
-      if (mediaKey && !encryptedPayload) {
-        return reply.code(400).send({ error: "Voice-message attachments must be end-to-end encrypted" });
-      }
       if (mediaKey && !(await ownsMedia(request.userId!, mediaKey))) {
         return reply.code(403).send({ error: "You can only attach your own uploads" });
       }
@@ -335,32 +333,26 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         }
         mediaKey = story.imageKey;
       }
-      const isEncrypted = encryptedPayload !== null;
-      const storedText = encryptedPayload ? JSON.stringify(encryptedPayload) : plainText!;
       const message = await prisma.message.create({
         data: {
           conversationId: request.params.id,
           senderId: request.userId!,
-          text: storedText,
-          isEncrypted,
+          text: JSON.stringify(encryptedPayload),
+          isEncrypted: true,
           mediaKey,
         },
       });
       const messageDto = {
         id: message.id,
         senderId: message.senderId,
-        text: isEncrypted ? null : message.text,
-        isEncrypted,
+        text: null,
+        isEncrypted: true,
         encryptedPayload,
         createdAt: message.createdAt.toISOString(),
         mediaKey,
         deliveryState: "sent" as const,
       };
 
-      const members = await prisma.conversationMember.findMany({
-        where: { conversationId: request.params.id },
-        select: { userId: true },
-      });
       // Deliver the message first; notifications (push) must not delay it.
       emitToUsers(
         request.server.io,

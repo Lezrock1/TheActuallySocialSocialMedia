@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { COMMUNITY_RULES_VERSION } from "@app/shared";
 import type { PublicUser } from "@app/shared";
+import { useQueryClient } from "@tanstack/react-query";
 import { apiFetch, ApiError } from "../lib/api.js";
 import { registerDeviceEncryptionKey } from "../lib/encryptionRegistration.js";
 import { preloadMediaKeys } from "../lib/upload.js";
@@ -24,6 +26,7 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<PublicUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -60,8 +63,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       method: "POST",
       body: JSON.stringify({ identifier, password }),
     });
+    queryClient.clear();
     setUser(res.user);
-  }, []);
+  }, [queryClient]);
 
   const register = useCallback(async (
     email: string,
@@ -71,15 +75,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   ) => {
     const res = await apiFetch<{ user: PublicUser }>("/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, username, password, inviteCode }),
+      body: JSON.stringify({ email, username, password, inviteCode, communityRulesVersion: COMMUNITY_RULES_VERSION }),
     });
+    queryClient.clear();
     setUser(res.user);
-  }, []);
+  }, [queryClient]);
 
   const logout = useCallback(async () => {
     await apiFetch("/auth/logout", { method: "POST" });
+    queryClient.clear();
     setUser(null);
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(() => ({
     user,

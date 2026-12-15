@@ -1,7 +1,7 @@
 const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
 const warmedMediaUrls = new Set<string>();
 const MAX_WARMED_MEDIA_URLS = 2000;
-const MAX_KEYS_PER_SCAN = 80;
+const MAX_KEYS_PER_SCAN = 12;
 
 export interface PreloadMediaOptions {
   priority?: "high" | "low";
@@ -33,7 +33,7 @@ export function preloadMediaKeys(
   }
 }
 
-// Warms every avatar referenced in an API response before the UI renders it.
+// Warm avatars near the start of the response while visible content gets priority.
 export function preloadAvatarsFromPayload(payload: unknown): void {
   const keys = new Set<string>();
   const stack: unknown[] = [payload];
@@ -43,7 +43,7 @@ export function preloadAvatarsFromPayload(payload: unknown): void {
     visited += 1;
     if (!value || typeof value !== "object") continue;
     if (Array.isArray(value)) {
-      stack.push(...value);
+      for (let index = value.length - 1; index >= 0; index--) stack.push(value[index]);
       continue;
     }
     for (const [name, child] of Object.entries(value)) {
@@ -51,5 +51,5 @@ export function preloadAvatarsFromPayload(payload: unknown): void {
       else if (child && typeof child === "object") stack.push(child);
     }
   }
-  preloadMediaKeys([...keys]);
+  preloadMediaKeys([...keys], { priority: "low" });
 }

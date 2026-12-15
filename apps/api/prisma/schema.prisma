@@ -7,6 +7,12 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum FeedMode {
+  classic
+  reading
+  entertainment
+}
+
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
@@ -14,11 +20,20 @@ model User {
   usernameCanonical String @unique
   passwordHash String
   authVersion  Int      @default(0)
+  isModerator  Boolean  @default(false)
+  communityRulesVersion String?
+  communityRulesAcceptedAt DateTime?
   displayName  String?
   bio          String?
   avatarKey    String?
   translationLanguage String @default("de")
   hiddenExternalPlatforms String[] @default([])
+  feedMode FeedMode @default(classic)
+  filterFeedByMode Boolean @default(false)
+  showShorts Boolean @default(true)
+  suggestionsEnabled Boolean @default(false)
+  suggestionRevision Int @default(0)
+  suggestionFeedback Json @default("[]")
   createdAt    DateTime @default(now())
 
   // last post the user has scrolled to -> drives the "you're all caught up" marker
@@ -38,6 +53,8 @@ model User {
   blockedUsers      BlockedUser[]       @relation("Blocker")
   blockedBy         BlockedUser[]       @relation("Blocked")
   reports           Report[]
+  reportsAbout      Report[]            @relation("ReportSubject")
+  reviewedReports   Report[]            @relation("ReportReviewer")
   aiProviderConfigs AiProviderConfig[]
   aiConversations   AiConversation[]
   mediaAssets       MediaAsset[]
@@ -56,6 +73,7 @@ model User {
   commentLikes     CommentLike[]
   externalFollows  ExternalFollow[]
   externalReposts  ExternalRepost[]
+  newsEditions     NewsEdition[]
   pushSubscriptions WebPushSubscription[]
   momentPosts       MomentPost[]
   momentReactions   MomentReaction[]
@@ -221,12 +239,19 @@ model ExternalFollow {
   profileUrl   String
   createdAt    DateTime  @default(now())
   lastSyncedAt DateTime?
+  newsMinutes  Int[]    @default([])
+  newsTimeZone String   @default("UTC")
+  newsOnly     Boolean  @default(false)
+  newsEnabledAt DateTime?
+  newsSyncedAt DateTime?
+  newsNextAt   DateTime?
 
   user  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   posts ExternalPost[]
 
   @@unique([userId, platform, externalId])
   @@index([userId])
+  @@index([newsNextAt])
 }
 
 model ExternalPost {
@@ -243,9 +268,39 @@ model ExternalPost {
   fetchedAt    DateTime @default(now())
 
   follow ExternalFollow @relation(fields: [followId], references: [id], onDelete: Cascade)
+  newsItem NewsEditionItem?
 
   @@unique([followId, externalId])
   @@index([publishedAt])
+}
+
+model NewsEdition {
+  id            String   @id @default(cuid())
+  userId        String
+  scheduledAt   DateTime
+  createdAt     DateTime @default(now())
+  nextPushAt    DateTime?
+
+  user  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items NewsEditionItem[]
+
+  @@unique([userId, scheduledAt])
+  @@index([nextPushAt])
+}
+
+model NewsEditionItem {
+  id             String   @id @default(cuid())
+  editionId      String
+  externalPostId String?  @unique
+  source         String
+  url            String
+  excerpt        String?
+  publishedAt    DateTime
+
+  edition      NewsEdition   @relation(fields: [editionId], references: [id], onDelete: Cascade)
+  externalPost ExternalPost? @relation(fields: [externalPostId], references: [id], onDelete: SetNull)
+
+  @@index([editionId, publishedAt])
 }
 
 model ExternalRepost {
@@ -260,6 +315,7 @@ model ExternalRepost {
   text            String?
   mediaUrl        String?
   thumbnailUrl    String?
+  isShort         Boolean  @default(false)
   url             String
   publishedAt     DateTime
   createdAt       DateTime @default(now())
@@ -341,6 +397,7 @@ model NotificationPreference {
 }
 
 model Story {
+  clientRequestId String?
   id         String   @id @default(cuid())
   authorId   String
   imageKey   String
@@ -363,6 +420,7 @@ model Story {
   meetup Meetup?
 
   @@index([authorId, expiresAt])
+  @@unique([authorId, clientRequestId])
 }
 
 model StoryView {
@@ -500,6 +558,19 @@ model UsageMetricBucket {
   @@index([metric, bucket])
 }
 
+model QualityMetricBucket {
+  day     DateTime @db.Date
+  release String
+  route   String
+  metric  String
+  outcome String
+  bucket  Int
+  count   Int
+  total   Float
+
+  @@id([day, release, route, metric, outcome, bucket])
+}
+
 model StoryReaction {
   id        String   @id @default(cuid())
   storyId   String
@@ -541,17 +612,26 @@ model BlockedUser {
 }
 
 model Report {
-  id         String   @id @default(cuid())
-  reporterId String
-  // "post" | "user"
-  targetType String
-  targetId   String
-  reason     String
-  createdAt  DateTime @default(now())
+  id             String    @id @default(cuid())
+  reporterId     String
+  subjectId      String?
+  reviewerId     String?
+  targetType     String
+  targetId       String
+  reason         String
+  decision       String?
+  decisionReason String?
+  reviewedAt     DateTime?
+  createdAt      DateTime  @default(now())
 
-  reporter User @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  reporter User  @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  subject  User? @relation("ReportSubject", fields: [subjectId], references: [id], onDelete: SetNull)
+  reviewer User? @relation("ReportReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
 
   @@index([targetType, targetId])
+  @@index([reviewedAt, createdAt])
+  @@index([reporterId, createdAt])
+  @@index([subjectId, reviewedAt])
 }
 
 model MediaAsset {
@@ -571,6 +651,7 @@ model MediaDeletion {
 }
 
 model Snap {
+  clientRequestId String?
   id        String   @id @default(cuid())
   senderId  String
   imageKey  String
@@ -583,6 +664,8 @@ model Snap {
   sender     User            @relation("SnapSender", fields: [senderId], references: [id], onDelete: Cascade)
   recipients SnapRecipient[]
   notifications Notification[]
+
+  @@unique([senderId, clientRequestId])
 }
 
 model SnapRecipient {
@@ -714,12 +797,14 @@ model EncryptionKey {
   userId      String
   fingerprint String
   publicKey   String
+  format      String   @default("rsa-oaep")
   createdAt   DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, fingerprint])
   @@index([userId])
+  @@index([userId, format])
 }
 
 model AiProviderConfig {

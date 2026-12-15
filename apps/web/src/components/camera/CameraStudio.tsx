@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { PublicUser, SnapStreakSummary } from "@app/shared";
-import { apiFetch } from "../../lib/api.js";
+import { createSnapSchema } from "@app/shared";
+import type { CreateSnapInput, PublicUser, SnapStreakSummary } from "@app/shared";
+import { recordQualityRetry } from "../../lib/quality.js";
+import { apiFetch, ApiError } from "../../lib/api.js";
 import { encryptSnap, getDeviceEncryptionKeys } from "../../lib/encryption.js";
 import type { PublicEncryptionKey } from "../../lib/encryption.js";
 import { registerDeviceEncryptionKey } from "../../lib/encryptionRegistration.js";
@@ -28,41 +30,34 @@ interface SnapFriendEntry {
 
 interface SnapQueueItem {
   id: string;
-  body: {
-    imageKey: string;
-    text?: string;
-    encryptedPayload?: unknown;
-    recipientUsernames: string[];
-  };
-  queuedAt: string;
-  retries: number;
+  body: CreateSnapInput;
 }
 
-const SNAP_QUEUE_KEY = "intouch:snap-send-queue";
+function snapQueueKey(userId: string): string {
+  return `intouch:snap-send-queue:pq:${userId}`;
+}
 
-function loadSnapQueue(): SnapQueueItem[] {
+function loadSnapQueue(userId: string): SnapQueueItem[] {
   try {
-    const raw = localStorage.getItem(SNAP_QUEUE_KEY);
+    const raw = localStorage.getItem(snapQueueKey(userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.filter((item) => item && typeof item.id === "string" && createSnapSchema.safeParse(item.body).success) : [];
   } catch {
     return [];
   }
 }
 
-function saveSnapQueue(queue: SnapQueueItem[]): void {
-  localStorage.setItem(SNAP_QUEUE_KEY, JSON.stringify(queue.slice(0, 50)));
+function saveSnapQueue(userId: string, queue: SnapQueueItem[]): void {
+  localStorage.setItem(snapQueueKey(userId), JSON.stringify(queue.slice(0, 50)));
 }
 
-function enqueueSnap(body: SnapQueueItem["body"]): void {
-  const next = [...loadSnapQueue(), {
-    id: crypto.randomUUID(),
-    body,
-    queuedAt: new Date().toISOString(),
-    retries: 0,
-  }];
-  saveSnapQueue(next);
+function enqueueSnap(userId: string, body: SnapQueueItem["body"]): void {
+  const id = body.clientRequestId ?? crypto.randomUUID();
+  const next = loadSnapQueue(userId);
+  if (next.some((item) => item.id === id)) return;
+  if (next.length >= 50) throw new Error("The Snap queue is full. Reconnect and try again.");
+  saveSnapQueue(userId, [...next, { id, body: { ...body, clientRequestId: id } }]);
 }
 
 function isLikelyNetworkError(error: unknown): boolean {
@@ -158,7 +153,12 @@ export default function CameraStudio({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [queueInfo, setQueueInfo] = useState<string | null>(null);
-  const [queueSize, setQueueSize] = useState(() => loadSnapQueue().length);
+  const [queueSize, setQueueSize] = useState(() => user ? loadSnapQueue(user.id).length : 0);
+  const flushingQueue = useRef(false);
+  const sendingLock = useRef(false);
+  const requestId = useRef<string | null>(null);
+  const storyUpload = useRef<{ imageKey?: string; videoKey?: string }>({});
+  const snapUpload = useRef<{ recipients: string[]; caption: string; body: CreateSnapInput } | null>(null);
   const isVideo = !!file?.type.startsWith("video/");
 
   const { data: followingData } = useQuery({
@@ -203,29 +203,47 @@ export default function CameraStudio({
   }, [initialSnapRecipient, momentMode]);
 
   useEffect(() => {
+    const userId = user?.id;
+    if (!userId) return;
     let cancelled = false;
     async function flushSnapQueue() {
-      const queue = loadSnapQueue();
+      if (!userId || flushingQueue.current) return;
+      const queue = loadSnapQueue(userId);
       if (queue.length === 0) {
         if (!cancelled) setQueueSize(0);
         return;
       }
-      const remaining: SnapQueueItem[] = [];
-      for (const item of queue) {
-        try {
-          await apiFetch("/snaps", { method: "POST", body: JSON.stringify(item.body) });
-        } catch (caught) {
-          if (isLikelyNetworkError(caught)) {
-            remaining.push({ ...item, retries: item.retries + 1 });
-            break;
+      flushingQueue.current = true;
+      const completed = new Set<string>();
+      let failed = false;
+      try {
+        for (const item of queue) {
+          if (cancelled) break;
+          try {
+            recordQualityRetry("api");
+            await apiFetch("/snaps", {
+              method: "POST",
+              body: JSON.stringify({ ...item.body, clientRequestId: item.body.clientRequestId ?? item.id }),
+            });
+            completed.add(item.id);
+          } catch (caught) {
+            if (isLikelyNetworkError(caught)) break;
+            failed = true;
           }
         }
+      } finally {
+        flushingQueue.current = false;
       }
-      saveSnapQueue(remaining);
+      const remaining = loadSnapQueue(userId).filter(({ id }) => !completed.has(id));
+      saveSnapQueue(userId, remaining);
       if (!cancelled) {
         setQueueSize(remaining.length);
-        if (remaining.length === 0) {
+        if (failed) {
+          setQueueInfo("A queued Snap could not be sent. Check the recipient keys before trying again.");
+        } else if (remaining.length === 0) {
           setQueueInfo("Queued Snaps have been sent.");
+        }
+        if (completed.size > 0) {
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["snaps-inbox"] }),
             queryClient.invalidateQueries({ queryKey: ["snap-streaks"] }),
@@ -243,10 +261,10 @@ export default function CameraStudio({
       window.clearInterval(interval);
       window.removeEventListener("online", onOnline);
     };
-  }, [queryClient]);
+  }, [queryClient, user?.id]);
 
   function closeStudio() {
-    if (sending) return;
+    if (sendingLock.current) return;
     setFile(null);
     setCaption("");
     setRecipients([]);
@@ -257,99 +275,89 @@ export default function CameraStudio({
   }
 
   function capture(fileFromCamera: File) {
+    requestId.current = null;
+    storyUpload.current = {};
+    snapUpload.current = null;
     setFile(fileFromCamera);
     setError(null);
   }
 
-  async function share(allowUnencrypted = false) {
-    if (!file || (target === "snap" && recipients.length === 0)) return;
+  async function share() {
+    if (sendingLock.current || !file || (target === "snap" && recipients.length === 0)) return;
+    sendingLock.current = true;
+    if (error || missingKeys.length) recordQualityRetry("api");
     setSending(true);
     setError(null);
     setQueueInfo(null);
     setMissingKeys([]);
     try {
       let queued = false;
-      const resized = isVideo ? file : await resizeImageForUpload(file);
       if (target === "snap") {
         if (!user) throw new Error("Sign in to send a Snap.");
-        await registerDeviceEncryptionKey(user.id);
-        const keyResponse = await apiFetch<{ keys: PublicEncryptionKey[] }>("/snaps/encryption-keys", {
-          method: "POST",
-          body: JSON.stringify({ recipientUsernames: recipients }),
-        });
-        const recipientIds = [user.id, ...friends.filter((friend) => recipients.includes(friend.username)).map((friend) => friend.id)];
-        const keyedUsers = new Set(keyResponse.keys.map((key) => key.userId));
-        const missing = recipientIds.filter((id) => !keyedUsers.has(id));
-        if (missing.length && !allowUnencrypted) {
-          setMissingKeys([
-            ...friends.filter((friend) => missing.includes(friend.id)).map((friend) => `@${friend.username}`),
-            ...(missing.includes(user.id) ? ["your device"] : []),
-          ]);
-          setSending(false);
-          return;
-        }
-        if (allowUnencrypted) {
-          const imageKey = await uploadMedia(resized, { resize: false });
-          const body = { imageKey, text: caption.trim() || undefined, recipientUsernames: recipients };
-          try {
-            await apiFetch("/snaps", {
-              method: "POST",
-              body: JSON.stringify(body),
-            });
-          } catch (caught) {
-            if (!isLikelyNetworkError(caught)) throw caught;
-            enqueueSnap(body);
-            setQueueSize(loadSnapQueue().length);
-            setQueueInfo("No connection right now. Your Snap was queued and will retry automatically.");
-            queued = true;
+        if (snapUpload.current?.recipients !== recipients || snapUpload.current.caption !== caption) {
+          await registerDeviceEncryptionKey(user.id);
+          const keyResponse = await apiFetch<{ keys: PublicEncryptionKey[] }>("/snaps/encryption-keys", {
+            method: "POST",
+            body: JSON.stringify({ recipientUsernames: recipients }),
+          });
+          const recipientIds = [user.id, ...friends.filter((friend) => recipients.includes(friend.username)).map((friend) => friend.id)];
+          const keyedUsers = new Set(keyResponse.keys.map((key) => key.userId));
+          const missing = recipientIds.filter((id) => !keyedUsers.has(id));
+          if (missing.length) {
+            setMissingKeys([
+              ...friends.filter((friend) => missing.includes(friend.id)).map((friend) => `@${friend.username}`),
+              ...(missing.includes(user.id) ? ["your device"] : []),
+            ]);
+            return;
           }
-        } else {
-          const { encryptedImage, payload } = await encryptSnap(resized, caption, keyResponse.keys);
+          const resized = isVideo ? file : await resizeImageForUpload(file);
+          const { encryptedImage, payload } = await encryptSnap(resized, caption, keyResponse.keys, user.id);
           const imageKey = await uploadMedia(encryptedImage, { resize: false });
-          const body = { imageKey, encryptedPayload: payload, recipientUsernames: recipients };
-          try {
-            await apiFetch("/snaps", {
-              method: "POST",
-              body: JSON.stringify(body),
-            });
-          } catch (caught) {
-            if (!isLikelyNetworkError(caught)) throw caught;
-            enqueueSnap(body);
-            setQueueSize(loadSnapQueue().length);
-            setQueueInfo("No connection right now. Your encrypted Snap was queued and will retry automatically.");
-            queued = true;
-          }
+          const clientRequestId = requestId.current ??= crypto.randomUUID();
+          snapUpload.current = { recipients, caption, body: { clientRequestId, imageKey, encryptedPayload: payload, recipientUsernames: recipients } };
         }
+        const { body } = snapUpload.current;
+        try {
+          await apiFetch("/snaps", { method: "POST", body: JSON.stringify(body) });
+        } catch (caught) {
+          // A changed device key requires a new encrypted upload, under the same request ID.
+          if (caught instanceof ApiError && caught.status === 409) snapUpload.current = null;
+          if (!isLikelyNetworkError(caught)) throw caught;
+          enqueueSnap(user.id, body);
+          setQueueSize(loadSnapQueue(user.id).length);
+          setQueueInfo("Your encrypted Snap is queued. It will retry when you reconnect.");
+          queued = true;
+        }
+      } else if (target === "story") {
+        const media = storyUpload.current;
+        if (!media.imageKey) {
+          media.imageKey = isVideo
+            ? await uploadMedia(await captureVideoPoster(file), { resize: false })
+            : await uploadMedia(file);
+        }
+        if (isVideo && !media.videoKey) media.videoKey = await uploadMedia(file, { resize: false });
+        const clientRequestId = requestId.current ??= crypto.randomUUID();
+        await apiFetch("/stories", {
+          method: "POST",
+          body: JSON.stringify({ clientRequestId, ...media, text: caption.trim() || undefined, ...audienceBody(audience) }),
+        });
       } else {
+        const imageKey = await uploadMedia(file);
+        const mediaType = isVideo ? "video" : "image";
+        const text = caption.trim() || undefined;
         if (target === "moment") {
-          const imageKey = await uploadMedia(resized, { resize: false });
           await apiFetch("/moments/today/post", {
             method: "POST",
-            body: JSON.stringify({ imageKey, mediaType: isVideo ? "video" : "image", caption: caption.trim() || undefined }),
-          });
-        } else if (target === "post") {
-          const imageKey = await uploadMedia(resized, { resize: false });
-          await apiFetch("/posts", {
-            method: "POST",
-            body: JSON.stringify({ imageKey, mediaType: isVideo ? "video" : "image", text: caption.trim() || undefined, ...audienceBody(audience) }),
-          });
-        } else if (isVideo) {
-          const poster = await captureVideoPoster(file);
-          const imageKey = await uploadMedia(poster, { resize: false });
-          const videoKey = await uploadMedia(file, { resize: false });
-          await apiFetch("/stories", {
-            method: "POST",
-            body: JSON.stringify({ imageKey, videoKey, text: caption.trim() || undefined, ...audienceBody(audience) }),
+            body: JSON.stringify({ imageKey, mediaType, caption: text }),
           });
         } else {
-          const imageKey = await uploadMedia(resized);
-          await apiFetch("/stories", {
+          await apiFetch("/posts", {
             method: "POST",
-            body: JSON.stringify({ imageKey, text: caption.trim() || undefined, ...audienceBody(audience) }),
+            body: JSON.stringify({ imageKey, mediaType, text, ...audienceBody(audience) }),
           });
         }
       }
-      await Promise.all([
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: ["feed", "first"] }),
         queryClient.invalidateQueries({ queryKey: ["stories"] }),
         queryClient.invalidateQueries({ queryKey: ["snaps-inbox"] }),
@@ -357,6 +365,9 @@ export default function CameraStudio({
         queryClient.invalidateQueries({ queryKey: ["moment"] }),
       ]);
       setFile(null);
+      requestId.current = null;
+      storyUpload.current = {};
+      snapUpload.current = null;
       setCaption("");
       setRecipients([]);
       setFriendSearch("");
@@ -366,14 +377,16 @@ export default function CameraStudio({
     } catch (caught) {
       setError(caught instanceof Error ? `${caught.message} · Try again.` : "Could not share this photo or video.");
     } finally {
+      sendingLock.current = false;
       setSending(false);
     }
   }
 
   if (!file) {
     return (
-      <div className="fixed inset-0 z-[60] flex flex-col bg-black text-white">
+      <div role="dialog" aria-modal="true" aria-label="Camera" className="camera-opening fixed inset-0 z-[60] flex flex-col bg-black text-white">
         <CameraCapture onCaptured={capture} onClose={closeStudio} onPickFile={() => document.getElementById("camera-file-picker")?.click()} />
+        {queueInfo && <p role="status" className="pointer-events-none absolute inset-x-4 bottom-32 z-20 mx-auto max-w-sm rounded-2xl bg-black/80 p-3 text-center text-sm text-white">{queueInfo}</p>}
         <input
           id="camera-file-picker"
           type="file"
@@ -390,8 +403,9 @@ export default function CameraStudio({
   }
 
   return (
-    <div className={`fixed inset-0 z-[60] flex flex-col ${dark ? "bg-[#0b0b0e] text-white" : "bg-[#f7f7f8] text-gray-900"}`}>
-      <header className={`flex min-h-14 items-center justify-between border-b px-4 pt-[env(safe-area-inset-top)] ${dark ? "border-white/10" : "border-gray-200 bg-white"}`}>
+    <div role="dialog" aria-modal="true" aria-label={momentMode ? "Share Moment" : "Share from camera"}
+      className={`camera-opening fixed inset-0 z-[60] flex flex-col ${dark ? "bg-[#0b0b0e] text-white" : "bg-[#f7f7f8] text-gray-900"}`}>
+      <header className="glass-surface flex min-h-14 items-center justify-between rounded-b-2xl px-4 pt-[env(safe-area-inset-top)]">
         <button type="button" onClick={() => setFile(null)} disabled={sending} className={`flex h-10 w-10 items-center justify-center rounded-full text-xl disabled:opacity-40 ${dark ? "text-white/75 hover:bg-white/10" : "text-gray-600 hover:bg-gray-100"}`} aria-label="Retake">
           ‹
         </button>
@@ -511,11 +525,7 @@ export default function CameraStudio({
           {missingKeys.length > 0 && (
             <div role="alert" className={`mt-3 shrink-0 rounded-2xl border p-3 text-xs leading-5 ${dark ? "border-amber-300/30 bg-amber-400/10 text-amber-100" : "border-amber-200 bg-amber-50 text-amber-900"}`}>
               <p className="font-semibold">Encryption keys missing: {missingKeys.join(", ")}</p>
-              <p className="mt-1">Ask everyone to open InTouch once to enable encrypted Snaps, or continue without encryption.</p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => setMissingKeys([])} className={`min-h-9 rounded-xl border px-2 font-semibold ${dark ? "border-amber-100/25" : "border-amber-300 bg-white"}`}>Wait for keys</button>
-                <button type="button" onClick={() => void share(true)} disabled={sending} className="min-h-9 rounded-xl bg-amber-300 px-2 font-semibold text-amber-950 disabled:opacity-50">Send unencrypted</button>
-              </div>
+              <p className="mt-1">Ask everyone to open the updated InTouch. Then tap Send again.</p>
             </div>
           )}
           {(queueInfo || queueSize > 0) && (
@@ -528,10 +538,11 @@ export default function CameraStudio({
         </div>
       </main>
 
-      <footer className={`border-t px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 ${dark ? "border-white/10 bg-[#0b0b0e]/95" : "border-gray-200 bg-white/95"} backdrop-blur-lg`}>
+      <footer className="glass-surface rounded-t-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
         <button
           type="button"
           onClick={() => void share()}
+          aria-busy={sending}
           disabled={sending || (target === "snap" && recipients.length === 0)}
           className="mx-auto flex min-h-12 w-full max-w-sm items-center justify-center gap-2 rounded-full bg-fuchsia-600 px-5 text-sm font-semibold text-white shadow-lg shadow-fuchsia-950/30 transition-[background-color,transform] hover:bg-fuchsia-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -542,7 +553,7 @@ export default function CameraStudio({
               <path d="m5 12 4.5 4.5L19 7" />
             </svg>
           )}
-          {sending ? "Sharing…" : target === "post" ? (isVideo ? "Post video" : "Post photo") : target === "moment" ? "Share Moment" : target === "story" ? "Share story" : "Send Snap"}
+          {sending ? "Sharing…" : error ? "Try again" : target === "post" ? (isVideo ? "Post video" : "Post photo") : target === "moment" ? "Share Moment" : target === "story" ? "Share story" : "Send Snap"}
         </button>
       </footer>
     </div>

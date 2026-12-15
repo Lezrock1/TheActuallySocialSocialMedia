@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useNavigationType } from "react-router-dom";
+import { Link, useLocation, useNavigationType } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import type { VirtualItem } from "@tanstack/react-virtual";
@@ -10,51 +10,31 @@ import type { Audience } from "../lib/circles.js";
 import AudiencePicker from "../components/AudiencePicker.js";
 import { apiFetch } from "../lib/api.js";
 import { mediaUrl, uploadMediaWithInfo } from "../lib/upload.js";
-import { card, input, btnPrimary, btnSecondary } from "../lib/ui.js";
+import { input, btnPrimary, btnSecondary } from "../lib/ui.js";
 import { useAuth } from "../auth/AuthContext.js";
 import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
+import FeedViews, { useFeedSwipe } from "../components/FeedViews.js";
+import { fetchFriendsFeed } from "../lib/prefetch.js";
 import { getTimeZone } from "../lib/theme.js";
 import StoriesBar from "../components/StoriesBar.js";
 import PostCard from "../components/PostCard.js";
 import ExternalPostCard from "../components/ExternalPostCard.js";
-import FeedSourceFilter from "../components/FeedSourceFilter.js";
+import { useFeedSourcePreferences } from "../components/FeedSourceSettings.js";
+import FeedControls from "../components/FeedControls.js";
+import FeedSuggestions from "../components/FeedSuggestions.js";
+import { useFeedPreferences } from "../lib/feedPreferences.js";
 import Avatar from "../components/Avatar.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import { CardListSkeleton } from "../components/LoadingSkeleton.js";
 import MentionTextarea from "../components/MentionTextarea.js";
-import { NowPlayingFeed } from "../components/music/MusicProfile.js";
-import { MusicMixFeed } from "../components/music/Mixes.js";
 import MusicControls, { MusicIcon } from "../components/music/MusicControls.js";
 import Sheet from "../components/Sheet.js";
 
 const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024;
 
-const COMPOSER_PLACEHOLDERS: Array<[string, number]> = [
-  ["What's new?", 40],
-  ["What's on your mind?", 30],
-  ["What's up?", 10],
-  ["What\u2019s your take?", 10],
-  ["How we feeling?", 10],
-];
-
-function pickComposerPlaceholder(): string {
-  let roll = Math.random() * 100;
-  for (const [phrase, weight] of COMPOSER_PLACEHOLDERS) {
-    roll -= weight;
-    if (roll < 0) return phrase;
-  }
-  return COMPOSER_PLACEHOLDERS[0][0];
-}
-
 function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-async function fetchFeed(cursor: string | null): Promise<FeedPageType> {
-  const params = new URLSearchParams();
-  if (cursor) params.set("cursor", cursor);
-  return apiFetch<FeedPageType>(`/feed?${params.toString()}`);
 }
 
 function FollowActivityCard({ item }: { item: Extract<FeedItem, { type: "follow" }> }) {
@@ -115,20 +95,24 @@ function FeedCaughtUp({ hasEarlierPosts = false }: { hasEarlierPosts?: boolean }
 
 // Lets browser Back return to the same spot in the feed instead of the top.
 const SNAPSHOT_MAX_AGE_MS = 30 * 60_000;
-let feedSnapshot: { pages: FeedPageType[]; scrollY: number; measurements: VirtualItem[]; savedAt: number } | null = null;
+let feedSnapshot: { userId: string; pages: FeedPageType[]; scrollY: number; measurements: VirtualItem[]; savedAt: number } | null = null;
 
 export default function FeedPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const scrollYRef = useRef(0);
+  const trackScroll = () => { scrollYRef.current = window.scrollY; };
+  const feedSwipe = useFeedSwipe(trackScroll);
   const navigationType = useNavigationType();
+  const { state } = useLocation();
   const restoreRef = useRef(
-    navigationType === "POP" && feedSnapshot && Date.now() - feedSnapshot.savedAt < SNAPSHOT_MAX_AGE_MS ? feedSnapshot : null
+    (navigationType === "POP" || state?.preserveFeedPosition === true) && feedSnapshot?.userId === user?.id &&
+    feedSnapshot && Date.now() - feedSnapshot.savedAt < SNAPSHOT_MAX_AGE_MS ? feedSnapshot : null
   );
   const initialMeasurementsRef = useRef(restoreRef.current?.measurements);
   const [pages, setPages] = useState<FeedPageType[]>(() => restoreRef.current?.pages ?? []);
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
-  const scrollYRef = useRef(0);
   const [text, setText] = useState("");
   const [imageKey, setImageKey] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<"image" | "video">("image");
@@ -137,13 +121,14 @@ export default function FeedPage() {
   const [audience, setAudience] = useState<Audience>(PUBLIC_AUDIENCE);
   const [posting, setPosting] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [postSuccess, setPostSuccess] = useState(false);
   const [pollEnabled, setPollEnabled] = useState(false);
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptions, setPollOptions] = useState(["", ""]);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [postSendError, setPostSendError] = useState<string | null>(null);
-  const [placeholder, setPlaceholder] = useState(pickComposerPlaceholder);
   const [composerFocused, setComposerFocused] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -151,10 +136,16 @@ export default function FeedPage() {
   const postSuccessTimeoutRef = useRef<number | null>(null);
   const feedListRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
-  const loadingMoreRef = useRef(false);
+  const loadingMoreRef = useRef<AbortController | null>(null);
   const [virtualScrollMargin, setVirtualScrollMargin] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+  const { data: sourcePreferences } = useFeedSourcePreferences();
+  const { data: feedPreferences } = useFeedPreferences(user?.id);
+  const mode = feedPreferences?.feedMode ?? "classic";
+  const formatFiltered = mode !== "classic" && !!feedPreferences?.filterFeedByMode;
+  const sourcesFiltered = formatFiltered || feedPreferences?.showShorts === false ||
+    (sourcePreferences?.hiddenPlatforms.length ?? 0) > 0;
 
   useEffect(() => () => {
     if (postSuccessTimeoutRef.current !== null) {
@@ -164,33 +155,33 @@ export default function FeedPage() {
 
   const firstPageQuery = useQuery({
     queryKey: ["feed", "first"],
-    queryFn: () => fetchFeed(null),
+    queryFn: ({ signal }) => fetchFriendsFeed(null, signal),
   });
 
-  const allPages = firstPageQuery.data ? [firstPageQuery.data, ...pages] : pages;
+  const allPages = useMemo(() => firstPageQuery.data ? [firstPageQuery.data, ...pages] : pages, [firstPageQuery.data, pages]);
   const lastPage = allPages[allPages.length - 1];
   const hasNewFeedItems = !!allPages[0]?.items.length && allPages[0]?.boundaryIndex !== 0;
 
   const loadMore = useCallback(async (cursor: string) => {
     if (loadingMoreRef.current) return;
-    loadingMoreRef.current = true;
+    const request = new AbortController();
+    loadingMoreRef.current = request;
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
-      const next = await fetchFeed(cursor);
-      setPages((current) => [...current, next]);
+      const next = await fetchFriendsFeed(cursor, request.signal);
+      if (!request.signal.aborted) setPages((current) => [...current, next]);
     } catch {
-      setLoadMoreError(true);
+      if (!request.signal.aborted) setLoadMoreError(true);
     } finally {
-      loadingMoreRef.current = false;
+      loadingMoreRef.current = null;
       setLoadingMore(false);
     }
   }, []);
 
   const feedRows = useMemo<FeedRow[]>(() => {
     const rows: FeedRow[] = [];
-    // Posts bumped by fresh friend comments can be fetched again on later
-    // pages; keep only the first occurrence of each item.
+    // A background refresh can overlap an already loaded page.
     const seenKeys = new Set<string>();
     let boundaryShown = false;
     allPages.forEach((page, pageIndex) => {
@@ -232,7 +223,7 @@ export default function FeedPage() {
       window.removeEventListener("orientationchange", updateScrollMargin);
       observer.disconnect();
     };
-  }, [feedRows.length]);
+  }, []);
 
   const rowVirtualizer = useWindowVirtualizer({
     count: feedRows.length,
@@ -246,23 +237,35 @@ export default function FeedPage() {
   rowVirtualizerRef.current = rowVirtualizer;
 
   useEffect(() => {
-    const track = () => { scrollYRef.current = window.scrollY; };
-    window.addEventListener("scroll", track, { passive: true });
-    return () => window.removeEventListener("scroll", track);
+    window.addEventListener("scroll", trackScroll, { passive: true });
+    return () => window.removeEventListener("scroll", trackScroll);
   }, []);
   useLayoutEffect(() => () => {
+    if (!user?.id) return;
     feedSnapshot = {
+      userId: user.id,
       pages: pagesRef.current,
       scrollY: scrollYRef.current,
       measurements: [...rowVirtualizerRef.current.measurementsCache],
       savedAt: Date.now(),
     };
-  }, []);
-  useEffect(() => {
+  }, [user?.id]);
+  useLayoutEffect(() => {
     const snapshot = restoreRef.current;
     if (!snapshot || feedRows.length === 0 || virtualScrollMargin === 0) return;
     restoreRef.current = null;
-    window.scrollTo(0, snapshot.scrollY);
+    function restoreScroll() {
+      const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+      const top = Math.min(snapshot!.scrollY, max);
+      window.scrollTo({ top, behavior: "instant" });
+      trackScroll();
+    }
+    restoreScroll();
+    // Safari can finalize the incoming route's scroll range after its first layout.
+    const frame = requestAnimationFrame(() => {
+      if (Math.abs(window.scrollY - snapshot.scrollY) > 16) restoreScroll();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [feedRows.length, virtualScrollMargin]);
   const virtualRows = rowVirtualizer.getVirtualItems();
   const firstRenderedPostIndex = virtualRows.find((virtualRow) => feedRows[virtualRow.index]?.kind === "post")?.index;
@@ -270,11 +273,11 @@ export default function FeedPage() {
   useEffect(() => {
     const cursor = lastPage?.nextCursor;
     const lastVirtual = virtualRows[virtualRows.length - 1];
-    if (!cursor || !lastVirtual || loadingMore || loadMoreError) return;
+    if (!cursor || !lastVirtual || firstPageQuery.isFetching || loadingMore || loadMoreError) return;
     if (lastVirtual.index >= feedRows.length - 1) {
       void loadMore(cursor);
     }
-  }, [feedRows.length, lastPage?.nextCursor, loadMore, loadMoreError, loadingMore, virtualRows]);
+  }, [feedRows.length, firstPageQuery.isFetching, lastPage?.nextCursor, loadMore, loadMoreError, loadingMore, virtualRows]);
 
   async function submitPostDraft() {
     if (!text.trim() && !imageKey && !pollEnabled) return;
@@ -306,8 +309,9 @@ export default function FeedPage() {
           poll: pollEnabled ? { question: pollQuestion.trim(), options: normalizedOptions } : undefined,
         }),
       });
-      // The new post shows at the top right away; the refetch below only reconciles.
-      if (created?.post) {
+      const postMatchesView = !formatFiltered ||
+        (mode === "reading" ? !!created?.post.text && !created.post.imageKey : !!created?.post.imageKey);
+      if (created?.post && postMatchesView) {
         queryClient.setQueryData<FeedPageType>(["feed", "first"], (current) => current && {
           ...current,
           items: [{ type: "post", id: created.post.id, createdAt: created.post.createdAt, post: created.post }, ...current.items.filter((item) => !(item.type === "post" && item.id === created.post.id))],
@@ -328,7 +332,6 @@ export default function FeedPage() {
       setPollQuestion("");
       setPollOptions(["", ""]);
       setPostSendError(null);
-      setPlaceholder(pickComposerPlaceholder());
       setPages([]);
       await queryClient.invalidateQueries({ queryKey: ["feed", "first"] });
     } catch (error) {
@@ -412,8 +415,14 @@ export default function FeedPage() {
     void queryClient.invalidateQueries({ queryKey: ["feed", "first"] });
   }, [queryClient]);
 
+  function onFeedChanged() {
+    loadingMoreRef.current?.abort();
+    setPages([]);
+    setLoadMoreError(false);
+  }
+
   return (
-    <div ref={pageRef} className="mx-auto min-w-0 max-w-2xl overflow-x-clip px-4 py-4 sm:py-8">
+    <div ref={pageRef} {...feedSwipe} data-feed-mode={mode} className="mx-auto min-w-0 max-w-2xl overflow-x-clip px-4 py-4 sm:py-8">
       <PullToRefresh onRefresh={async () => {
         setPages([]);
         setLoadMoreError(false);
@@ -422,15 +431,13 @@ export default function FeedPage() {
           queryClient.invalidateQueries({ queryKey: ["stories"] }),
         ]);
       }} />
-      <PageHeader title="Forum" showSearch />
+      <PageHeader title="Friends" leading={<FeedViews onLeaveFriends={trackScroll} />} />
       <NavBar />
-      <StoriesBar />
-      <NowPlayingFeed />
-      <MusicMixFeed />
+      <StoriesBar showShorts={feedPreferences?.showShorts ?? true} />
 
-      <form ref={formRef} onSubmit={onPost} className={`${card} mb-4 flex flex-col gap-2.5 border-gray-200/90 bg-white/95 shadow-[0_10px_28px_rgba(15,23,42,0.06)] !p-3`}>
-        <div className="flex items-start gap-2.5">
-          {user && <span className="mt-0.5 shrink-0"><Avatar avatarKey={user.avatarKey} username={user.username} size={36} /></span>}
+      <form ref={formRef} onSubmit={onPost} className="friends-compose mb-3 flex flex-col px-2">
+        <div className="flex min-h-[3.25rem] items-start gap-1">
+          {user && <span className="ml-1 mt-[0.58rem] shrink-0"><Avatar avatarKey={user.avatarKey} username={user.username} size={34} /></span>}
           <MentionTextarea
             ref={textareaRef}
             value={text}
@@ -440,11 +447,25 @@ export default function FeedPage() {
               e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
             }}
             onFocus={() => setComposerFocused(true)}
-            placeholder={placeholder}
-            aria-label={placeholder}
-            className="min-h-10 min-w-0 flex-1 resize-none rounded-2xl border border-transparent bg-gray-50 px-3.5 py-2 text-[15px] leading-6 text-gray-900 placeholder:text-gray-400 transition-colors focus:border-gray-300 focus:bg-white focus:outline-none"
+            placeholder="Write a post…"
+            aria-label="Write a post"
+            className="friends-compose-input min-h-[3.25rem] min-w-0 flex-1 resize-none rounded-xl border-0 bg-transparent px-2 py-3.5 text-[15px] leading-6 focus:outline-none"
             rows={1}
           />
+          <div className="flex shrink-0 items-center gap-0.5 pt-1">
+            {!composerOpen && <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen}
+              onClick={() => setMusicOpen(true)} className="friends-quick-tool pressable">
+              <MusicIcon />
+            </button>}
+            <button type="button" aria-label="Feed settings" title="Feed settings" aria-haspopup="dialog" aria-expanded={sourcesOpen}
+              onClick={() => setSourcesOpen(true)} data-filtered={sourcesFiltered} className="friends-quick-tool pressable relative gap-1.5">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] shrink-0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M4 7h16M7 12h10M10 17h4" />
+              </svg>
+              <span className="hidden text-xs font-semibold min-[360px]:inline">Feed</span>
+              {sourcesFiltered && <span aria-hidden="true" className="absolute right-1 top-2 h-1.5 w-1.5 rounded-full bg-current" />}
+            </button>
+          </div>
         </div>
         {imageKey && (mediaType === "video" ? (
           <video src={mediaUrl(imageKey)} controls playsInline preload="metadata" className="max-h-64 w-full rounded-lg bg-black" />
@@ -495,8 +516,9 @@ export default function FeedPage() {
         )}
         {composerError && <p role="alert" className="text-xs text-red-600">{composerError}</p>}
         <div
-          className={`grid transition-[grid-template-rows,opacity,margin] duration-200 ease-out ${composerOpen ? "grid-rows-[1fr] opacity-100" : "-mt-2.5 grid-rows-[0fr] opacity-0"}`}
+          className={`grid transition-[grid-template-rows,opacity] duration-150 ease-out ${composerOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
           aria-hidden={!composerOpen}
+          ref={(element) => { if (element) element.inert = !composerOpen; }}
         >
           <div className="min-h-0 overflow-hidden">
             <div className="flex items-center gap-1.5 border-t border-gray-100 pb-5 pt-2.5">
@@ -567,8 +589,26 @@ export default function FeedPage() {
       </form>
 
       {user && <Sheet open={musicOpen} title="Music" onClose={() => setMusicOpen(false)} tall>
-        <MusicControls username={user.username} isOwnProfile />
+        <MusicControls username={user.username} isOwnProfile showFriendActivity />
       </Sheet>}
+      {user && <Sheet open={sourcesOpen} title="Feed settings" onClose={() => setSourcesOpen(false)} className="feed-panel">
+        <FeedControls userId={user.id} onFeedChanged={onFeedChanged} />
+      </Sheet>}
+      {user && feedPreferences?.suggestionsEnabled && (
+        <>
+          <button type="button" className="feed-discover pressable mb-3 flex w-full items-center gap-2 rounded-xl px-3 text-left"
+            aria-haspopup="dialog" aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
+              <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
+            </svg>
+            <span className="flex-1 text-sm font-semibold">For You</span>
+            <span aria-hidden="true" className="text-sm">›</span>
+          </button>
+          <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall className="feed-panel">
+            <FeedSuggestions userId={user.id} preferences={feedPreferences} />
+          </Sheet>
+        </>
+      )}
 
       {postSendError && (
         <div role="alert" className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -584,12 +624,10 @@ export default function FeedPage() {
         </div>
       )}
 
-      <FeedSourceFilter onChanged={() => setPages([])} />
-
       {firstPageQuery.isLoading && <CardListSkeleton rows={3} />}
       {firstPageQuery.isError && (
         <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          Could not load the forum. Pull to refresh or try again.
+          Could not load Friends. Pull to refresh or try again.
         </p>
       )}
 
@@ -614,11 +652,12 @@ export default function FeedPage() {
                     currentUserId={user?.id}
                     onDeleted={onPostDeleted}
                     mediaPriority={virtualRow.index === firstRenderedPostIndex}
+                    compact
                   />
                 </div>
               ) : row.kind === "external" ? (
                 <div className="pb-3">
-                  <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])} />
+                  <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])} compact />
                 </div>
               ) : (
                 <div className="pb-3">
@@ -645,7 +684,13 @@ export default function FeedPage() {
         </div>
       )}
 
-      {!lastPage?.nextCursor && allPages.length > 0 && (
+      {!lastPage?.nextCursor && allPages.length > 0 && feedRows.length === 0 && (
+        <div className="py-12 text-center">
+          <p className="text-sm text-gray-500">{formatFiltered ? "No posts match this view right now." : "Posts from people you follow will appear here."}</p>
+          <Link to="/people" className={`${btnSecondary} mt-3 inline-flex items-center text-sm`}>Find friends</Link>
+        </div>
+      )}
+      {!lastPage?.nextCursor && feedRows.length > 0 && (
         !hasNewFeedItems || feedRows.some((row) => row.kind === "boundary")
           ? <p className="py-8 text-center text-xs text-gray-400">No more posts.</p>
           : <FeedCaughtUp />

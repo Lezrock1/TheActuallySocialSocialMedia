@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { EXTERNAL_SUGGESTION_TOPICS } from "@app/shared";
 import type { ExternalFollowSummary, ExternalPlatform, ExternalProfile, ExternalSuggestionTopic, PublicUser } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
@@ -38,10 +38,13 @@ async function fetchSuggestions(): Promise<SuggestedUser[]> {
 
 export default function PeopleSearchPage() {
   const queryClient = useQueryClient();
+  const [params] = useSearchParams();
+  const fromNews = params.get("source") === "bluesky";
+  const following = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<SearchScope>("intouch");
-  const [topic, setTopic] = useState<ExternalSuggestionTopic>("trending");
+  const [scope, setScope] = useState<SearchScope>(fromNews ? "bluesky" : "intouch");
+  const [topic, setTopic] = useState<ExternalSuggestionTopic>(fromNews ? "news" : "trending");
   const deferredQuery = useDeferredValue(query.trim().replace(/^@/, ""));
 
   useEffect(() => {
@@ -83,6 +86,7 @@ export default function PeopleSearchPage() {
     onError: (_error, _person, context) => {
       if (context?.previous) queryClient.setQueryData(["people-suggestions"], context.previous);
     },
+    onSettled: () => { following.current = false; },
     onSuccess: async (_data, person) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["people-suggestions"] }),
@@ -107,7 +111,7 @@ export default function PeopleSearchPage() {
   });
   const externalFollowMutation = useMutation({
     mutationFn: (profile: ExternalProfile) =>
-      apiFetch("/external/follows", {
+      apiFetch<{ followId: string }>("/external/follows", {
         method: "POST",
         body: JSON.stringify({ platform: profile.platform, handle: profile.handle }),
       }),
@@ -150,6 +154,14 @@ export default function PeopleSearchPage() {
       <PullToRefresh onRefresh={() => (deferredQuery ? searchQuery.refetch() : suggestionsQuery.refetch())} />
       <PageHeader title="Find people" />
       <NavBar />
+      {fromNews && <Link to="/news" className="mb-3 inline-flex min-h-10 items-center text-sm font-medium underline">Back to News</Link>}
+      {fromNews && externalFollowMutation.isSuccess && externalFollowMutation.variables.platform === "bluesky" &&
+        externalFollows.some((follow) => follow.followId === externalFollowMutation.data.followId) && (
+        <Link to={`/news?schedule=${encodeURIComponent(externalFollowMutation.data.followId)}`}
+          className="feed-discover pressable mb-3 flex items-center rounded-xl px-3 text-sm font-semibold">
+          Set delivery times for {externalFollowMutation.variables.displayName || externalFollowMutation.variables.handle}
+        </Link>
+      )}
 
       <section className="mb-4 rounded-2xl border border-gray-200 bg-[linear-gradient(140deg,#f0f9ff_0%,#ffffff_55%,#eef2ff_100%)] p-4">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-700">Discover</p>
@@ -233,7 +245,11 @@ export default function PeopleSearchPage() {
                 </span>
                 {deferredQuery && <span className="text-xs font-medium text-gray-500">View profile</span>}
                 </Link>
-                {!deferredQuery && <button type="button" aria-label={`Follow @${person.username}`} disabled={followMutation.isPending} onClick={() => followMutation.mutate(person)} className={`${btnSecondary} shrink-0 text-xs`}>
+                {!deferredQuery && <button type="button" aria-label={`Follow @${person.username}`} disabled={followMutation.isPending} onClick={() => {
+                  if (following.current) return;
+                  following.current = true;
+                  followMutation.mutate(person);
+                }} className={`${btnSecondary} shrink-0 text-xs`}>
                   {followMutation.isPending && followMutation.variables?.id === person.id ? "Following..." : "Follow"}
                 </button>}
               </div>
@@ -329,7 +345,10 @@ export default function PeopleSearchPage() {
           )}
         </section>
       )}
-      {followMutation.isError && <p role="alert" className="mt-3 text-sm text-red-600">Could not follow this profile. Try again.</p>}
+      <p role="status" className="sr-only">
+        {followMutation.isPending ? `Following @${followMutation.variables.username}…` : followMutation.isSuccess ? `Following @${followMutation.variables.username}` : ""}
+      </p>
+      {followMutation.isError && <p role="alert" className="mt-3 text-sm text-red-600">Could not follow @{followMutation.variables.username}. Try again.</p>}
 
       {scope === "intouch" && deferredQuery && searchQuery.hasNextPage && (
         <button

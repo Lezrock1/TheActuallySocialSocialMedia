@@ -50,13 +50,15 @@ const MODE_CONFIG: Record<
 export default function AiChatPanel({
   postId,
   externalPost,
-  date,
+  leading,
   actions,
+  compact = false,
 }: {
   postId?: string;
   externalPost?: ExternalFeedPost;
-  date: ReactNode;
+  leading?: ReactNode;
   actions?: ReactNode;
+  compact?: boolean;
 }) {
   const queryClient = useQueryClient();
   const panelKey = postId ?? `external-${externalPost?.url ?? "post"}`;
@@ -201,17 +203,19 @@ export default function AiChatPanel({
   }
 
   return (
-    <div className="mt-3 w-full">
-      <div className="flex h-9 min-w-0 items-center justify-between gap-2">
-        {date}
-        <div className="flex shrink-0 items-center gap-2">
+    <div className={`w-full ${compact ? "mt-3 border-t border-gray-100 pt-0.5" : "mt-3"}`}>
+      <div className={`flex min-w-0 items-center ${compact ? "min-h-11 flex-wrap" : "h-9 justify-between gap-2"}`}>
+        {leading}
+        <div className={`ml-auto flex shrink-0 items-center ${compact ? "gap-0.5" : "gap-2"}`}>
           {actions}
           <button
             type="button"
             onClick={() => setExpanded((value) => !value)}
             aria-expanded={expanded}
             aria-controls={`ai-modes-${panelKey}`}
-            className="flex h-9 shrink-0 items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition-[background-color,transform] hover:bg-gray-50 active:scale-95"
+            className={compact
+              ? "feed-card-action pressable"
+              : "flex h-9 shrink-0 items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition-[background-color,transform] hover:bg-gray-50 active:scale-95"}
           >
             AI Tools
             <span aria-hidden="true" className="text-gray-400">{expanded ? "−" : "+"}</span>

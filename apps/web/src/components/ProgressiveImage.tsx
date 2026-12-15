@@ -27,7 +27,7 @@ export default function ProgressiveImage({ mediaKey, className = "", priority = 
         fetchPriority={priority ? "high" : "low"}
         decoding="async"
         onError={() => setPreviewFailed(true)}
-        className={`block max-h-96 w-full scale-110 object-cover blur-xl transition-opacity duration-500 ${loaded ? "opacity-0" : "opacity-100"}`}
+        className={`block min-h-28 max-h-96 w-full object-cover transition-opacity duration-200 ${loaded ? "opacity-0" : "scale-105 blur-md opacity-100"}`}
       />
       <img
         ref={fullRef}
@@ -37,7 +37,7 @@ export default function ProgressiveImage({ mediaKey, className = "", priority = 
         fetchPriority={priority ? "high" : "low"}
         decoding="async"
         onLoad={() => setLoaded(true)}
-        className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-500 ${loaded ? "opacity-100" : "opacity-0"}`}
+        className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
       />
     </div>
   );

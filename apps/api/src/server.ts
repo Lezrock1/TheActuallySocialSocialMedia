@@ -1,9 +1,10 @@
-import Fastify from "fastify";
+import Fastify, { LogController } from "fastify";
 import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
 import { env } from "./env.js";
-import { ensureBucket } from "./storage.js";
+import { checkMediaStorage, ensureBucket } from "./storage.js";
+import { prisma } from "./db.js";
 import { ensureBootstrapInvitation } from "./invitations.js";
 import { startQuietHoursDigestJob } from "./quietHoursDigest.js";
 import { createRealtimeServer } from "./realtime.js";
@@ -23,21 +24,30 @@ import { invitationRoutes } from "./routes/invitations.js";
 import { circleRoutes } from "./routes/circles.js";
 import { accountExportRoutes } from "./routes/accountExport.js";
 import { commentRoutes } from "./routes/comments.js";
+import { legalRoutes } from "./routes/legal.js";
 import { moderationRoutes } from "./routes/moderation.js";
 import { closeFriendRoutes } from "./routes/closeFriends.js";
 import { notificationRoutes } from "./routes/notifications.js";
 import { encryptionRoutes } from "./routes/encryption.js";
 import { pollRoutes } from "./routes/polls.js";
 import { deploymentRoutes } from "./routes/deployment.js";
+import { qualityRoutes } from "./routes/quality.js";
 import { usageRoutes } from "./routes/usage.js";
 import { musicRoutes } from "./routes/music.js";
 import { externalRoutes } from "./routes/external.js";
+import { newsRoutes } from "./routes/news.js";
+import { feedPreferenceRoutes } from "./routes/feedPreferences.js";
+import { startNewsJob } from "./news.js";
 import { BusyError } from "./auth/passwords.js";
 import { createRateLimiter, sendRateLimited } from "./rateLimit.js";
 
 async function main(): Promise<void> {
   // Caddy is the only ingress and sets X-Forwarded-For, so the client IP is trustworthy.
-  const app = Fastify({ logger: true, trustProxy: true });
+  const app = Fastify({
+    logger: true,
+    trustProxy: true,
+    logController: new LogController({ disableRequestLogging: true }),
+  });
 
   const globalLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 600 });
   app.addHook("onRequest", async (request, reply) => {
@@ -50,15 +60,20 @@ async function main(): Promise<void> {
     if (error instanceof BusyError) {
       return reply.code(503).header("Retry-After", "5").send({ error: "Server is busy. Please try again shortly." });
     }
-    request.log.error(error);
-    const statusCode = (error as { statusCode?: number }).statusCode;
-    if (statusCode && statusCode >= 400 && statusCode < 500) {
-      return reply.code(statusCode).send({ error: error.message });
+    if (error && typeof error === "object" && "statusCode" in error &&
+        typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 500) {
+      const message = "message" in error && typeof error.message === "string" ? error.message : "Request failed";
+      return reply.code(error.statusCode).send({ error: message });
     }
+    request.log.error({ method: request.method, route: request.routeOptions.url, status: 500 }, "API request failed");
     return reply.code(500).send({ error: "Internal server error" });
   });
 
-  await app.register(cors, { origin: env.corsOrigin, credentials: true });
+  await app.register(cors, {
+    origin: env.corsOrigin,
+    credentials: true,
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+  });
   await app.register(cookie);
   await app.register(multipart);
 
@@ -70,8 +85,23 @@ async function main(): Promise<void> {
   startCleanupJob(app.log);
   startQuietHoursDigestJob(app.log);
   startMomentJob(app.log);
+  startNewsJob(app.log);
 
   app.get("/health", async () => ({ ok: true }));
+  let readiness: Promise<boolean> | undefined;
+  app.get("/ready", async (_request, reply) => {
+    // Share an in-flight check so an unavailable database cannot accumulate probes.
+    readiness ??= Promise.allSettled([
+      prisma.$queryRaw`SELECT 1`,
+      checkMediaStorage(AbortSignal.timeout(2000)),
+    ]).then((results) => results.every((result) => result.status === "fulfilled"))
+      .finally(() => { readiness = undefined; });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 2500); });
+    const ok = await Promise.race([readiness, deadline]);
+    clearTimeout(timer);
+    return reply.header("Cache-Control", "no-store").code(ok ? 200 : 503).send({ ok });
+  });
 
   await app.register(authRoutes);
   await app.register(followRoutes);
@@ -86,6 +116,7 @@ async function main(): Promise<void> {
   await app.register(commentRoutes);
   await app.register(momentRoutes);
   await app.register(moderationRoutes);
+  await app.register(legalRoutes);
   await app.register(closeFriendRoutes);
   await app.register(circleRoutes);
   await app.register(accountExportRoutes);
@@ -94,8 +125,11 @@ async function main(): Promise<void> {
   await app.register(pollRoutes);
   await app.register(deploymentRoutes);
   await app.register(usageRoutes);
+  await app.register(qualityRoutes);
   await app.register(musicRoutes);
   await app.register(externalRoutes);
+  await app.register(newsRoutes);
+  await app.register(feedPreferenceRoutes);
 
   await app.listen({ port: env.port, host: "0.0.0.0" });
 }

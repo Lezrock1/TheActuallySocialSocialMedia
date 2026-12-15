@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.js";
+import Avatar from "./Avatar.js";
 
 const menuItem = "flex items-center gap-3 rounded-xl px-3 py-2.5 font-medium text-gray-800 transition-colors hover:bg-gray-50 active:bg-gray-100";
 const subItem = "flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-gray-600 transition-colors hover:bg-white hover:text-gray-900";
@@ -8,14 +10,15 @@ const subItem = "flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-g
 export default function PageHeader({
   title,
   showSearch = true,
+  leading,
 }: {
   title: string;
   showSearch?: boolean;
+  leading?: ReactNode;
 }) {
   const { user, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
-  const [comingSoon, setComingSoon] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   function closeMenu() {
@@ -39,20 +42,19 @@ export default function PageHeader({
     };
   }, [menuOpen]);
 
-  const headerIconButton =
-    "flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-transparent text-gray-600 transition-[background-color,color,transform] duration-200 hover:bg-gray-100 hover:text-gray-900 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#007AFF]/15 sm:h-9 sm:w-9 sm:border-gray-200";
+  const headerIconButton = "app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full";
 
-  function showComingSoon(section: string) {
-    setMenuOpen(false);
-    setComingSoon(section);
-  }
+
 
   return (
-    <header className="page-header-enter relative z-50 mb-2 flex items-center justify-between">
-      <h1 className="min-w-0 flex-1 truncate text-xl font-semibold">{title}</h1>
-      <div className="flex shrink-0 items-center gap-1 text-sm sm:gap-2">
-        <Link to={`/u/${user?.username}`} aria-label={`Your profile: @${user?.username}`} className="profile-link max-w-28 sm:max-w-none">
-          <span className="truncate">@{user?.username}</span>
+    <header className={`app-page-header page-header-enter glass-surface relative z-50 flex min-w-0 items-center justify-between ${leading ? "mb-2 gap-1" : "mb-3"}`}>
+      {leading ? <div className="min-w-0 flex-1">{leading}</div>
+        : <h1 className="min-w-0 flex-1 truncate text-[1.375rem] font-semibold tracking-[-0.035em]">{title}</h1>}
+      <div className={`flex shrink-0 items-center text-sm ${leading ? "" : "gap-1 sm:gap-2"}`}>
+        <Link to={`/u/${user?.username}`} aria-label={`Your profile: @${user?.username}`}
+          className={leading ? headerIconButton : "profile-link max-w-28 sm:max-w-none"}>
+          {leading && user ? <Avatar avatarKey={user.avatarKey} username={user.username} size={29} />
+            : <span className="truncate">@{user?.username}</span>}
         </Link>
         {showSearch && (
           <Link
@@ -87,7 +89,7 @@ export default function PageHeader({
           {menuOpen && (
             <div
               role="menu"
-              className="menu-enter absolute right-0 top-full mt-2 w-60 origin-top-right overflow-hidden rounded-2xl border border-gray-200/80 bg-white/95 p-1.5 text-sm shadow-[0_18px_40px_-12px_rgba(15,23,42,0.28)] backdrop-blur-xl"
+              className="app-header-menu glass-surface menu-enter absolute right-0 top-full mt-2 w-60 origin-top-right overflow-hidden rounded-2xl p-1.5 text-sm"
             >
                 <Link to="/settings/ai" role="menuitem" onClick={closeMenu} className={menuItem}>
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] shrink-0 text-gray-400" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3ZM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15Z" /></svg>
@@ -139,18 +141,8 @@ export default function PageHeader({
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  closeMenu();
-                  setComingSoon("About us");
-                }}
-                className={`${menuItem} w-full text-left`}
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] shrink-0 text-gray-400" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
-                About us
-              </button>
+              <Link to="/settings/reports" role="menuitem" onClick={closeMenu} className={menuItem}>Reports</Link>
+              <Link to="/privacy" role="menuitem" onClick={closeMenu} className={menuItem}>Privacy and contact</Link>
               <div className="mx-2 my-1 border-t border-gray-100" />
               <button
                 type="button"
@@ -165,47 +157,7 @@ export default function PageHeader({
           )}
         </div>
       </div>
-      {comingSoon && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 px-4"
-          onClick={() => setComingSoon(null)}
-        >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="coming-soon-title"
-            className="w-full max-w-xs rounded-xl bg-white p-5 shadow-xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <h2 id="coming-soon-title" className="text-base font-semibold">{comingSoon}</h2>
-            {comingSoon === "About us" ? (
-              <div className="mt-2 text-sm leading-6 text-gray-600">
-                <p>
-                  InTouch is an open-source and non-profit social space to share moments and stay connected with people. We believe technology, AI, and social media should serve people — not maximize screen time or attention. With a chronological feed, no ads or ranking, plus stories, Snaps, and direct messages, InTouch helps you stay up to date and spend more time together in real life. Our goal is to put people back in control of social media.
-                </p>
-                <a
-                  href="https://github.com/Lezrock1/TheActuallySocialSocialMedia"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-3 inline-block font-medium text-gray-900 underline underline-offset-2 hover:text-gray-600"
-                >
-                  View the open-source project on GitHub
-                </a>
-                <p className="mt-4 font-bold text-gray-900">Power to the people! 🦖</p>
-              </div>
-            ) : (
-              <p className="mt-2 text-sm leading-6 text-gray-600">Coming soon 🦖</p>
-            )}
-            <button
-              type="button"
-              onClick={() => setComingSoon(null)}
-              className="mt-4 min-h-10 w-full rounded-lg bg-black px-4 py-2 text-sm font-medium text-white"
-            >
-              Close
-            </button>
-          </section>
-        </div>
-      )}
+
     </header>
   );
 }

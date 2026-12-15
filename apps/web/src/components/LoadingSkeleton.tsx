@@ -111,11 +111,11 @@ export function ConversationRowsSkeleton({ rows = 6 }: { rows?: number }) {
 
 export function StoriesRowSkeleton() {
   return (
-    <div aria-hidden="true" className="mb-4 flex gap-4 overflow-hidden pb-2">
+    <div aria-hidden="true" className="friends-story-rail flex overflow-hidden">
       {Array.from({ length: 6 }, (_, index) => (
-        <div key={index} className="flex w-16 shrink-0 flex-col items-center gap-2">
-          <Bone className="skeleton-round h-16 w-16" />
-          <Bone className="h-2.5 w-12" />
+        <div key={index} className="flex w-14 shrink-0 flex-col items-center gap-1">
+          <Bone className="skeleton-round h-14 w-14" />
+          <Bone className="h-[1.03125rem] w-10" />
         </div>
       ))}
     </div>
@@ -198,12 +198,12 @@ export function InlineSkeletonText({ width: widthClass = "w-32" }: { width?: str
   return <Bone className={`inline-block h-3 align-middle ${widthClass}`} />;
 }
 
-function HeaderSkeleton() {
+function HeaderSkeleton({ feed = false }: { feed?: boolean }) {
   return (
     <div aria-hidden="true" className="mb-2 flex items-center justify-between">
-      <Bone className="h-6 w-32" />
+      <Bone className={feed ? "skeleton-round h-10 w-36" : "h-6 w-32"} />
       <div className="flex items-center gap-2">
-        <Bone className="skeleton-round h-9 w-24" />
+        <Bone className={feed ? "skeleton-round h-9 w-9" : "skeleton-round h-9 w-24"} />
         <Bone className="skeleton-round h-9 w-9" />
         <Bone className="skeleton-round h-9 w-9" />
       </div>
@@ -230,8 +230,16 @@ function routeBody(pathname: string) {
     return (
       <>
         <StoriesRowSkeleton />
-        <Bone className="mb-4 h-24 w-full rounded-xl" />
+        <Bone className="mb-3 h-[3.25rem] w-full rounded-xl" />
         <CardListSkeleton rows={3} />
+      </>
+    );
+  }
+  if (pathname === "/news") {
+    return (
+      <>
+        <Bone className="mb-4 h-14 w-full rounded-xl" />
+        <CardListSkeleton rows={2} />
       </>
     );
   }
@@ -295,7 +303,7 @@ export function RouteSkeleton() {
   const wide = pathname.startsWith("/dms");
   return (
     <div aria-busy="true" className={`mx-auto px-4 py-4 sm:py-8 ${wide ? "max-w-7xl" : "max-w-2xl"}`}>
-      <HeaderSkeleton />
+      <HeaderSkeleton feed={pathname === "/" || pathname === "/news"} />
       <DesktopNavSkeleton />
       {routeBody(pathname)}
     </div>

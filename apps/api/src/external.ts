@@ -1,5 +1,5 @@
 import type { ExternalFollow, ExternalPost, ExternalRepost, Prisma } from "@prisma/client";
-import type { ExternalFeedPost, ExternalPlatform, ExternalProfile, ExternalStoryItem, FeedItem } from "@app/shared";
+import type { ExternalFeedPost, ExternalPlatform, ExternalProfile, ExternalStoryItem, FeedItem, FeedMode } from "@app/shared";
 import { prisma } from "./db.js";
 import { toPublicUser } from "./serializers.js";
 import { getBlockedUserIds } from "./visibility.js";
@@ -449,8 +449,7 @@ async function fetchFollowPosts(follow: ExternalFollow): Promise<ExternalFeedPos
   }
 }
 
-export async function syncFollow(follow: ExternalFollow): Promise<void> {
-  const posts = await fetchFollowPosts(follow);
+async function storeFollowPosts(follow: ExternalFollow, posts: ExternalFeedPost[]): Promise<void> {
   for (const post of posts) {
     const isShort = (post as ExternalFeedPost & { isShort?: boolean }).isShort ?? false;
     await prisma.externalPost.upsert({
@@ -476,7 +475,42 @@ export async function syncFollow(follow: ExternalFollow): Promise<void> {
       },
     });
   }
+}
+
+export async function syncFollow(follow: ExternalFollow): Promise<void> {
+  await storeFollowPosts(follow, await fetchFollowPosts(follow));
   await prisma.externalFollow.update({ where: { id: follow.id }, data: { lastSyncedAt: new Date() } });
+}
+
+export async function syncNewsFollow(follow: ExternalFollow): Promise<void> {
+  const enabledAt = follow.newsEnabledAt;
+  if (!enabledAt || follow.platform !== "bluesky") return;
+  const startedAt = new Date();
+  const since = Math.max(enabledAt.getTime(), (follow.newsSyncedAt?.getTime() ?? 0) - STALE_AFTER_MS);
+  const params = new URLSearchParams({ actor: follow.externalId, limit: "100", filter: "posts_no_replies" });
+  const prefix = `at://${follow.externalId}/`;
+  // Keep the worker bounded even if a publisher or upstream returns an unusually long history.
+  for (let page = 0; page < 10; page++) {
+    const data = await fetchJson<{ feed?: BskyFeedItem[]; cursor?: string }>(
+      `${BSKY_API}/app.bsky.feed.getAuthorFeed?${params}`
+    );
+    if (!data?.feed) throw new Error("Could not refresh Bluesky news");
+    const originals = data.feed.filter((item) => item.post?.uri.startsWith(prefix));
+    const newPosts = bskyFeedToPosts(follow.handle, originals)
+      .filter((post) => Date.parse(post.publishedAt) >= enabledAt.getTime());
+    await storeFollowPosts(follow, newPosts);
+
+    const reachedPreviousSync = originals.some(({ post }) => {
+      const indexedAt = post?.indexedAt ?? post?.record?.createdAt;
+      return indexedAt !== undefined && Date.parse(indexedAt) < since;
+    });
+    if (!data.cursor || reachedPreviousSync || data.cursor === params.get("cursor")) break;
+    params.set("cursor", data.cursor);
+  }
+  await prisma.externalFollow.updateMany({
+    where: { id: follow.id, newsEnabledAt: enabledAt, OR: [{ newsSyncedAt: null }, { newsSyncedAt: { lt: startedAt } }] },
+    data: { newsSyncedAt: startedAt, lastSyncedAt: new Date() },
+  });
 }
 
 export async function syncStaleExternalFollows(userId: string): Promise<void> {
@@ -493,6 +527,7 @@ export async function syncStaleExternalFollows(userId: string): Promise<void> {
 
 export function cachedExternalContent(post: ExternalPost & { follow: ExternalFollow }): ExternalFeedPost {
   return {
+    isShort: post.isShort,
     platform: post.platform as ExternalPlatform, externalId: post.externalId,
     authorHandle: post.follow.handle, authorName: post.follow.displayName,
     authorAvatarUrl: post.follow.avatarUrl, profileUrl: post.follow.profileUrl,
@@ -503,6 +538,7 @@ export function cachedExternalContent(post: ExternalPost & { follow: ExternalFol
 
 export function repostContent(post: ExternalRepost): ExternalFeedPost {
   return {
+    isShort: post.isShort,
     platform: post.platform as ExternalPlatform, externalId: post.externalId,
     authorHandle: post.authorHandle, authorName: post.authorName,
     authorAvatarUrl: post.authorAvatarUrl, profileUrl: post.profileUrl,
@@ -524,6 +560,8 @@ export async function externalFeedItems(userId: string, options: {
   limit?: number;
   cursor?: Pick<FeedItem, "id" | "type" | "createdAt"> | null;
   authorIds?: string[];
+  format?: FeedMode;
+  showShorts?: boolean;
 } = {}): Promise<FeedItem[]> {
   const { hiddenExternalPlatforms = [] } = await prisma.user.findUniqueOrThrow({
     where: { id: userId }, select: { hiddenExternalPlatforms: true },
@@ -541,14 +579,10 @@ export async function externalFeedItems(userId: string, options: {
     ...(cursor.type === "post" ? [{ createdAt: date }]
       : cursor.id.startsWith("repost:") ? [{ createdAt: date, id: { lt: cursor.id.slice(7) } }] : []),
   ] } : {};
-  const [posts, reposts, ownReposts] = await Promise.all([
-    prisma.externalPost.findMany({
-      where: { ...ownBoundary, follow: { userId }, platform: { notIn: hiddenExternalPlatforms } },
-      include: { follow: true }, orderBy: [{ publishedAt: "desc" }, { id: "desc" }], take: limit + 1,
-    }),
-    prisma.externalRepost.findMany({
-      where: { ...repostBoundary, userId: { in: options.authorIds ?? [userId] }, platform: { notIn: hiddenExternalPlatforms } },
-      include: { user: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1,
+  const [newsOnlySources, ownReposts] = await Promise.all([
+    prisma.externalFollow.findMany({
+      where: { userId, platform: "bluesky", newsOnly: true },
+      select: { handle: true },
     }),
     prisma.externalRepost.findMany({ where: { userId }, select: { platform: true, externalId: true, url: true } }),
   ]);
@@ -556,10 +590,56 @@ export async function externalFeedItems(userId: string, options: {
   const decorate = (content: ExternalFeedPost) => ({
     ...content, repostedByMe: mine.has(JSON.stringify([content.platform, content.externalId, content.url])),
   });
-  // The viewer's own repost card (with comments) replaces the original card.
-  const unreposted = posts.filter((post) => !decorate(cachedExternalContent(post)).repostedByMe);
+  const ownWhere: Prisma.ExternalPostWhereInput = {
+    ...ownBoundary, follow: { userId, newsOnly: false }, platform: { notIn: hiddenExternalPlatforms },
+  };
+  const formatFilter: Prisma.ExternalPostWhereInput & Prisma.ExternalRepostWhereInput =
+    options.format === "reading"
+      ? { platform: { in: ["bluesky", "mastodon"] }, text: { not: null }, mediaUrl: null }
+      : options.format === "entertainment"
+        ? { OR: [{ platform: { in: ["youtube", "twitch"] } }, { mediaUrl: { not: null } }, { thumbnailUrl: { not: null } }] }
+        : {};
+  const contentFilters = [formatFilter, ...(options.showShorts === false ? [{ isShort: false }] : [])];
+  async function originalPosts(): Promise<FeedItem[]> {
+    const items: FeedItem[] = [];
+    let after: { id: string; publishedAt: Date } | undefined;
+    while (items.length <= limit) {
+      const posts: (ExternalPost & { follow: ExternalFollow })[] = await prisma.externalPost.findMany({
+        where: {
+          ...ownWhere,
+          AND: [...contentFilters, ...(after ? [{
+            OR: [{ publishedAt: { lt: after.publishedAt } }, { publishedAt: after.publishedAt, id: { lt: after.id } }],
+          }] : [])],
+        },
+        include: { follow: true },
+        orderBy: [{ publishedAt: "desc" }, { id: "desc" }], take: limit + 1,
+      });
+      for (const post of posts) {
+        const content = decorate(cachedExternalContent(post));
+        if (content.repostedByMe) continue; // The viewer's own repost replaces the original.
+        items.push({ type: "external", id: `external:${post.id}`, createdAt: content.publishedAt, external: content });
+        if (items.length > limit) break;
+      }
+      if (posts.length <= limit) break;
+      after = posts.at(-1);
+    }
+    return items;
+  }
+  const [originals, reposts] = await Promise.all([
+    originalPosts(),
+    prisma.externalRepost.findMany({
+      where: {
+        ...repostBoundary, userId: { in: options.authorIds ?? [userId] }, platform: { notIn: hiddenExternalPlatforms },
+        AND: contentFilters,
+        ...(newsOnlySources.length > 0 ? {
+          NOT: { platform: "bluesky", authorHandle: { in: newsOnlySources.map((source) => source.handle), mode: "insensitive" } },
+        } : {}),
+      },
+      include: { user: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1,
+    }),
+  ]);
   return [
-    ...unreposted.map((post): FeedItem => ({ type: "external", id: `external:${post.id}`, createdAt: post.publishedAt.toISOString(), external: { ...decorate(cachedExternalContent(post)), commentCount: undefined } })),
+    ...originals,
     ...reposts.map((post): FeedItem => ({ type: "external", id: `repost:${post.id}`, createdAt: post.createdAt.toISOString(), external: { ...decorate(repostContent(post)), repostedBy: toPublicUser(post.user), repostId: post.id, commentCount: post.commentCount } })),
   ];
 }
@@ -583,11 +663,12 @@ export async function repostFeedItems(
 }
 
 export async function externalStoryItems(userId: string): Promise<ExternalStoryItem[]> {
-  const { hiddenExternalPlatforms } = await prisma.user.findUniqueOrThrow({
-    where: { id: userId }, select: { hiddenExternalPlatforms: true },
+  const { hiddenExternalPlatforms, showShorts, feedMode, filterFeedByMode } = await prisma.user.findUniqueOrThrow({
+    where: { id: userId }, select: { hiddenExternalPlatforms: true, showShorts: true, feedMode: true, filterFeedByMode: true },
   });
+  if (filterFeedByMode && feedMode === "reading") return [];
   const follows = await prisma.externalFollow.findMany({
-    where: { userId, platform: { in: ["youtube", "twitch"], notIn: hiddenExternalPlatforms } },
+    where: { userId, platform: { in: showShorts ? ["youtube", "twitch"] : ["twitch"], notIn: hiddenExternalPlatforms } },
     include: {
       posts: {
         where: { isShort: true, publishedAt: { gt: new Date(Date.now() - 48 * 60 * 60 * 1000) } },

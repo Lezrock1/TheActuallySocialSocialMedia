@@ -44,7 +44,7 @@ function IconButton({
       aria-label={label}
       title={label}
       aria-pressed={active}
-      className={`flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md transition-[background-color,transform] active:scale-90 disabled:opacity-40 ${active ? "bg-white text-black" : "bg-black/35 text-white hover:bg-black/50"}`}
+      className={`pressable flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-40 ${active ? "bg-white text-black" : "glass-media-control"}`}
     >
       {children}
     </button>
@@ -675,19 +675,19 @@ export default function CameraCapture({
           autoPlay
           muted
           playsInline
-          className={`object-cover transition-opacity duration-300 ${dual && swapped ? "absolute bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-lg border-2 border-white/80 shadow-lg" : "h-full w-full"} ${ready ? "opacity-100" : "opacity-0"}`}
+          className={`object-cover transition-opacity duration-150 ${dual && swapped ? "absolute bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg" : "h-full w-full"} ${ready ? "opacity-100" : "opacity-0"}`}
           style={{ transform: `${facing === "user" ? "scaleX(-1) " : ""}scale(${!dual && digitalZoom ? zoom : 1})` }}
         />
         {dual && <>
           <video ref={secondaryVideoRef} aria-label="Second camera preview" autoPlay muted playsInline
-            className={`absolute object-cover transition-opacity duration-300 ${swapped ? "inset-0 h-full w-full" : "bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-lg border-2 border-white/80 shadow-lg"} ${ready ? "opacity-100" : "opacity-0"}`}
+            className={`absolute object-cover transition-opacity duration-150 ${swapped ? "inset-0 h-full w-full" : "bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg"} ${ready ? "opacity-100" : "opacity-0"}`}
             style={{ transform: facing === "environment" ? "scaleX(-1)" : undefined }} />
           <button type="button" aria-label="Swap dual camera views" title="Swap camera views" disabled={!ready}
             onClick={flipCamera} className="absolute bottom-[16%] right-[4%] z-20 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" />
         </>}
         {!ready && !failure && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <span className="h-8 w-8 animate-spin rounded-full border-2 border-white/70 border-t-transparent" />
+          <div role="status" aria-label="Preparing camera" className="absolute inset-0 flex items-center justify-center">
+            <span aria-hidden="true" className="h-8 w-8 animate-spin rounded-full border-2 border-white/70 border-t-transparent" />
           </div>
         )}
         {failure && <FailurePanel failure={failure} onRetry={() => setNonce((value) => value + 1)} onPickFile={onPickFile} />}
@@ -741,7 +741,7 @@ export default function CameraCapture({
               type="button"
               onClick={() => setTimer((value) => TIMERS[(TIMERS.indexOf(value) + 1) % TIMERS.length])}
               aria-label={timer ? `Timer ${timer} seconds` : "Timer off"}
-              className={`flex h-11 min-w-11 items-center justify-center gap-1 rounded-full px-3 text-xs font-semibold backdrop-blur-md transition-[background-color,transform] active:scale-90 ${timer ? "bg-white text-black" : "bg-black/35 text-white hover:bg-black/50"}`}
+              className={`pressable flex h-11 min-w-11 items-center justify-center gap-1 rounded-full px-3 text-xs font-semibold ${timer ? "bg-white text-black" : "glass-media-control"}`}
             >
               <svg {...iconProps} className="h-[18px] w-[18px]"><circle cx="12" cy="13" r="7.5" /><path d="M12 9.5V13l2.5 1.5M9.5 3h5" /></svg>
               {timer ? `${timer}s` : null}
@@ -783,7 +783,7 @@ export default function CameraCapture({
             onClick={onPickFile}
             disabled={recording}
             aria-label="Choose from photo library"
-            className="flex h-12 w-12 items-center justify-center rounded-2xl border border-white/30 bg-white/10 text-white transition-[transform,opacity] active:scale-90 disabled:opacity-30"
+            className="glass-media-control pressable flex h-12 w-12 items-center justify-center rounded-2xl disabled:opacity-30"
           >
             <svg {...iconProps}><rect x="3.5" y="4.5" width="17" height="15" rx="3" /><circle cx="9" cy="10" r="1.6" /><path d="m4 17 5-4.5 3.5 3L15.5 13 20 17" /></svg>
           </button>
@@ -817,10 +817,10 @@ export default function CameraCapture({
               </svg>
             )}
             <span
-              className={`flex items-center justify-center transition-all duration-150 ${
+              className={`flex h-[3.7rem] w-[3.7rem] items-center justify-center transition-[transform,background-color,border-radius] duration-150 ${
                 recording
-                  ? "h-7 w-7 rounded-lg bg-red-500"
-                  : `h-[3.7rem] w-[3.7rem] rounded-full group-active:h-[3.2rem] group-active:w-[3.2rem] ${countdown !== null ? "bg-fuchsia-500 text-white" : "bg-white"}`
+                  ? "scale-[.48] rounded-xl bg-red-500"
+                  : `rounded-full group-active:scale-[.87] ${countdown !== null ? "bg-fuchsia-500 text-white" : "bg-white"}`
               }`}
             >
               {countdown !== null && <span className="text-xl font-bold">✕</span>}
@@ -830,7 +830,7 @@ export default function CameraCapture({
             type="button"
             onClick={flipCamera}
             aria-label={`Switch to ${facing === "environment" ? "front" : "rear"} camera`}
-            className="flex h-12 w-12 items-center justify-center rounded-full border border-white/30 bg-white/10 text-white transition-transform active:scale-90"
+            className="glass-media-control pressable flex h-12 w-12 items-center justify-center rounded-full"
           >
             <svg {...iconProps} style={{ transform: `rotate(${flipTurns * 180}deg)`, transition: "transform 350ms ease" }}>
               <path d="M20 8a8 8 0 0 0-14-2L4 8M4 4v4h4M4 16a8 8 0 0 0 14 2l2-2M20 20v-4h-4" />

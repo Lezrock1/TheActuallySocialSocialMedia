@@ -15,6 +15,7 @@ import FilterChips from "../components/FilterChips.js";
 import type { FilterChip } from "../components/FilterChips.js";
 import { PLATFORM_CHIP } from "../lib/platforms.js";
 import Avatar from "../components/Avatar.js";
+import ReportButton from "../components/ReportButton.js";
 import AppDialog from "../components/AppDialog.js";
 import Sheet from "../components/Sheet.js";
 import SecurityCodeSheet from "../components/SecurityCodeSheet.js";
@@ -73,10 +74,8 @@ export default function ProfilePage() {
   const [connectionList, setConnectionList] = useState<"followers" | "following" | null>(null);
   const [blockDialogOpen, setBlockDialogOpen] = useState(false);
   const [blockPending, setBlockPending] = useState(false);
-  const [reportDialogOpen, setReportDialogOpen] = useState(false);
-  const [reportPending, setReportPending] = useState(false);
-  const [reportReason, setReportReason] = useState("");
-  const [reportStatus, setReportStatus] = useState<string | null>(null);
+  const following = useRef(false);
+  const [followPending, setFollowPending] = useState(false);
   const [profileActionError, setProfileActionError] = useState<string | null>(null);
   const [circlesOpen, setCirclesOpen] = useState(false);
   const [ownCirclesOpen, setOwnCirclesOpen] = useState(false);
@@ -199,7 +198,10 @@ export default function ProfilePage() {
 
   async function toggleFollow() {
     const profile = profileQuery.data;
-    if (!profile) return;
+    if (!profile || following.current) return;
+    following.current = true;
+    setFollowPending(true);
+    setProfileActionError(null);
     const wasFollowing = profile.isFollowedByMe;
     // Flip the button right away; restore the old state if the request fails.
     queryClient.setQueryData<UserProfile>(["profile", username], (current) => current && {
@@ -215,7 +217,10 @@ export default function ProfilePage() {
       ]);
     } catch (caught) {
       queryClient.setQueryData(["profile", username], profile);
-      setProfileActionError(caught instanceof Error ? caught.message : "Could not update following.");
+      setProfileActionError(caught instanceof Error ? caught.message : "Could not update following. Try again.");
+    } finally {
+      following.current = false;
+      setFollowPending(false);
     }
   }
 
@@ -255,29 +260,6 @@ export default function ProfilePage() {
       setProfileActionError(error instanceof Error ? error.message : "Could not update the block status.");
     } finally {
       setBlockPending(false);
-    }
-  }
-
-  async function submitReport() {
-    if (!reportReason.trim()) return;
-    setReportPending(true);
-    setProfileActionError(null);
-    try {
-      await apiFetch("/reports", {
-        method: "POST",
-        body: JSON.stringify({
-          targetType: "user",
-          targetId: profileQuery.data?.id,
-          reason: reportReason.trim(),
-        }),
-      });
-      setReportDialogOpen(false);
-      setReportReason("");
-      setReportStatus("Report submitted. Thank you.");
-    } catch (error) {
-      setProfileActionError(error instanceof Error ? error.message : "Could not submit this report.");
-    } finally {
-      setReportPending(false);
     }
   }
 
@@ -354,9 +336,11 @@ export default function ProfilePage() {
                   <button
                     type="button"
                     onClick={() => void toggleFollow()}
+                    disabled={followPending}
+                    aria-busy={followPending}
                     className={`${profileButton} ${profile.isFollowedByMe ? "" : "!border-black !bg-black !text-white hover:!bg-gray-800"}`}
                   >
-                    {profile.isFollowedByMe ? "Unfollow" : "Follow"}
+                    {followPending ? (profile.isFollowedByMe ? "Following…" : "Unfollowing…") : profile.isFollowedByMe ? "Unfollow" : "Follow"}
                   </button>
                   <button
                     type="button"
@@ -400,9 +384,7 @@ export default function ProfilePage() {
                 <button type="button" onClick={() => setBlockDialogOpen(true)} className="hover:underline">
                   {isBlocked ? "Unblock" : "Block"}
                 </button>
-                <button type="button" onClick={() => setReportDialogOpen(true)} className="hover:underline">
-                  Report
-                </button>
+                <ReportButton type="user" id={profile.id} className="hover:underline" />
               </div>
             )}
           </div>
@@ -418,7 +400,7 @@ export default function ProfilePage() {
             </div>
           </details>
 
-          {reportStatus && <p role="status" className="mb-3 text-sm text-green-700">{reportStatus}</p>}          {profileActionError && <p role="alert" className="mb-3 text-sm text-red-600">{profileActionError}</p>}
+          {profileActionError && <p role="alert" className="mb-3 text-sm text-red-600">{profileActionError}</p>}
 
           {editing && (
             <div className={`${card} mb-6 flex flex-col gap-2`}>
@@ -601,24 +583,7 @@ export default function ProfilePage() {
         onConfirm={() => void toggleBlock()}
       />
 
-      <AppDialog
-        open={reportDialogOpen}
-        title="Report this profile"
-        description="Tell us briefly what happened."
-        confirmLabel="Send report"
-        pending={reportPending}
-        onClose={() => setReportDialogOpen(false)}
-        onConfirm={() => void submitReport()}
-      >
-        <textarea
-          value={reportReason}
-          onChange={(event) => setReportReason(event.target.value)}
-          rows={4}
-          maxLength={2000}
-          placeholder="Reason for this report"
-          className={input}
-        />
-      </AppDialog>
+
     </div>
   );
 }

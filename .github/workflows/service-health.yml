@@ -1,0 +1,47 @@
+name: InTouch service health
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  public-endpoints:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: API, database and media storage readiness
+        env:
+          READINESS_URL: ${{ vars.INTOUCH_READINESS_URL || 'https://api.intouchsocial.com/ready' }}
+        run: |
+          curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 --retry-max-time 30 -- "$READINESS_URL" |
+            jq -e '.ok == true' >/dev/null
+      - name: Public web application and its entry bundle
+        if: always()
+        env:
+          WEB_URL: ${{ vars.INTOUCH_WEB_URL || 'https://intouchsocial.com/' }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from urllib.parse import urljoin, urlsplit
+
+          def get(url):
+              return subprocess.check_output([
+                  "curl", "--fail", "--silent", "--show-error", "--proto", "=https",
+                  "--max-time", "10", "--retry", "2", "--retry-max-time", "30",
+                  "--", url,
+              ])
+
+          url = os.environ["WEB_URL"]
+          page = get(url)
+          bundle_path = re.search(rb'<script\b[^>]*\bsrc="(/assets/[^"]+\.js)"', page)
+          if not bundle_path:
+              raise SystemExit("The public page has no InTouch entry bundle")
+          bundle_url = urljoin(url, bundle_path.group(1).decode())
+          if urlsplit(bundle_url).netloc != urlsplit(url).netloc or not get(bundle_url):
+              raise SystemExit("The public entry bundle could not be loaded")
+          PY

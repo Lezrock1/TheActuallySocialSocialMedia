@@ -64,6 +64,10 @@ export default function StoryComposer({
   initialImage?: File | null;
 }) {
   const queryClient = useQueryClient();
+  const postingLock = useRef(false);
+  const requestId = useRef<string | null>(null);
+  const uploadedCover = useRef<{ source: File | AudioRecording; key: string } | null>(null);
+  const uploadedAudio = useRef<{ source: AudioRecording; key: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [image, setImage] = useState<File | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
@@ -110,6 +114,9 @@ export default function StoryComposer({
   }, [audio]);
 
   function reset() {
+    requestId.current = null;
+    uploadedCover.current = null;
+    uploadedAudio.current = null;
     recorder.cancel();
     setImage(null);
     setAudio(null);
@@ -122,13 +129,14 @@ export default function StoryComposer({
   }
 
   function close() {
-    if (posting) return;
+    if (postingLock.current) return;
     reset();
     onClose();
   }
 
   async function post() {
-    if (!image && !audio) return;
+    const coverSource = image ?? audio;
+    if (postingLock.current || !coverSource) return;
     if (withMeetup) {
       const problem = validateMeetupDraft(meetup);
       if (problem) {
@@ -136,20 +144,25 @@ export default function StoryComposer({
         return;
       }
     }
+    postingLock.current = true;
     setPosting(true);
     setError(null);
     try {
-      const cover = image ?? await renderAudioCover(peaks, Math.floor(Math.random() * GRADIENTS.length));
-      const imageKey = await uploadMedia(cover);
-      let audioKey: string | undefined;
-      if (audio) {
-        const file = new File([audio.blob], "story-audio", { type: normalizeAudioType(audio.blob.type) });
-        audioKey = await uploadMedia(file, { resize: false });
+      if (uploadedCover.current?.source !== coverSource) {
+        const cover = image ?? await renderAudioCover(peaks, Math.floor(Math.random() * GRADIENTS.length));
+        uploadedCover.current = { source: coverSource, key: await uploadMedia(cover) };
       }
+      if (audio && uploadedAudio.current?.source !== audio) {
+        const file = new File([audio.blob], "story-audio", { type: normalizeAudioType(audio.blob.type) });
+        uploadedAudio.current = { source: audio, key: await uploadMedia(file, { resize: false }) };
+      }
+      const audioKey = audio ? uploadedAudio.current?.key : undefined;
+      const clientRequestId = requestId.current ??= crypto.randomUUID();
       await apiFetch("/stories", {
         method: "POST",
         body: JSON.stringify({
-          imageKey,
+          clientRequestId,
+          imageKey: uploadedCover.current.key,
           ...(audioKey && audio ? { audioKey, audioDurationMs: Math.min(MAX_STORY_AUDIO_MS, Math.round(audio.durationMs)) } : {}),
           ...(caption.trim() ? { text: caption.trim() } : {}),
           ...audienceBody(audience),
@@ -164,12 +177,13 @@ export default function StoryComposer({
             : {}),
         }),
       });
-      await queryClient.invalidateQueries({ queryKey: ["stories"] });
+      void queryClient.invalidateQueries({ queryKey: ["stories"] });
       reset();
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? `${caught.message} \u00b7 Story not sent.` : "Story upload failed.");
+      setError(caught instanceof Error ? caught.message : "Story upload failed.");
     } finally {
+      postingLock.current = false;
       setPosting(false);
     }
   }
@@ -185,8 +199,8 @@ export default function StoryComposer({
       footer={hasMedia ? (
         <>
           {error && <p role="alert" className="mb-2 text-xs text-red-600">{error}</p>}
-          <button type="button" onClick={() => void post()} disabled={posting || recorder.recording} className={`${btnPrimary} w-full`}>
-            {posting ? "Sharing…" : "Share story"}
+          <button type="button" onClick={() => void post()} aria-busy={posting} disabled={posting || recorder.recording} className={`${btnPrimary} w-full`}>
+            {posting ? "Sharing…" : error ? "Try again" : "Share story"}
           </button>
         </>
       ) : undefined}

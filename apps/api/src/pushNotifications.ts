@@ -19,14 +19,16 @@ function configureWebPush(): boolean {
 async function deliver(
   subscriptions: { id: string; endpoint: string; p256dh: string; auth: string }[],
   payload: string,
-  ttl: number
-): Promise<void> {
-  await Promise.all(subscriptions.map(async (subscription) => {
+  ttl: number,
+  topic?: string
+): Promise<boolean> {
+  const delivered = await Promise.all(subscriptions.map(async (subscription) => {
     try {
       await webpush.sendNotification({
         endpoint: subscription.endpoint,
         keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-      }, payload, { TTL: ttl });
+      }, payload, { TTL: ttl, ...(topic ? { topic, timeout: 10_000 } : {}) });
+      return true;
     } catch (error) {
       const statusCode =
         typeof error === "object" && error !== null && "statusCode" in error
@@ -36,9 +38,12 @@ async function deliver(
         await prisma.webPushSubscription.deleteMany({
           where: { id: subscription.id },
         });
+        return true;
       }
+      return false;
     }
   }));
+  return delivered.every(Boolean);
 }
 
 export async function sendWebPushNotification(input: PushInput): Promise<void> {
@@ -91,4 +96,16 @@ export async function sendQuietHoursDigest(userId: string, count: number): Promi
     tag: "quiet-hours-digest",
   });
   await deliver(subscriptions, payload, DIGEST_TTL_SECONDS);
+}
+
+export async function sendNewsEditionPush(userId: string, editionId: string, count: number): Promise<boolean> {
+  if (count <= 0 || !configureWebPush()) return true;
+  const subscriptions = await prisma.webPushSubscription.findMany({ where: { userId } });
+  const payload = JSON.stringify({
+    title: "News",
+    body: count === 1 ? "Your news edition has 1 new post." : `Your news edition has ${count} new posts.`,
+    url: `/news?edition=${encodeURIComponent(editionId)}`,
+    tag: `news-${editionId}`,
+  });
+  return deliver(subscriptions, payload, DIGEST_TTL_SECONDS, editionId);
 }

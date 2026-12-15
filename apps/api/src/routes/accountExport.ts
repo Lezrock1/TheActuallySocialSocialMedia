@@ -9,6 +9,7 @@ import { prisma } from "../db.js";
 import { getMedia } from "../storage.js";
 import { env } from "../env.js";
 import { byUser, createRateLimiter, rateLimitBy, sendRateLimited } from "../rateLimit.js";
+import { feedPreferencesSelect } from "./feedPreferences.js";
 
 const exportTokenLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5 });
 const MAX_CONCURRENT_EXPORTS = 2;
@@ -36,12 +37,14 @@ async function collectExport(userId: string) {
     user, posts, comments, commentLikes, stories, storyReactions, snaps, conversations, messages,
     following, followers, closeFriends, circles, blocks, notifications, preferences,
     reports, aiProviders, aiConversations, encryptionKeys, invitations, pollVotes, momentPosts,
+    newsSources, newsEditions, externalFollowing,
   ] = await Promise.all([
     prisma.user.findUniqueOrThrow({
       where: { id: userId },
       select: {
         id: true, email: true, username: true, displayName: true, bio: true,
         avatarKey: true, translationLanguage: true, createdAt: true,
+        hiddenExternalPlatforms: true, ...feedPreferencesSelect,
       },
     }),
     prisma.post.findMany({
@@ -90,7 +93,7 @@ async function collectExport(userId: string) {
       select: { id: true, label: true, type: true, baseUrl: true, model: true, isDefault: true, createdAt: true },
     }),
     prisma.aiConversation.findMany({ where: { userId }, include: { messages: true } }),
-    prisma.encryptionKey.findMany({ where: { userId }, select: { fingerprint: true, publicKey: true, createdAt: true } }),
+    prisma.encryptionKey.findMany({ where: { userId }, select: { fingerprint: true, publicKey: true, format: true, createdAt: true } }),
     prisma.invitation.findMany({
       where: { inviterId: userId },
       select: { createdAt: true, expiresAt: true, maxUses: true, useCount: true },
@@ -101,10 +104,33 @@ async function collectExport(userId: string) {
       include: { moment: { select: { day: true } } },
       orderBy: { createdAt: "asc" },
     }),
+    prisma.externalFollow.findMany({
+      where: { userId, newsEnabledAt: { not: null } },
+      select: { handle: true, profileUrl: true, newsMinutes: true, newsTimeZone: true, newsOnly: true },
+    }),
+    prisma.newsEdition.findMany({
+      where: { userId },
+      select: {
+        scheduledAt: true,
+        items: { select: { source: true, url: true, excerpt: true, publishedAt: true } },
+      },
+      orderBy: { scheduledAt: "asc" },
+    }),
+    prisma.externalFollow.findMany({
+      where: { userId },
+      select: { platform: true, externalId: true, handle: true, profileUrl: true },
+      orderBy: [{ platform: "asc" }, { handle: "asc" }],
+    }),
   ]);
 
+  const { feedMode, filterFeedByMode, showShorts, suggestionsEnabled, suggestionFeedback,
+    suggestionRevision: _revision, hiddenExternalPlatforms, ...profile } = user;
   return {
-    "profile.json": user,
+    "profile.json": profile,
+    "feed.json": {
+      feedMode, filterFeedByMode, showShorts, suggestionsEnabled, suggestionFeedback,
+      hiddenExternalPlatforms, externalFollowing,
+    },
     "posts.json": posts.map((post) => ({
       id: post.id, text: post.text, imageKey: post.imageKey, mediaType: post.mediaType,
       visibility: post.visibility, circle: post.circle?.name ?? null, parentPostId: post.parentPostId,
@@ -163,6 +189,7 @@ async function collectExport(userId: string) {
       })),
     },
     "ai.json": { providers: aiProviders, conversations: aiConversations },
+    "news.json": { sources: newsSources, editions: newsEditions },
     "security.json": { encryptionKeys, invitationsCreated: invitations, reportsFiled: reports, pollVotes },
   };
 }

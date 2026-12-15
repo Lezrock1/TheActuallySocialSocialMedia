@@ -25,7 +25,9 @@ CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node --import=tsx
 
 FROM workspace AS web-build
 ARG VITE_API_BASE=https://api.intouchsocial.com
+ARG VITE_RELEASE=development
 ENV VITE_API_BASE=${VITE_API_BASE}
+ENV VITE_RELEASE=${VITE_RELEASE}
 RUN pnpm --filter @app/web build
 
 FROM nginx:1.29-alpine AS web

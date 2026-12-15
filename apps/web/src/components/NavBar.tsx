@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from "react-router-dom";
-import type { MouseEvent } from "react";
+import type { CSSProperties, MouseEvent } from "react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,11 +11,6 @@ import { useCamera } from "./camera/CameraProvider.js";
 
 const primaryLinkClass = ({ isActive }: { isActive: boolean }) =>
   `inline-flex h-10 items-center gap-2 border-b-2 px-1 text-sm font-medium transition-colors ${isActive ? "border-[#1D9BF0] text-gray-900" : "border-transparent text-gray-600 hover:text-gray-900"}`;
-
-const mobileLinkClass = ({ isActive }: { isActive: boolean }, activeColor = "text-[#1DA1F2]") =>
-  `flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1 text-[10px] font-medium leading-none transition-[color,transform] duration-300 ease-out active:scale-95 ${
-    isActive ? activeColor : "text-gray-500 hover:text-gray-800"
-  }`;
 
 function MobileTabIcon({
   name,
@@ -50,10 +45,12 @@ function useTabProps() {
   return (path: string) => ({
     onPointerDown: () => warmTab(queryClient, path),
     onMouseEnter: () => warmTab(queryClient, path),
+    onFocus: () => warmTab(queryClient, path),
     onClick: (event: MouseEvent) => {
-      if (location.pathname !== path || location.search) return;
+      if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || location.pathname !== path || location.search) return;
       event.preventDefault();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      const instant = path === "/" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: instant ? "instant" : "smooth" });
     },
   });
 }
@@ -117,13 +114,13 @@ export default function NavBar() {
     <>
       <nav aria-label="Primary navigation" className="mx-auto mb-3 hidden max-w-2xl items-center justify-between border-b border-gray-200 pb-2 sm:flex">
         <div className="flex items-center gap-6">
-          <NavLink to="/" end className={primaryLinkClass} {...tab("/")}>
+          <NavLink to="/" end state={{ preserveFeedPosition: true }} className={primaryLinkClass} {...tab("/")}>
             <span className="inline-flex items-center gap-1.5">
               <span className="relative inline-flex">
                 <MobileTabIcon name="feed" className="h-5 w-5" />
                 <CountBadge count={feedUnreadCount} tone="blue" />
               </span>
-              Forum
+              Friends
             </span>
           </NavLink>
           <NavLink to="/snaps" className={primaryLinkClass} {...tab("/snaps")}>
@@ -174,13 +171,19 @@ export function MobileNav() {
   const { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount } = useNavCounts();
   const camera = useCamera();
   const tab = useTabProps();
+  const { pathname } = useLocation();
+  const activeTab = pathname === "/" || pathname === "/news" ? 0
+    : pathname.startsWith("/snaps") ? 1
+      : pathname.startsWith("/dms") ? 3
+        : pathname.startsWith("/notifications") ? 4 : -1;
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
     const viewport = window.visualViewport;
     const update = () => {
       const active = document.activeElement;
       const editing = active instanceof HTMLTextAreaElement ||
-        (active instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit"].includes(active.type));
+        (active instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit"].includes(active.type)) ||
+        (active instanceof HTMLElement && active.isContentEditable);
       setKeyboardOpen(editing && !!viewport && window.innerHeight - viewport.height > 150);
     };
     viewport?.addEventListener("resize", update);
@@ -196,46 +199,44 @@ export function MobileNav() {
   return createPortal(
       <nav
         aria-label="Primary navigation"
-        className={`${keyboardOpen ? "hidden" : "grid"} fixed inset-x-0 bottom-0 z-40 w-full grid-cols-5 items-stretch gap-1 border-t border-gray-200 bg-white px-4 pt-1 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] backdrop-blur-xl sm:hidden`}
-        style={{ paddingBottom: "calc(max(0.5rem, env(safe-area-inset-bottom)) + 0.75rem)" }}
+        className={`mobile-dock ${keyboardOpen ? "hidden" : ""} sm:hidden`}
       >
-        <NavLink to="/" end className={mobileLinkClass} {...tab("/")}>
-          <span className="relative inline-flex">
-            <MobileTabIcon name="feed" />
-            <CountBadge count={feedUnreadCount} tone="blue" />
-          </span>
-          <span>Forum</span>
-        </NavLink>
-        <NavLink to="/snaps" className={(state) => mobileLinkClass(state, "snap-nav-active")} {...tab("/snaps")}>
-          <span className="relative inline-flex">
-            <MobileTabIcon name="snaps" />
-            <CountBadge count={snapUnreadCount} tone="yellow" />
-          </span>
-          <span>Snaps</span>
-        </NavLink>
-        <span aria-hidden="true" className="min-w-0" />
-        <NavLink to="/dms" className={(state) => mobileLinkClass(state, "messages-nav-active")} {...tab("/dms")}>
-          <span className="relative inline-flex">
-            <MobileTabIcon name="messages" />
-            <CountBadge count={messageUnreadCount} tone="green" />
-          </span>
-          <span>Messages</span>
-        </NavLink>
-        <NavLink to="/notifications" className={(state) => mobileLinkClass(state, "alerts-command")} {...tab("/notifications")}>
-          <span className="relative inline-flex">
-            <MobileTabIcon name="alerts" />
-            <CountBadge count={notificationCount} tone="magenta" />
-          </span>
-          <span>Alerts</span>
-        </NavLink>
-        <button
-          type="button"
-          onClick={camera.open}
-          aria-label="Open camera"
-          className="absolute left-1/2 top-0 z-50 flex h-[3.85rem] w-[3.85rem] -translate-x-1/2 -translate-y-[15%] items-center justify-center rounded-full bg-gradient-to-br from-fuchsia-500 via-fuchsia-600 to-purple-600 text-white shadow-[0_8px_18px_-4px_rgba(192,38,211,0.55),inset_0_1px_0_rgba(255,255,255,0.3)] transition-[transform,box-shadow,filter] duration-200 hover:brightness-110 active:scale-90 active:brightness-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-fuchsia-300/60"
-        >
-          <CameraIcon />
-        </button>
+        <div className="mobile-dock-surface glass-surface">
+          <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
+            style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />
+          <NavLink to="/" end state={{ preserveFeedPosition: true }} className="mobile-dock-link pressable" data-selected={activeTab === 0} {...tab("/")}>
+            <span className="relative inline-flex">
+              <MobileTabIcon name="feed" />
+              <CountBadge count={feedUnreadCount} tone="blue" />
+            </span>
+            <span>Friends</span>
+          </NavLink>
+          <NavLink to="/snaps" className="mobile-dock-link pressable" data-selected={activeTab === 1} {...tab("/snaps")}>
+            <span className="relative inline-flex">
+              <MobileTabIcon name="snaps" />
+              <CountBadge count={snapUnreadCount} tone="yellow" />
+            </span>
+            <span>Snaps</span>
+          </NavLink>
+          <button type="button" onClick={camera.open} onPointerDown={camera.prepare} onFocus={camera.prepare}
+            aria-label="Open camera" className="mobile-dock-camera pressable">
+            <CameraIcon />
+          </button>
+          <NavLink to="/dms" className="mobile-dock-link pressable" data-selected={activeTab === 3} {...tab("/dms")}>
+            <span className="relative inline-flex">
+              <MobileTabIcon name="messages" />
+              <CountBadge count={messageUnreadCount} tone="green" />
+            </span>
+            <span>Messages</span>
+          </NavLink>
+          <NavLink to="/notifications" className="mobile-dock-link pressable" data-selected={activeTab === 4} {...tab("/notifications")}>
+            <span className="relative inline-flex">
+              <MobileTabIcon name="alerts" />
+              <CountBadge count={notificationCount} tone="magenta" />
+            </span>
+            <span>Alerts</span>
+          </NavLink>
+        </div>
       </nav>, document.body
   );
 }

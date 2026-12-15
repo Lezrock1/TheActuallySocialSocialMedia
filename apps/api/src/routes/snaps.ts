@@ -12,6 +12,7 @@ import { isBlocked } from "../visibility.js";
 import { completeUserNotifications, createUserNotification } from "../notifications.js";
 import { recordSnapInStreak } from "../snapStreak.js";
 import { emitToUsers } from "../realtime.js";
+import { checkEncryptedAudience, findPostQuantumKeys } from "../deviceEncryptionKeys.js";
 
 const SNAP_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
@@ -60,19 +61,22 @@ export async function snapRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ error: "A recipient is unavailable" });
     }
 
-    const keys = await prisma.encryptionKey.findMany({
-      where: { userId: { in: [request.userId!, ...recipients.map((recipient) => recipient.id)] } },
-      select: { userId: true, fingerprint: true, publicKey: true },
-    });
+    const keys = await findPostQuantumKeys([request.userId!, ...recipients.map((recipient) => recipient.id)]);
     return reply.send({ keys });
   });
 
   app.post("/snaps", { preHandler: requireAuth }, async (request, reply) => {
     const parsed = createSnapSchema.safeParse(request.body);
     if (!parsed.success) {
-      return reply.code(400).send({ error: parsed.error.flatten() });
+      return reply.code(400).send({ error: "Sending a Snap requires the updated InTouch client and post-quantum encryption." });
     }
-    if (!(await ownsMedia(request.userId!, parsed.data.imageKey))) {
+    const senderId = request.userId!;
+    const { clientRequestId } = parsed.data;
+    const requestKey = clientRequestId ? { senderId_clientRequestId: { senderId, clientRequestId } } : null;
+    const findPrevious = () => requestKey && prisma.snap.findUnique({ where: requestKey, select: { id: true } });
+    const previous = await findPrevious();
+    if (previous) return reply.send({ snapId: previous.id });
+    if (!(await ownsMedia(senderId, parsed.data.imageKey))) {
       return reply.code(403).send({ error: "You can only attach your own uploads" });
     }
 
@@ -83,8 +87,14 @@ export async function snapRoutes(app: FastifyInstance): Promise<void> {
       },
       select: { id: true },
     });
-    if (recipients.length === 0) {
-      return reply.code(400).send({ error: "No valid recipients" });
+    if (recipients.length !== new Set(parsed.data.recipientUsernames).size) {
+      return reply.code(400).send({ error: "One or more recipients are invalid" });
+    }
+    const followed = await prisma.follow.count({
+      where: { followerId: request.userId!, followeeId: { in: recipients.map(({ id }) => id) } },
+    });
+    if (followed !== recipients.length) {
+      return reply.code(403).send({ error: "Snaps can only be sent to followed accounts" });
     }
     if (
       await Promise.all(recipients.map((recipient) => isBlocked(request.userId!, recipient.id))).then(
@@ -94,35 +104,18 @@ export async function snapRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ error: "A recipient is unavailable" });
     }
 
-    if (parsed.data.encryptedPayload) {
-      const expectedKeys = await prisma.encryptionKey.findMany({
-        where: { userId: { in: [request.userId!, ...recipients.map((recipient) => recipient.id)] } },
-        select: { userId: true, fingerprint: true },
-      });
-      const expectedUsers = new Set(expectedKeys.map((key) => key.userId));
-      const missingUserIds = [request.userId!, ...recipients.map((recipient) => recipient.id)]
-        .filter((userId) => !expectedUsers.has(userId));
-      if (missingUserIds.length > 0) {
-        return reply.code(409).send({ error: "Every participant must sign in once to enable Snap encryption" });
-      }
-      const missingFingerprints = expectedKeys.some(
-        (key) => !parsed.data.encryptedPayload!.wrappedKeys[key.fingerprint]
-      );
-      if (missingFingerprints) {
-        return reply.code(400).send({ error: "Snap is missing a recipient device key" });
-      }
-    }
+    const userIds = [request.userId!, ...recipients.map((recipient) => recipient.id)];
+    if (!await checkEncryptedAudience(reply, userIds, parsed.data.encryptedPayload.wrappedKeys)) return;
 
     const sentAt = new Date();
-    const snap = await prisma.$transaction(async (transaction) => {
+    const result = await prisma.$transaction(async (transaction) => {
       const createdSnap = await transaction.snap.create({
         data: {
-          senderId: request.userId!,
+          senderId,
+          clientRequestId,
           imageKey: parsed.data.imageKey,
-          text: parsed.data.encryptedPayload
-            ? JSON.stringify(parsed.data.encryptedPayload)
-            : parsed.data.text,
-          isEncrypted: !!parsed.data.encryptedPayload,
+          text: JSON.stringify(parsed.data.encryptedPayload),
+          isEncrypted: true,
           createdAt: sentAt,
           expiresAt: new Date(sentAt.getTime() + SNAP_LIFETIME_MS),
           recipients: {
@@ -144,8 +137,15 @@ export async function snapRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      return createdSnap;
+      return { snap: createdSnap, created: true };
+    }).catch(async (error: unknown) => {
+      if (!(error && typeof error === "object" && "code" in error && error.code === "P2002")) throw error;
+      const snap = await findPrevious();
+      if (!snap) throw error;
+      return { snap, created: false };
     });
+    const { snap } = result;
+    if (!result.created) return reply.send({ snapId: snap.id });
     await Promise.all(
       recipients.map((recipient) =>
         createUserNotification({

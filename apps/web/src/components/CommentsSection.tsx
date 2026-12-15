@@ -1,3 +1,4 @@
+import ReportButton from "./ReportButton.js";
 import { useEffect, useRef, useState } from "react";
 import { getTimeZone } from "../lib/theme.js";
 import type { FormEvent } from "react";
@@ -41,6 +42,7 @@ function CommentItem({
   onReact: (emoji: string) => void;
   reacting: boolean;
 }) {
+  const { user } = useAuth();
   const [zoomed, setZoomed] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   return (
@@ -92,6 +94,9 @@ function CommentItem({
               minute: "2-digit",
             })}
           </time>
+          {user && user.id !== comment.author.id && (
+            <ReportButton type="comment" id={comment.id} className="font-medium hover:text-gray-900" />
+          )}
           {onReply && (
             <button type="button" onClick={onReply} className="font-semibold hover:text-black">
               Reply
@@ -154,17 +159,19 @@ export default function CommentsSection({
   repostId,
   commentCount,
   onCommentAdded,
+  inSheet = false,
 }: {
   postId?: string;
   repostId?: string;
   commentCount: number;
   onCommentAdded: () => void;
+  inSheet?: boolean;
 }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const targetId = repostId ?? postId;
   const targetPath = repostId ? `/external/reposts/${repostId}/comments` : `/posts/${postId}/comments`;
-  const [showAllComments, setShowAllComments] = useState(false);
+  const [showAllComments, setShowAllComments] = useState(inSheet);
   const [text, setText] = useState("");
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -319,13 +326,13 @@ export default function CommentsSection({
   }
 
   return (
-    <section className="mt-2 border-t border-gray-100 pt-2">
-      <div className="mb-2 flex items-center justify-between">
+    <section className={inSheet ? undefined : "mt-2 border-t border-gray-100 pt-2"}>
+      {!inSheet && <div className="mb-2 flex items-center justify-between">
         <h3 className="text-xs font-semibold text-gray-600">Comments</h3>
         <span className="text-[11px] text-gray-400">{shownCount}</span>
-      </div>
+      </div>}
       <div className="flex flex-col gap-3">
-          <div id={`comments-${targetId}`} className="flex max-h-72 flex-col gap-3 overflow-y-auto">
+          <div id={`comments-${targetId}`} className={`flex flex-col gap-3 overflow-y-auto ${inSheet ? "max-h-[45dvh]" : "max-h-72"}`}>
             {isLoading && (
               <div aria-hidden="true" className="space-y-3 py-1">
                 {[0, 1].map((row) => (
@@ -339,6 +346,7 @@ export default function CommentsSection({
                 ))}
               </div>
             )}
+            {inSheet && !isLoading && comments.length === 0 && <p className="py-2 text-sm text-gray-500">Start the conversation.</p>}
             {rootComments.filter((comment) => previewIds.has(comment.id)).map((comment) => renderCommentTree(comment))}
           </div>
           <form
@@ -404,7 +412,7 @@ export default function CommentsSection({
               </div>
             )}
           </form>
-          {!isLoading && comments.length > 3 && (
+          {!inSheet && !isLoading && comments.length > 3 && (
             <button
               type="button"
               onClick={() => setShowAllComments((value) => !value)}

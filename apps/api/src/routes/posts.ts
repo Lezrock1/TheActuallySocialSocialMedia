@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type { Prisma } from "@prisma/client";
 import { createPostSchema, extractHashtags, normalizeHashtag } from "@app/shared";
 import type { FeedItem, FeedPage } from "@app/shared";
 import { prisma } from "../db.js";
@@ -263,15 +264,14 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
     }
   );
 
-  // Strictly chronological feed (own posts + followed accounts), no ranking.
-  app.get<{ Querystring: { cursor?: string; limit?: string } }>(
+  app.get<{ Querystring: { cursor?: string; limit?: string; view?: string } }>(
     "/feed",
     { preHandler: requireAuth },
     async (request, reply) => {
-      const limit = Math.min(
-        Number(request.query.limit) || DEFAULT_LIMIT,
-        50
-      );
+      const requestedLimit = Number(request.query.limit);
+      const limit = Number.isInteger(requestedLimit) && requestedLimit > 0
+        ? Math.min(requestedLimit, 50)
+        : DEFAULT_LIMIT;
       const cursor = parseFeedCursor(request.query.cursor);
       if (request.query.cursor && !cursor) {
         return reply.code(400).send({ error: "Invalid feed cursor" });
@@ -294,12 +294,17 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
       ].filter((id) => !blockedIds.includes(id));
 
       const cursorDate = cursor ? new Date(cursor.createdAt) : null;
-      // On the first page, fetch a wider window so posts with fresh comments
-      // from people you follow can be bumped to the top of the feed.
       const isFirstPage = !cursor;
-      const fetchLimit = isFirstPage ? Math.min(limit * 3, 60) : limit;
+      // Older clients still use first-page comment activity. Friends uses publication order.
+      const promoteActivity = isFirstPage && request.query.view !== "friends";
+      const format = request.query.view === "friends" && user.filterFeedByMode ? user.feedMode : "classic";
+      const postFormat: Prisma.PostWhereInput = format === "reading"
+        ? { text: { not: null }, imageKey: null }
+        : format === "entertainment" ? { imageKey: { not: null } } : {};
+      const fetchLimit = promoteActivity ? Math.min(limit * 3, 60) : limit;
       const posts = await prisma.post.findMany({
           where: {
+            ...postFormat,
             AND: [
               {
                 OR: [
@@ -338,9 +343,9 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
         // from followed Bluesky/Mastodon/YouTube profiles merge into the feed.
         void syncStaleExternalFollows(viewerId).catch(() => undefined);
       }
-      items.push(...(await externalFeedItems(viewerId, { limit, cursor, authorIds })));
+      items.push(...(await externalFeedItems(viewerId, { limit, cursor, authorIds, format, showShorts: user.showShorts })));
 
-      if (isFirstPage && items.length > 1) {
+      if (promoteActivity && items.length > 1) {
         const friendIds = following
           .map((follow) => follow.followeeId)
           .filter((id) => !blockedIds.includes(id));

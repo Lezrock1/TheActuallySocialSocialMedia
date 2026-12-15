@@ -34,6 +34,7 @@ const SUGGESTIONS: Record<ExternalPlatform, SuggestionEntry[]> = {
     { handle: "aoc.bsky.social", topics: [T.politics] },
     { handle: "georgetakei.com", topics: [T.politics, T.comedy] },
     { handle: "rbreich.bsky.social", topics: [T.politics] },
+    { handle: "financialtimes.com", topics: [T.news] },
     { handle: "nytimes.com", topics: [T.news] },
     { handle: "washingtonpost.com", topics: [T.news] },
     { handle: "theguardian.com", topics: [T.news] },

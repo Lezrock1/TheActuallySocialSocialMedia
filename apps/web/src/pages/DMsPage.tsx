@@ -11,7 +11,7 @@ import type {
   PublicUser,
 } from "@app/shared";
 import type { EncryptedMessagePayload } from "@app/shared";
-import { apiFetch } from "../lib/api.js";
+import { ApiError, apiFetch } from "../lib/api.js";
 import {
   decryptMessage,
   encryptMessage,
@@ -326,7 +326,9 @@ export default function DMsPage() {
   const [friendSearch, setFriendSearch] = useState("");
   const [friendPickerOpen, setFriendPickerOpen] = useState(false);
   const [selectedGroupUsernames, setSelectedGroupUsernames] = useState<string[]>([]);
+  const startingDirectChat = useRef(false);
   const [startingConversation, setStartingConversation] = useState(false);
+  const [chatStartError, setChatStartError] = useState<string | null>(null);
   const [messageText, setMessageText] = useState("");
   const [imageDraft, setImageDraft] = useState<ChatImageDraft | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
@@ -680,7 +682,7 @@ export default function DMsPage() {
       setActiveId(null);
       setSearchParams({});
       setChatClosing(false);
-    }, 170);
+    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 170);
   }
 
   // Leaving a chat must not leave the other side staring at "typing…".
@@ -760,12 +762,15 @@ export default function DMsPage() {
     setInitialUnreadCount(conversation.unreadCount);
     setUnreadCapturedId(activeId);
   }, [activeId, conversations, unreadCapturedId]);
+  const activeConversation = conversations.find((conversation) => conversation.id === activeId);
   const { data: encryptionKeys = [], isError: encryptionKeysError } = useQuery({
     queryKey: ["conversation-encryption-keys", activeId],
     queryFn: () => fetchEncryptionKeys(activeId!),
     enabled: !!activeId && deviceKeyReady,
+    refetchInterval: (query) => activeConversation?.members.some(
+      (member) => !query.state.data?.some((key) => key.userId === member.id),
+    ) ? 15_000 : false,
   });
-  const activeConversation = conversations.find((conversation) => conversation.id === activeId);
   const canCall = !!activeConversation && activeConversation.members.length >= 2 && activeConversation.members.length <= MAX_LIVE_ROOM_PARTICIPANTS;
   const normalizedChatSearch = chatSearch.trim().replace(/^@/, "").toLocaleLowerCase();
   const pinnedSet = useMemo(() => new Set(pinnedChatIds), [pinnedChatIds]);
@@ -994,7 +999,10 @@ export default function DMsPage() {
   }
 
   async function startConversation(username: string) {
+    if (startingDirectChat.current) return;
+    startingDirectChat.current = true;
     setStartingConversation(true);
+    setChatStartError(null);
     try {
       const res = await apiFetch<{ conversationId: string }>("/conversations", {
         method: "POST",
@@ -1002,9 +1010,12 @@ export default function DMsPage() {
       });
       setFriendSearch("");
       setFriendPickerOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ["conversations"] });
       setActiveId(res.conversationId);
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    } catch {
+      setChatStartError(username);
     } finally {
+      startingDirectChat.current = false;
       setStartingConversation(false);
     }
   }
@@ -1035,15 +1046,20 @@ export default function DMsPage() {
   }
 
   async function sendEncrypted(content: string, mediaKey?: string, storyId?: string) {
-    if (!activeId || !deviceKeyReady) throw new Error("Encryption is not ready yet.");
+    if (!activeId || !deviceKeyReady || !user) throw new Error("Encryption is not ready yet.");
     if (!allMembersHaveKeys) {
       throw new Error("Every participant must open Messages once before you can send an encrypted message.");
     }
-    const encryptedPayload: EncryptedMessagePayload = await encryptMessage(content, encryptionKeys);
+    const encryptedPayload: EncryptedMessagePayload = await encryptMessage(content, encryptionKeys, user.id);
     const conversationId = activeId;
     const res = await apiFetch<{ message: ConversationMessage }>(`/conversations/${conversationId}/messages`, {
       method: "POST",
       body: JSON.stringify({ encryptedPayload, ...(mediaKey ? { mediaKey } : {}), ...(storyId ? { storyId } : {}) }),
+    }).catch((error: unknown) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ["conversation-encryption-keys", conversationId] });
+      }
+      throw error;
     });
     // Show the confirmed message right away instead of waiting for the socket echo.
     if (res?.message?.id && !knownMessageIdsRef.current.has(res.message.id)) {
@@ -1103,7 +1119,7 @@ export default function DMsPage() {
         content = `${attribution}: ${parsed.callType} call · ${parsed.status} · ${formatDuration(parsed.durationSeconds * 1000)}`;
       }
 
-      const encryptedPayload = await encryptMessage(content, targetKeys);
+      const encryptedPayload = await encryptMessage(content, targetKeys, user.id);
       const result = await apiFetch<{ message: ConversationMessage }>(`/conversations/${conversationId}/messages`, {
         method: "POST",
         body: JSON.stringify({ encryptedPayload, ...(mediaKey ? { mediaKey } : {}) }),
@@ -1332,7 +1348,7 @@ export default function DMsPage() {
     if ([...targetMemberIds].some((id) => !targetKeys.some((key) => key.userId === id))) {
       throw new Error("Everyone in the new meetup chat needs to open Messages before the invitation can be sent.");
     }
-    const encryptedPayload = await encryptMessage(buildMeetupContent(meetup), targetKeys);
+    const encryptedPayload = await encryptMessage(buildMeetupContent(meetup), targetKeys, user.id);
     await apiFetch(`/conversations/${created.conversationId}/messages`, {
       method: "POST",
       body: JSON.stringify({ encryptedPayload }),
@@ -1533,11 +1549,12 @@ export default function DMsPage() {
               else if (matchingFriends[0]) void startConversation(matchingFriends[0].username);
             }}
             className="mb-3 flex flex-col gap-3"
+            aria-busy={startingConversation}
           >
             <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
               <button type="button" aria-pressed={!groupMode} onClick={() => { setMessageView("chats"); setSelectedGroupUsernames([]); setFriendPickerOpen(true); }} className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${!groupMode ? "bg-emerald-50 text-emerald-800" : "text-gray-500"}`}>Direct message</button>
               <button type="button" aria-pressed={groupMode} onClick={() => { setMessageView("create_group"); setFriendPickerOpen(true); }} className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${groupMode ? "bg-emerald-50 text-emerald-800" : "text-gray-500"}`}>New group</button>
-              <button type="button" aria-label="Close new chat" className="list-icon-action" onClick={() => { setMessageView("chats"); setFriendPickerOpen(false); setSelectedGroupUsernames([]); }}>×</button>
+              <button type="button" aria-label="Close new chat" className="list-icon-action" onClick={() => { setMessageView("chats"); setFriendPickerOpen(false); setChatStartError(null); setSelectedGroupUsernames([]); }}>×</button>
             </div>
             {groupMode && (
               <input
@@ -1554,16 +1571,17 @@ export default function DMsPage() {
                 onFocus={() => setFriendPickerOpen(true)}
                 onChange={(e) => {
                   setFriendSearch(e.target.value);
+                  setChatStartError(null);
                   setFriendPickerOpen(true);
                 }}
                 placeholder={groupMode ? "Search friends to add" : "Search friends by name or @username"}
                 className={`${input} w-full rounded-full px-4`}
                 role="combobox"
-                aria-expanded={friendPickerOpen}
+                aria-expanded={friendPickerOpen && !chatStartError && !startingConversation}
                 aria-controls="message-friend-results"
                 aria-autocomplete="list"
               />
-              {friendPickerOpen && (
+              {friendPickerOpen && !chatStartError && !startingConversation && (
                 <div
                   id="message-friend-results"
                   role="listbox"
@@ -1612,6 +1630,13 @@ export default function DMsPage() {
                 </div>
               )}
             </div>
+            {!groupMode && startingConversation && <p role="status" className="text-sm text-gray-500">Opening chat…</p>}
+            {!groupMode && chatStartError && (
+              <div className="flex items-center gap-2 text-sm">
+                <p role="alert" className="text-red-600">Could not open the chat with @{chatStartError}.</p>
+                <button type="button" className={btnSecondary} onClick={() => void startConversation(chatStartError)}>Try again</button>
+              </div>
+            )}
             {groupMode && selectedGroupUsernames.length > 0 && (
               <p className="text-xs text-gray-500">
                 Selected: {selectedGroupUsernames.map((username) => `@${username}`).join(", ")}
@@ -1645,6 +1670,7 @@ export default function DMsPage() {
                   aria-label="New chat"
                   title="New chat"
                   onClick={() => {
+                    setChatStartError(null);
                     setFriendPickerOpen(true);
                     friendSearchInputRef.current?.focus();
                   }}
@@ -1788,13 +1814,13 @@ export default function DMsPage() {
             style={{ bottom: keyboardOffset }}
             aria-label="Conversation"
           >
-            <div className="chat-conversation-header shrink-0 border-b border-gray-200 bg-white">
+            <div className="chat-conversation-header glass-surface chat-glass-chrome shrink-0">
               <div className="mx-auto flex w-full max-w-2xl items-center gap-1.5 px-1.5 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] lg:max-w-none lg:gap-2.5 lg:px-4 lg:pt-3">
                 <button
                   type="button"
                   onClick={closeChat}
                   aria-label="Back to Messages"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-gray-700 transition-[background-color,transform] hover:bg-gray-100 active:scale-90 lg:hidden"
+                  className="app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full lg:hidden"
                 >
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
                 </button>
@@ -1881,6 +1907,9 @@ export default function DMsPage() {
             </div>
             {encryptionKeysError && (
               <p role="alert" className="mx-4 mt-2 text-xs text-red-600">Could not load conversation encryption keys.</p>
+            )}
+            {deviceKeyReady && encryptionKeys.length > 0 && !allMembersHaveKeys && !encryptionKeysError && (
+              <p role="status" className="mx-4 mt-2 text-xs text-amber-700">Waiting for everyone to open the updated InTouch.</p>
             )}
             {(sharedMediaKeys.length > 0 || sharedLinkTargets.length > 0) && (
               <div className="mx-auto flex w-full max-w-2xl items-center gap-2 overflow-x-auto border-b border-gray-200 bg-white px-2 py-1.5 text-xs text-gray-600 sm:px-[max(0.75rem,calc((100%-42rem)/2))] lg:max-w-none lg:px-4">
@@ -2259,7 +2288,7 @@ export default function DMsPage() {
               </div>
             )}
             <div
-              className="shrink-0 border-t border-gray-200 bg-white/95 px-2 pt-2 backdrop-blur-xl"
+              className="glass-surface chat-glass-chrome shrink-0 rounded-t-2xl px-2 pt-2"
               style={{ paddingBottom: keyboardOffset > 0 ? "0.5rem" : "max(0.5rem, env(safe-area-inset-bottom))" }}
             >
               <div className="mx-auto w-full max-w-2xl lg:max-w-none lg:px-2">
@@ -2277,7 +2306,7 @@ export default function DMsPage() {
                     key={chip}
                     type="button"
                     onClick={() => setMessageText((current) => current ? `${current} ${chip}` : chip)}
-                    className="shrink-0 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-gray-700 hover:bg-gray-100"
+                    className="pressable min-h-8 shrink-0 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-gray-700 hover:bg-gray-100"
                   >
                     {chip}
                   </button>

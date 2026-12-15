@@ -1,0 +1,72 @@
+name: Merge verified dependency security patches
+
+on:
+  workflow_run:
+    workflows: ["Checks"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'dependabot/npm_and_yarn/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # The privileged job reads GitHub metadata without checking out the PR,
+      # downloading its artifacts, or executing anything from its branch.
+      - name: Merge the tested lockfile-only security patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event_file:
+              event = json.load(event_file)
+          run = event["workflow_run"]
+          sha = run["head_sha"]
+          base = event["repository"]["default_branch"]
+          if not re.fullmatch(r"[a-f0-9]{40}", sha):
+              raise SystemExit("Unexpected workflow SHA")
+
+          def api(path):
+              endpoint = f"repos/{repo}" + (f"/{path}" if path else "")
+              return json.loads(subprocess.check_output(["gh", "api", endpoint], text=True))
+
+          def skip(reason):
+              print(reason)
+              raise SystemExit(0)
+
+          if not api("").get("allow_auto_merge", False):
+              skip("GitHub Auto-merge is disabled for this repository")
+          matches = [pr for pr in api(f"commits/{sha}/pulls?per_page=100")
+                     if pr["state"] == "open" and pr["head"]["sha"] == sha and pr["base"]["ref"] == base
+                     and pr["head"]["ref"] == run["head_branch"] and pr["user"]["login"] == "dependabot[bot]"
+                     and pr["head"]["repo"]["full_name"] == repo and not pr["draft"]]
+          if len(matches) != 1:
+              skip("No unique open Dependabot pull request matches this check")
+          pr = api(f"pulls/{matches[0]['number']}")
+          if pr["head"]["sha"] != sha or pr["base"]["ref"] != base or pr["state"] != "open" or pr["draft"]:
+              skip("The tested pull request changed")
+          commit = api(f"commits/{sha}")
+          if (commit.get("author") or {}).get("login") != "dependabot[bot]" or not commit["commit"]["verification"]["verified"]:
+              skip("The tested commit was not signed by Dependabot")
+          version = re.fullmatch(r"Bump \S+ from (\d+)\.(\d+)\.(\d+) to (\d+)\.(\d+)\.(\d+)", pr["title"])
+          advisory = re.search(r"https://(?:github\.com/advisories/|github\.com/[^/]+/[^/]+/security/advisories/)GHSA-[a-z0-9-]+", pr["body"] or "")
+          if not version or version.group(1, 2) != version.group(4, 5) or int(version[6]) <= int(version[3]) or not advisory:
+              skip("This update needs review")
+          if pr["changed_files"] != 1:
+              skip("Updates beyond the lockfile need review")
+          files = api(f"pulls/{pr['number']}/files?per_page=2")
+          if len(files) != 1 or files[0]["filename"] != "pnpm-lock.yaml" or files[0]["status"] != "modified":
+              skip("Updates beyond the lockfile need review")
+          if not api(f"branches/{base}")["protected"]:
+              skip("Enable branch protection before automating merges")
+          subprocess.run(["gh", "pr", "merge", str(pr["number"]), "--repo", repo,
+                          "--auto", "--squash", "--match-head-commit", sha], check=True)
+          PY

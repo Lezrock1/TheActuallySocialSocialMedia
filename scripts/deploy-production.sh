@@ -20,9 +20,23 @@ fi
 
 git archive --format=tar HEAD | ssh "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR' && tar -xf - -C '$DEPLOY_DIR'"
 
-ssh "$DEPLOY_HOST" "bash -s -- '$DEPLOY_DIR'" <<'REMOTE'
+ssh "$DEPLOY_HOST" "bash -s -- '$DEPLOY_DIR' '$(git rev-parse HEAD)'" <<'REMOTE'
 set -euo pipefail
 cd "$1"
+export INTOUCH_RELEASE="$2"
+
+compose=(docker compose --env-file .env.production -f compose.production.yaml)
+backup_dir="/opt/intouchsocial-backups"
+install -d -m 700 "$backup_dir"
+umask 077
+backup="$backup_dir/before-${INTOUCH_RELEASE:0:12}-$(date -u +%Y%m%dT%H%M%SZ).dump"
+if ! "${compose[@]}" exec -T postgres sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' >"$backup.partial" ||
+   ! "${compose[@]}" exec -T postgres pg_restore --list <"$backup.partial" >/dev/null; then
+  printf 'The pre-deployment database backup failed.  No containers were replaced.\n' >&2
+  exit 1
+fi
+mv "$backup.partial" "$backup"
+printf 'Database backup verified at %s\n' "$backup"
 
 deployment_token="$(sed -n 's/^JWT_SECRET=//p' .env.production | head -n 1)"
 if [[ -z "$deployment_token" ]]; then
@@ -66,8 +80,8 @@ else
   announcement_supported=0
 fi
 
-docker compose --env-file .env.production -f compose.production.yaml up -d --build --wait api web
-curl --silent --show-error --fail https://api.intouchsocial.com/health >/dev/null
+"${compose[@]}" up -d --build --wait api web
+curl --silent --show-error --fail --max-time 10 https://api.intouchsocial.com/ready >/dev/null
 if [[ "$announcement_supported" -eq 1 ]]; then
   announce complete
   deployment_started=0

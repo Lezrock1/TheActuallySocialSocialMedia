@@ -1,4 +1,6 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { setQualityRoute } from "./lib/quality.js";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "./auth/AuthContext.js";
@@ -6,6 +8,7 @@ const LoginPage = lazy(() => import("./pages/LoginPage.js"));
 const RegisterPage = lazy(() => import("./pages/RegisterPage.js"));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage.js"));
 const FeedPage = lazy(() => import("./pages/FeedPage.js"));
+const NewsPage = lazy(() => import("./pages/NewsPage.js"));
 const SnapsPage = lazy(() => import("./pages/SnapsPage.js"));
 const DMsPage = lazy(() => import("./pages/DMsPage.js"));
 const AiSettingsPage = lazy(() => import("./pages/AiSettingsPage.js"));
@@ -23,6 +26,9 @@ const NotFoundPage = lazy(() => import("./pages/NotFoundPage.js"));
 const ApiUnavailablePage = lazy(() => import("./pages/ApiUnavailablePage.js"));
 const UsageDashboardPage = lazy(() => import("./pages/UsageDashboardPage.js"));
 const HashtagPage = lazy(() => import("./pages/HashtagPage.js"));
+const LegalPage = lazy(() => import("./pages/LegalPage.js"));
+const ReportsPage = lazy(() => import("./pages/ReportsPage.js"));
+const ModerationPage = lazy(() => import("./pages/ModerationPage.js"));
 import { MobileNav } from "./components/NavBar.js";
 import { CameraProvider } from "./components/camera/CameraProvider.js";
 import DeviceSetupPrompt from "./components/DeviceSetupPrompt.js";
@@ -30,6 +36,7 @@ import LocalMeetupReminderProvider from "./components/LocalMeetupReminderProvide
 import { pageSurfaceForPath, usePageBackground } from "./lib/pageBackground.js";
 import { restorePushSubscription } from "./lib/push.js";
 import { RouteSkeleton } from "./components/LoadingSkeleton.js";
+import CommunityRulesNotice from "./components/CommunityRulesNotice.js";
 import OfflineBanner from "./components/OfflineBanner.js";
 import { preloadMainRoutes } from "./lib/prefetch.js";
 import { getSocket } from "./lib/socket.js";
@@ -204,7 +211,8 @@ function RequireAuth({ children }: { children: JSX.Element }) {
 function titleForPath(pathname: string): string {
   if (pathname.startsWith("/tags/")) return "Hashtag";
   if (pathname === "/dashboard") return "Public Dashboard";
-  if (pathname === "/") return "Forum";
+  if (pathname === "/") return "Friends";
+  if (pathname === "/news") return "News";
   if (pathname.startsWith("/dms")) return "Messages";
   if (pathname.startsWith("/snaps")) return "Snaps";
   if (pathname.startsWith("/notifications")) return "Notifications";
@@ -219,22 +227,39 @@ function titleForPath(pathname: string): string {
   if (pathname.startsWith("/post/")) return "Post";
   if (pathname.startsWith("/u/")) return "Profile";
   if (pathname.startsWith("/login")) return "Login";
+  if (pathname === "/privacy") return "Privacy";
+  if (pathname === "/community") return "Community rules";
+  if (pathname === "/delete-account") return "Delete account";
+  if (pathname === "/imprint") return "Operator and contact";
+  if (pathname === "/settings/reports") return "Reports";
+  if (pathname === "/settings/moderation") return "Moderation";
   if (pathname.startsWith("/register")) return "Register";
   return "Not Found";
 }
 
 function AppRoutes() {
   const location = useLocation();
+  useLayoutEffect(() => setQualityRoute(location.pathname), [location.pathname]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   usePageBackground(pageSurfaceForPath(location.pathname));
   const navigationType = useNavigationType();
+  const scrollPath = useRef(location.pathname);
+  useLayoutEffect(() => {
+    if (scrollPath.current === location.pathname) return;
+    scrollPath.current = location.pathname;
+    if (navigationType !== "POP") window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [location.pathname, navigationType]);
   // Decided once per page so later re-renders never replay the transition.
-  const transitionRef = useRef({ path: location.pathname, className: "route-enter" });
+  const transitionRef = useRef({ path: location.pathname, className: "route-enter", offset: "8px" });
   if (transitionRef.current.path !== location.pathname) {
     const isDetail = /^\/(u|post|tags)\//.test(location.pathname);
-    transitionRef.current = { path: location.pathname, className: isDetail && navigationType === "PUSH" ? "route-enter-detail" : "route-enter" };
+    const feedDirection = navigationType === "PUSH" ? location.state?.feedDirection : undefined;
+    let className = "route-enter";
+    if (isDetail && navigationType === "PUSH") className = "route-enter-detail";
+    if (feedDirection === 1 || feedDirection === -1) className = "route-enter-tab";
+    transitionRef.current = { path: location.pathname, className, offset: feedDirection === -1 ? "-8px" : "8px" };
   }
   useEffect(() => {
     if (user) preloadMainRoutes();
@@ -306,13 +331,21 @@ function AppRoutes() {
     <>
     <NewUpdateNotice />
     <OfflineBanner />
+    <CommunityRulesNotice />
     <DeploymentNotice />
-    <div key={location.pathname} className={transitionRef.current.className}>
+    <div key={location.pathname} className={transitionRef.current.className}
+      style={{ "--route-tab-offset": transitionRef.current.offset } as CSSProperties}>
       <Suspense fallback={<RouteSkeleton />}>
         <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/privacy" element={<LegalPage section="privacy" />} />
+        <Route path="/community" element={<LegalPage section="community" />} />
+        <Route path="/delete-account" element={<LegalPage section="delete" />} />
+        <Route path="/imprint" element={<LegalPage section="imprint" />} />
+        <Route path="/settings/reports" element={<RequireAuth><ReportsPage /></RequireAuth>} />
+        <Route path="/settings/moderation" element={<RequireAuth><ModerationPage /></RequireAuth>} />
         <Route path="/dashboard" element={<UsageDashboardPage />} />
         <Route path="/tags/:tag" element={<RequireAuth><HashtagPage /></RequireAuth>} />
         <Route
@@ -331,6 +364,7 @@ function AppRoutes() {
             </RequireAuth>
           }
         />
+        <Route path="/news" element={<RequireAuth><NewsPage /></RequireAuth>} />
         <Route
           path="/dms"
           element={

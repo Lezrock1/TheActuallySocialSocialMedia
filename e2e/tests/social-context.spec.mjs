@@ -103,7 +103,7 @@ test("Chat sends encrypted photos and selfie replies to a message", async ({ bro
     await expect.poll(() => received.locator("img").evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
     await expect.poll(async () => {
       const { messages } = await (await context.request.get(`${API}/conversations/${conversationId}/messages`)).json();
-      return messages.some((message) => message.isEncrypted && message.mediaKey);
+      return messages.some((message) => message.isEncrypted && message.encryptedPayload?.version === 2 && message.mediaKey);
     }).toBe(true);
 
     const photoBubble = recipient.locator(".chat-bubble", { has: received });
@@ -370,6 +370,7 @@ test("Snap quick replies keep an encrypted thumbnail and identify the source in 
     const messages = (await (await context.request.get(`${API}/conversations/${conversationId}/messages`)).json()).messages;
     const reply = messages.find((message) => message.mediaKey);
     expect(reply?.isEncrypted).toBe(true);
+    expect(reply?.encryptedPayload?.version).toBe(2);
     expect(reply?.mediaKey).toBeTruthy();
     await page.screenshot({ path: `screenshots/${info.project.name}/snap-reply-context.png` });
   } finally {

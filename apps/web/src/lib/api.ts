@@ -1,3 +1,4 @@
+import { measureQualityRequest } from "./quality.js";
 import { preloadAvatarsFromPayload } from "./mediaPreload.js";
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
@@ -40,24 +41,27 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    credentials: "include",
-    headers: {
-      // only send a JSON content-type when there's actually a body,
-      // otherwise Fastify rejects empty bodies sent as application/json
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...options.headers,
-    },
+  const data = await measureQualityRequest("api", async (received) => {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      credentials: "include",
+      headers: {
+        // only send a JSON content-type when there's actually a body,
+        // otherwise Fastify rejects empty bodies sent as application/json
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...options.headers,
+      },
+    });
+    received(res);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new ApiError(formatApiError(body.error, res.statusText || "Request failed"), res.status);
+    }
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    return (await res.json()) as T;
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new ApiError(formatApiError(body.error, res.statusText || "Request failed"), res.status);
-  }
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  const data = (await res.json()) as T;
   preloadAvatarsFromPayload(data);
   return data;
 }

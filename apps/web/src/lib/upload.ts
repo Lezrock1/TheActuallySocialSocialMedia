@@ -1,3 +1,4 @@
+import { measureQualityRequest } from "./quality.js";
 import { apiFetch } from "./api.js";
 
 export { preloadMediaKeys, preloadMediaUrl } from "./mediaPreload.js";
@@ -22,19 +23,15 @@ export async function resizeImageForUpload(file: File, maxDimension = 2048): Pro
 }
 
 async function downscaleImage(file: File, maxDimension: number): Promise<File> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read image"));
-    reader.readAsDataURL(file);
-  });
-
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("Could not decode image"));
-    image.src = dataUrl;
-  });
+  const source = URL.createObjectURL(file);
+  let img: HTMLImageElement;
+  try {
+    img = new Image();
+    img.src = source;
+    await img.decode();
+  } finally {
+    URL.revokeObjectURL(source);
+  }
 
   const largestSide = Math.max(img.width, img.height);
   if (!largestSide || largestSide <= maxDimension) return file;
@@ -66,17 +63,20 @@ export async function uploadMediaWithInfo(
   const preparedFile = options.resize === false ? file : await resizeImageForUpload(file);
   const form = new FormData();
   form.append("file", preparedFile);
-  const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
-  const res = await fetch(`${API_BASE}/media`, {
-    method: "POST",
-    credentials: "include",
-    body: form,
+  return measureQualityRequest("upload", async (received) => {
+    const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
+    const res = await fetch(`${API_BASE}/media`, {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    received(res);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.error ?? "Upload failed");
+    }
+    return (await res.json()) as MediaUploadInfo;
   });
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(body.error ?? "Upload failed");
-  }
-  return (await res.json()) as MediaUploadInfo;
 }
 
 export async function uploadMedia(file: File, options: { resize?: boolean } = {}): Promise<string> {
@@ -103,15 +103,18 @@ export async function downloadMediaObjectUrl(key: string): Promise<string> {
 }
 
 export async function downloadMediaBlob(key: string, signal?: AbortSignal): Promise<Blob> {
-  const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
-  const res = await fetch(`${API_BASE}/media/${key}`, {
-    credentials: "include",
-    signal,
+  return measureQualityRequest("media", async (received) => {
+    const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
+    const res = await fetch(`${API_BASE}/media/${key}`, {
+      credentials: "include",
+      signal,
+    });
+    received(res);
+    if (!res.ok) {
+      throw new Error("Media could not be loaded");
+    }
+    return await res.blob();
   });
-  if (!res.ok) {
-    throw new Error("Media could not be loaded");
-  }
-  return res.blob();
 }
 
 export { apiFetch };

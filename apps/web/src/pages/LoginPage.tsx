@@ -1,3 +1,4 @@
+import LegalLinks from "../components/LegalLinks.js";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
@@ -29,7 +30,8 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await login(trimmedIdentifier, password);
-      navigate("/", { replace: true });
+      const next = new URLSearchParams(location.search).get("next");
+      navigate(next === "delete-account" ? "/settings/account#delete-account" : "/", { replace: true });
     } catch (err) {
       setError(err instanceof ApiError
         ? err.message
@@ -92,6 +94,7 @@ export default function LoginPage() {
             Sign up
           </Link>
         </p>
+        <LegalLinks />
       </div>
     </div>
   );
