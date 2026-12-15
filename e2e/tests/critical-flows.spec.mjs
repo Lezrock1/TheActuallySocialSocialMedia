@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import { API, PASSWORD, email } from "../seed.mjs";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,10 @@ const problem = {
   json: { error: "Try again in a moment" },
 };
 
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async ({ context }, info) => {
+  // Independent browser scenarios should not share the API's per-IP request budget.
+  const address = createHash("sha256").update(info.testId).digest();
+  await context.setExtraHTTPHeaders({ "x-forwarded-for": `198.18.${address[0]}.${address[1]}` });
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
     return url.origin === API || url.origin === WEB ? route.continue() : route.abort();
@@ -21,10 +24,7 @@ test.beforeEach(async ({ context }) => {
   await context.request.post(`${API}/users/me/update-notice/acknowledge`);
 });
 
-test("registration, first follow and chat start recover from failed responses", async ({ browser, browserName, context }) => {
-  const invite = await context.request.post(`${API}/invitations`);
-  expect(invite.ok()).toBe(true);
-  const { code } = await invite.json();
+test("public registration, first follow and chat start recover from failed responses", async ({ browser, browserName }) => {
   const guest = await browser.newContext({ baseURL: WEB, serviceWorkers: "block" });
   try {
     const page = await guest.newPage();
@@ -32,15 +32,17 @@ test("registration, first follow and chat start recover from failed responses", 
     let signups = 0;
     await page.route(`${API}/auth/register`, async (route) => {
       if (route.request().method() !== "POST") return route.continue();
+      const signup = route.request().postDataJSON();
+      expect(signup).not.toHaveProperty("inviteCode");
       if (++signups === 1) return route.fulfill(problem);
-      return route.continue();
+      return route.continue({ postData: { ...signup, joinedByInvitation: true } });
     });
 
     await page.goto("/register");
     await page.getByPlaceholder("Email", { exact: true }).fill(email(username));
     await page.getByPlaceholder("Username").fill(username);
     await page.getByPlaceholder(/Password/).fill(PASSWORD);
-    await page.getByPlaceholder("Invitation code").fill(code);
+    await expect(page.getByPlaceholder("Invitation code")).toHaveCount(0);
     await page.getByRole("checkbox", { name: /accept the community rules/i }).check();
     const submit = page.getByRole("button", { name: "Create account" });
     await submit.evaluate((button) => {
@@ -57,7 +59,14 @@ test("registration, first follow and chat start recover from failed responses", 
     expect(signups).toBe(2);
 
     await guest.request.post(`${API}/users/me/update-notice/acknowledge`);
+    const status = await guest.request.get(`${API}/auth/me`);
+    expect((await status.json()).user.joinedByInvitation).toBe(false);
+    await page.goto(`/u/${username}`);
+    await expect(page.getByRole("heading", { name: `@${username}`, exact: true })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Joined by invitation" })).toHaveCount(0);
     await page.goto("/u/mia");
+    const profileName = page.getByRole("heading", { name: "@mia", exact: true });
+    await expect(profileName.locator("..").getByRole("img", { name: "Joined by invitation" })).toBeVisible();
     let followAttempts = 0;
     await page.route(`${API}/users/mia/follow`, (route) => {
       if (route.request().method() !== "POST") return route.continue();

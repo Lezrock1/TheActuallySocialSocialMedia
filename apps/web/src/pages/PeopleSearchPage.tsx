@@ -5,6 +5,7 @@ import { EXTERNAL_SUGGESTION_TOPICS } from "@app/shared";
 import type { ExternalFollowSummary, ExternalPlatform, ExternalProfile, ExternalSuggestionTopic, PublicUser } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import Avatar from "../components/Avatar.js";
+import InvitationBadge from "../components/InvitationBadge.js";
 import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
@@ -231,8 +232,9 @@ export default function PeopleSearchPage() {
                 <Link to={`/u/${person.username}`} className="flex min-w-0 flex-1 items-center gap-3">
                 <Avatar avatarKey={person.avatarKey} username={person.username} size={42} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-gray-900">
-                    {person.displayName || `@${person.username}`}
+                  <span className="flex items-center gap-1 text-sm font-semibold text-gray-900">
+                    <span className="truncate">{person.displayName || `@${person.username}`}</span>
+                    {person.joinedByInvitation && <InvitationBadge />}
                   </span>
                   {person.displayName && (
                     <span className="block truncate text-xs text-gray-500">@{person.username}</span>

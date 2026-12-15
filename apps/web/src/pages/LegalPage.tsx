@@ -88,7 +88,7 @@ export default function LegalPage({ section }: { section: Section }) {
         {(section === "imprint" || section === "privacy") && !operator && (
           lookup.isError
             ? <p role="alert">Could not load operator details. <button className="underline" type="button" onClick={() => void lookup.refetch()}>Try again</button></p>
-            : <p role="status">{lookup.isPending ? "Loading operator details…" : "Operator details are pending for this invite-only preview."}</p>
+            : <p role="status">{lookup.isPending ? "Loading operator details…" : "Operator details are pending."}</p>
         )}
       </article>
       <LegalLinks />

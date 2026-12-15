@@ -43,7 +43,7 @@ async function collectExport(userId: string) {
       where: { id: userId },
       select: {
         id: true, email: true, username: true, displayName: true, bio: true,
-        avatarKey: true, translationLanguage: true, createdAt: true,
+        avatarKey: true, translationLanguage: true, createdAt: true, joinedByInvitation: true,
         hiddenExternalPlatforms: true, ...feedPreferencesSelect,
         forYouUsage: { select: { dayStart: true, usedMs: true } },
       },

@@ -68,8 +68,7 @@ export default function InvitationsPage() {
 
       <section className={`${card} flex flex-col gap-3`}>
         <p className="text-sm text-gray-600">
-          Each invitation link lets up to {status?.maxUsesPerInvitation ?? 5} friends join and expires after 30 days.
-          Invited members can invite more friends themselves.
+          Friends can sign up directly or use your link to get an invitation badge. Each link works for up to {status?.maxUsesPerInvitation ?? 5} friends and expires after 30 days.
         </p>
         <p className="text-xs text-gray-500">
           {status

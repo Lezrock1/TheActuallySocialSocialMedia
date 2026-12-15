@@ -13,7 +13,7 @@ export const registerSchema = z.object({
   email: z.string().email().transform((value) => value.toLowerCase()),
   username: usernameSchema,
   password: z.string().min(8),
-  inviteCode: z.string().min(32).max(128),
+  inviteCode: z.string().trim().min(32).max(128).optional(),
   communityRulesVersion: z.literal(COMMUNITY_RULES_VERSION).optional(),
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
@@ -135,6 +135,7 @@ export type CreatePostInput = z.infer<typeof createPostSchema>;
 
 export interface PublicUser {
   id: string;
+  joinedByInvitation: boolean;
   username: string;
   displayName: string | null;
   avatarKey: string | null;

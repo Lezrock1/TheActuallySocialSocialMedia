@@ -12,7 +12,6 @@ describe("account setting validation", () => {
       email: "PERSON@EXAMPLE.COM",
       username: "Alice_7",
       password: "secure-pass-123",
-      inviteCode: "x".repeat(32),
     });
     const accountUpdate = updateAccountSchema.parse({
       email: "PERSON@EXAMPLE.COM",

@@ -13,7 +13,7 @@ export default function RegisterPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState(
-    () => new URLSearchParams(location.hash.slice(1)).get("invite") ?? new URLSearchParams(location.search).get("invite") ?? ""
+    () => new URLSearchParams(location.hash.slice(1)).get("invite") || new URLSearchParams(location.search).get("invite") || undefined
   );
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
@@ -72,15 +72,18 @@ export default function RegisterPage() {
             className={input}
             required
           />
-          <input
-            type="text"
-            placeholder="Invitation code"
-            value={inviteCode}
-            onChange={(e) => setInviteCode(e.target.value)}
-            className={input}
-            autoComplete="off"
-            required
-          />
+          {inviteCode && (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm text-gray-600">
+              <span>Signing up with an invitation</span>
+              <button type="button" disabled={pending} className="min-h-11 font-medium underline disabled:opacity-50" onClick={() => {
+                setInviteCode(undefined);
+                setError(null);
+                const nextSearch = new URLSearchParams(location.search);
+                nextSearch.delete("invite");
+                navigate({ pathname: location.pathname, search: nextSearch.toString() }, { replace: true });
+              }}>Continue without it</button>
+            </div>
+          )}
           <label className="flex items-start gap-2 text-sm text-gray-700">
             <input type="checkbox" required className="mt-1 h-4 w-4 shrink-0" />
             <span>I accept the <Link className="underline" to="/community" target="_blank" rel="noopener">community rules</Link>.</span>

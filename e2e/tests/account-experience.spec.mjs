@@ -5,7 +5,7 @@ import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default
 import { API, PASSWORD, email } from "../seed.mjs";
 import { runInNewContext } from "node:vm";
 
-const database = new PrismaClient({ datasourceUrl: "postgresql://app:app@localhost:5432/e2e" });
+const database = new PrismaClient({ datasourceUrl: process.env.CI ? process.env.DATABASE_URL : "postgresql://app:app@localhost:5432/e2e" });
 test.afterAll(() => database.$disconnect());
 test.beforeEach(async ({ context }) => {
   await context.setExtraHTTPHeaders({ "x-forwarded-for": `203.0.113.${Math.floor(Math.random() * 240) + 10}` });
@@ -765,6 +765,7 @@ test("invites last thirty days and consumed links are not falsely reported as ex
       const username = `invite${Date.now()}${index}`; usernames.push(username);
       const registration = await context.request.post(`${API}/auth/register`, { data: { username, email: `${username}@example.com`, password: "Passw0rd!e2e", inviteCode: invitation.code, communityRulesVersion: "2026-12-15" } });
       expect(registration.status()).toBe(201);
+      expect((await registration.json()).user.joinedByInvitation).toBe(true);
     }
     const used = await context.request.post(`${API}/auth/register`, { data: { username: `extra${Date.now()}`, email: `extra${Date.now()}@example.com`, password: "Passw0rd!e2e", inviteCode: invitation.code, communityRulesVersion: "2026-12-15" } });
     expect(used.status()).toBe(400);
@@ -775,15 +776,31 @@ test("invites last thirty days and consumed links are not falsely reported as ex
   }
 });
 
-test("invite link retains its code on refresh", async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: "http://localhost:5173", serviceWorkers: "block" });
+test("an invalid invite link can be dismissed without losing the signup draft", async ({ browser, browserName }) => {
+  const web = process.env.E2E_WEB ?? "http://localhost:5173";
+  const context = await browser.newContext({ baseURL: web, serviceWorkers: "block" });
   try {
     const page = await context.newPage();
     const code = "refresh-safe-invitation-code-1234567890";
     await page.goto(`/register#invite=${code}`);
-    await expect(page.getByPlaceholder("Invitation code", { exact: true })).toHaveValue(code);
+    await expect(page.getByText("Signing up with an invitation")).toBeVisible();
     await page.reload();
-    await expect(page.getByPlaceholder("Invitation code", { exact: true })).toHaveValue(code);
+    await expect(page.getByText("Signing up with an invitation")).toBeVisible();
+    const username = `open${browserName}${Date.now().toString(36)}`;
+    await page.getByPlaceholder("Email", { exact: true }).fill(email(username));
+    await page.getByPlaceholder("Username").fill(username);
+    await page.getByPlaceholder(/Password/).fill(PASSWORD);
+    await page.getByRole("checkbox", { name: /accept the community rules/i }).check();
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByRole("alert")).toContainText("Invitation code is invalid");
+    await page.getByRole("button", { name: "Continue without it" }).click();
+    await expect(page).toHaveURL(web + "/register");
+    await expect(page.getByPlaceholder("Username")).toHaveValue(username);
+    await expect(page.getByPlaceholder(/Password/)).toHaveValue(PASSWORD);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(web + "/");
+    const status = await context.request.get(`${API}/auth/me`);
+    expect((await status.json()).user.joinedByInvitation).toBe(false);
   } finally { await context.close(); }
 });
 

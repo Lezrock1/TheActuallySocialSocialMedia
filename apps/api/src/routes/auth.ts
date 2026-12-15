@@ -54,11 +54,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
     const usernameCanonical = username.toLowerCase();
 
-    // Cheap invitation check first, so callers without a valid invitation
-    // cannot trigger the expensive password hash.
-    const invitation = await prisma.invitation.findUnique({ where: { tokenHash: hashInvitationCode(inviteCode.trim()) } });
-    const invitationError = invitationProblem(invitation);
-    if (invitationError) return reply.code(400).send({ error: invitationError });
+    const tokenHash = inviteCode ? hashInvitationCode(inviteCode) : undefined;
+    if (tokenHash) {
+      const invitation = await prisma.invitation.findUnique({ where: { tokenHash } });
+      const invitationError = invitationProblem(invitation);
+      if (invitationError) return reply.code(400).send({ error: invitationError });
+    }
 
     const existing = await prisma.user.findFirst({
       where: {
@@ -76,27 +77,27 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     let user;
     try {
       user = await prisma.$transaction(async (tx) => {
-        // Atomic claim: a link is closed once its last use is taken.
-        const claim = await tx.$executeRaw`
-          UPDATE "Invitation"
-          SET "useCount" = "useCount" + 1,
-              "redeemedAt" = CASE WHEN "useCount" + 1 >= "maxUses" THEN NOW() ELSE NULL END
-          WHERE "tokenHash" = ${hashInvitationCode(inviteCode.trim())}
-            AND "redeemedAt" IS NULL
-            AND "useCount" < "maxUses"
-            AND "expiresAt" > NOW()`;
-        if (claim !== 1) {
-          throw new InvalidInvitationError();
+        if (tokenHash) {
+          // Claim the invitation in the same transaction that creates the account.
+          const claim = await tx.$executeRaw`
+            UPDATE "Invitation"
+            SET "useCount" = "useCount" + 1,
+                "redeemedAt" = CASE WHEN "useCount" + 1 >= "maxUses" THEN NOW() ELSE NULL END
+            WHERE "tokenHash" = ${tokenHash}
+              AND "redeemedAt" IS NULL
+              AND "useCount" < "maxUses"
+              AND "expiresAt" > NOW()`;
+          if (claim !== 1) throw new InvalidInvitationError();
         }
         return tx.user.create({ data: {
-          email, username, usernameCanonical, passwordHash,
+          email, username, usernameCanonical, passwordHash, joinedByInvitation: Boolean(tokenHash),
           ...(communityRulesVersion ? { communityRulesVersion, communityRulesAcceptedAt: new Date() } : {}),
         } });
       });
     } catch (error) {
-      if (error instanceof InvalidInvitationError) {
-        const latest = await prisma.invitation.findUnique({ where: { tokenHash: hashInvitationCode(inviteCode.trim()) } });
-        return reply.code(400).send({ error: invitationProblem(latest) ?? "Invitation unavailable. Please request a new link." });
+      if (error instanceof InvalidInvitationError && tokenHash) {
+        const latest = await prisma.invitation.findUnique({ where: { tokenHash } });
+        return reply.code(400).send({ error: invitationProblem(latest) ?? "Invitation unavailable. Try signing up without it." });
       }
       if (
         typeof error === "object" &&

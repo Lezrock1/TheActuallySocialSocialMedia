@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
+import type { PublicUser } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { deleteDeviceEncryptionKeys, deleteVerifiedPeers } from "../lib/encryption.js";
@@ -122,7 +123,7 @@ export default function AccountSettingsPage() {
     setAccountSaved(false);
     try {
       const result = await apiFetch<{
-        user: { id: string; username: string; displayName: string | null; avatarKey: string | null; createdAt: string };
+        user: PublicUser;
         email: string;
       }>("/auth/account", {
         method: "PATCH",

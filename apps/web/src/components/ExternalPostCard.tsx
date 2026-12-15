@@ -7,6 +7,7 @@ import { apiFetch } from "../lib/api.js";
 import { card } from "../lib/ui.js";
 import { PLATFORM_META } from "../lib/platforms.js";
 import AiChatPanel from "./AiChatPanel.js";
+import InvitationBadge from "./InvitationBadge.js";
 import PostTranslation from "./PostTranslation.js";
 import CommentsSection from "./CommentsSection.js";
 import FeedPostComments from "./FeedPostComments.js";
@@ -72,7 +73,8 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
     <article className={`${card} min-w-0`}>
       {item.repostedBy && <p className="mb-2 flex items-center gap-1.5 text-xs text-gray-500">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4 shrink-0"><path d="m4 8 3-3 3 3M7 5v12h9m4-1-3 3-3-3m3 3V7H8" /></svg>
-        <Link to={`/u/${item.repostedBy.username}`} className="truncate font-semibold hover:underline">@{item.repostedBy.username}</Link> reposted
+        <Link to={`/u/${item.repostedBy.username}`} className="truncate font-semibold hover:underline">@{item.repostedBy.username}</Link>
+        {item.repostedBy.joinedByInvitation && <InvitationBadge />} reposted
       </p>}
       <div className="flex items-center gap-2.5">
         {item.authorAvatarUrl ? (
