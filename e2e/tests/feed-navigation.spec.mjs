@@ -793,6 +793,7 @@ test("hashtag links open exact, case-insensitive results and preserve private/ci
 });
 
 test("the rules notice and primary navigation align on laptop and mobile layouts", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const webOrigin = process.env.E2E_WEB ?? "http://localhost:5173";
   await page.route(`${API}/auth/community-rules`, (route) => route.fulfill({
     headers: { "access-control-allow-origin": webOrigin, "access-control-allow-credentials": "true" },
@@ -817,17 +818,18 @@ test("the rules notice and primary navigation align on laptop and mobile layouts
       return sameColumn(rules) && navPosition;
     }).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width);
-    return Math.round((await header.boundingBox()).width);
+    const bounds = await header.boundingBox();
+    return { left: Math.round(bounds.x), width: Math.round(bounds.width) };
   }
 
   await page.goto("/");
-  const feedWidth = await checkLayout("Friends", "rail");
+  const feedColumn = await checkLayout("Friends", "rail");
   await page.getByRole("navigation", { name: "Feed views" }).getByRole("link", { name: "News", exact: true }).click();
-  expect(await checkLayout("News", "rail")).toBe(feedWidth);
+  expect(await checkLayout("News", "rail")).toEqual(feedColumn);
   await navigation.getByRole("link", { name: /Messages/ }).click();
-  expect(await checkLayout("Chats", "rail")).toBeGreaterThan(feedWidth);
+  expect(await checkLayout("Chats", "rail")).toEqual(feedColumn);
   await page.setViewportSize({ width: 900, height: 800 });
-  expect(await checkLayout("Chats", "inline")).toBe(feedWidth);
+  expect((await checkLayout("Chats", "inline")).width).toBe(feedColumn.width);
   await page.setViewportSize({ width: 390, height: 800 });
   await checkLayout("Chats", "mobile");
 });

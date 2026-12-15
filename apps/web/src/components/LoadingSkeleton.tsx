@@ -255,18 +255,23 @@ function routeBody(pathname: string) {
   }
   if (pathname.startsWith("/dms")) {
     return (
-      <div className="chat-columns">
-        <div className="min-w-0">
-          <SearchBarSkeleton />
-          <div className="mb-3 flex gap-2">
-            <Bone className="skeleton-round h-8 w-12" />
-            <Bone className="skeleton-round h-8 w-16" />
-            <Bone className="skeleton-round h-8 w-16" />
-          </div>
-          <ConversationRowsSkeleton rows={6} />
+      <>
+        <div className="mb-3 flex gap-2 border-b border-[color:var(--glass-line)] pb-2">
+          <Bone className="h-11 w-16 rounded-xl" />
+          <Bone className="h-11 w-24 rounded-xl" />
         </div>
-        <div aria-hidden="true" className="chat-empty hidden min-h-[34rem] lg:block" />
-      </div>
+        <div className="mb-2 flex gap-2">
+          <Bone className="h-11 min-w-0 flex-1 rounded-[0.625rem]" />
+          <Bone className="h-11 w-11 rounded-xl" />
+        </div>
+        <div className="mb-3 flex gap-2 pb-1">
+          <Bone className="skeleton-round h-8 w-10" />
+          <Bone className="skeleton-round h-8 w-16" />
+          <Bone className="skeleton-round h-8 w-16" />
+          <Bone className="skeleton-round h-8 w-14" />
+        </div>
+        <ConversationRowsSkeleton rows={6} />
+      </>
     );
   }
   if (pathname.startsWith("/notifications")) {

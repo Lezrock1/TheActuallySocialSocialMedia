@@ -138,7 +138,7 @@ test("notification drafts survive background refetch before saving", async ({ pa
   await expect(page.getByRole("button", { name: /Save/i })).toBeEnabled();
 });
 
-test("Chats offer compact rows, working filters, pins and responsive split view", async ({ page, context }, info) => {
+test("Chats keep filters and pins when opening and closing a conversation on mobile and desktop", async ({ page, context }, info) => {
   const response = await context.request.post(`${API}/conversations`, { data: { username: "mia" } });
   const { conversationId } = await response.json();
   await page.route(/\/conversations$/, async (route) => {
@@ -185,10 +185,21 @@ test("Chats offer compact rows, working filters, pins and responsive split view"
   await expect(page.getByRole("region", { name: "Conversation", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Back to Messages", exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page.getByRole("region", { name: "No chat selected", exact: true })).toBeVisible();
+  const list = page.getByRole("region", { name: "Chat list", exact: true });
+  const conversation = page.getByRole("region", { name: "Conversation", exact: true });
+  const header = page.locator(".app-page-header");
+  await expect(list).toBeVisible();
+  await expect(conversation).toHaveCount(0);
   await page.screenshot({ path: `screenshots/${info.project.name}/chats-desktop.png`, fullPage: true, animations: "disabled" });
   await row.getByRole("button").first().click();
-  await expect(page.getByRole("region", { name: "Conversation", exact: true })).toBeVisible();
+  await expect(conversation).toBeVisible();
+  await expect(list).toBeHidden();
+  const [headerBounds, conversationBounds] = await Promise.all([header.boundingBox(), conversation.boundingBox()]);
+  expect(conversationBounds.x).toBeCloseTo(headerBounds.x, 0);
+  expect(conversationBounds.width).toBeCloseTo(headerBounds.width, 0);
+  await conversation.getByRole("button", { name: "Back to Messages", exact: true }).click();
+  await expect(list).toBeVisible();
+  await expect(row.getByRole("button").first()).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.unrouteAll({ behavior: "wait" });
 });
@@ -959,6 +970,7 @@ test("loading placeholders mirror the page that is loading", async ({ page }) =>
     { route: "/notifications", selector: ".skeleton-card > div", count: 6 },
     { route: "/people", selector: ".skeleton-card > div", count: 5 },
     { route: "/circles", selector: ".skeleton-card > div", count: 3 },
+    { route: "/dms", selector: '.app-page[aria-busy="true"] .skeleton.h-12.w-12', count: 6 },
     { route: "/settings/notifications", selector: ".skeleton-card", count: 2 },
     { route: "/u/mia", selector: ".skeleton.h-20.w-20", count: 1 },
   ];

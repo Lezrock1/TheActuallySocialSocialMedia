@@ -327,7 +327,7 @@ function AppRoutes() {
     document.title = `${titleForPath(location.pathname)} · InTouch`;
   }, [location.pathname]);
   const showNavigation = !!user && !["/login", "/register", "/reset-password"].includes(location.pathname);
-  const layout = location.pathname.startsWith("/dms") ? "chat" : location.pathname === "/dashboard" ? "dashboard" : undefined;
+  const layout = location.pathname === "/dashboard" ? "dashboard" : undefined;
   return (
     <div className="app-layout" data-layout={layout} data-sidebar={showNavigation ? "" : undefined}>
     {showNavigation && <DesktopNav />}
