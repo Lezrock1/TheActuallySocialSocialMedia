@@ -297,6 +297,7 @@ export default function DMsPage() {
   const call = useCalls();
   const friendPickerRef = useRef<HTMLDivElement>(null);
   const friendSearchInputRef = useRef<HTMLInputElement>(null);
+  const openedChatButtonRef = useRef<HTMLButtonElement | null>(null);
   const messageScrollRef = useRef<HTMLDivElement>(null);
   const composerInputRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -677,12 +678,17 @@ export default function DMsPage() {
 
   function closeChat() {
     if (chatClosing) return;
-    setChatClosing(true);
-    window.setTimeout(() => {
+    const finishClosing = () => {
       setActiveId(null);
       setSearchParams({});
       setChatClosing(false);
-    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 170);
+    };
+    if (matchMedia("(min-width: 1024px), (prefers-reduced-motion: reduce)").matches) {
+      finishClosing();
+      return;
+    }
+    setChatClosing(true);
+    window.setTimeout(finishClosing, 170);
   }
 
   // Leaving a chat must not leave the other side staring at "typing…".
@@ -699,6 +705,12 @@ export default function DMsPage() {
     if (!activeId || !messagesLoaded || !window.matchMedia("(pointer: fine)").matches) return;
     composerInputRef.current?.focus({ preventScroll: true });
   }, [activeId, messagesLoaded]);
+
+  useLayoutEffect(() => {
+    if (activeId || !openedChatButtonRef.current) return;
+    openedChatButtonRef.current.focus({ preventScroll: true });
+    openedChatButtonRef.current = null;
+  }, [activeId]);
 
   // Close the message menu on an outside tap or Escape.
   useEffect(() => {
@@ -1504,7 +1516,7 @@ export default function DMsPage() {
   ];
 
   return (
-    <div className="app-content app-page chat-page pb-4 sm:pb-6">
+    <main className="app-content app-page min-w-0 pb-4 sm:pb-8">
       <PullToRefresh enabled={!activeId && !call.activeCall && !call.incomingCall} onRefresh={async () => {
         const refreshes = [
           queryClient.invalidateQueries({ queryKey: ["conversations"] }),
@@ -1517,8 +1529,8 @@ export default function DMsPage() {
       <NavBar />
       {encryptionError && <p role="alert" className="mb-3 text-xs text-red-600">{encryptionError}</p>}
 
-      <div className="chat-columns">
-        <div className={`w-full min-w-0 ${activeId ? "hidden lg:block" : ""}`}>
+      <div>
+        <div hidden={!!activeId}>
           <div role="tablist" aria-label="Messages view" className="mb-3 inline-flex max-w-full gap-1 border-b border-gray-200 pb-2">
             <button
               type="button"
@@ -1708,7 +1720,7 @@ export default function DMsPage() {
               </div>
             </div>
           )}
-          {messageView === "chats" && <div aria-label="Chat list" className="chat-list lg:max-h-[calc(100dvh-19rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-3">
+          {messageView === "chats" && <section aria-label="Chat list" className="chat-list lg:max-h-[calc(100dvh-19rem)] lg:overflow-y-auto lg:overscroll-contain">
             {conversationsLoading && <ChatListSkeleton />}
             {conversationsFailed && <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600"><span>Could not load chats.</span><button type="button" onClick={() => void retryConversations()} className="min-h-11 shrink-0 px-2 font-semibold">Retry</button></div>}
             {visibleConversations.map((c, rowIndex) => (
@@ -1717,7 +1729,10 @@ export default function DMsPage() {
                   type="button"
                   onPointerDown={() => warmChat(c.id)}
                   onMouseEnter={() => warmChat(c.id)}
-                  onClick={() => setActiveId(c.id)}
+                  onClick={(event) => {
+                    openedChatButtonRef.current = event.currentTarget;
+                    setActiveId(c.id);
+                  }}
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
                   {c.isGroup ? (
@@ -1792,7 +1807,7 @@ export default function DMsPage() {
             {visibleConversations.length === 0 && !conversationsLoading && !conversationsFailed && (
               <p className="px-4 py-6 text-center text-sm text-gray-500">{chatSearch ? "No chats found." : chatFilter === "all" ? "No conversations yet." : "No chats in this filter."}</p>
             )}
-          </div>}
+          </section>}
           {messageView === "chats" && (
             <p className="mt-4 flex items-center justify-center gap-1.5 px-4 text-center text-[11px] leading-5 text-gray-500">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-3 w-3 shrink-0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
@@ -1802,14 +1817,6 @@ export default function DMsPage() {
           {messageView === "live_rooms" && <LiveRoomsBar />}
         </div>
 
-        {!activeId && <section aria-label="No chat selected" className="chat-empty hidden min-h-[34rem] flex-col items-center justify-center gap-3 lg:flex">
-          <span aria-hidden="true" className="chat-empty-icon grid h-12 w-12 place-items-center rounded-xl">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6">
-              <path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5a7.5 7.5 0 1 1 17.5-3Z" />
-            </svg>
-          </span>
-          <h2 className="text-base font-semibold">Select a chat</h2>
-        </section>}
         {activeId && (
           <section
             key={activeId}
@@ -1823,7 +1830,7 @@ export default function DMsPage() {
                   type="button"
                   onClick={closeChat}
                   aria-label="Back to Messages"
-                  className="app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full lg:hidden"
+                  className="app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
                 >
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
                 </button>
@@ -2563,6 +2570,6 @@ export default function DMsPage() {
           onChanged={() => setSafetyVersion((value) => value + 1)}
         />
       )}
-    </div>
+    </main>
   );
 }
