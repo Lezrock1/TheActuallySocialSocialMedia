@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import { API, PASSWORD, email } from "../seed.mjs";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,10 @@ const problem = {
   json: { error: "Try again in a moment" },
 };
 
-test.beforeEach(async ({ context }) => {
+test.beforeEach(async ({ context }, info) => {
+  // Independent browser scenarios should not share the API's per-IP request budget.
+  const address = createHash("sha256").update(info.testId).digest();
+  await context.setExtraHTTPHeaders({ "x-forwarded-for": `198.18.${address[0]}.${address[1]}` });
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
     return url.origin === API || url.origin === WEB ? route.continue() : route.abort();
