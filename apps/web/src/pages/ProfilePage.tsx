@@ -15,6 +15,7 @@ import FilterChips from "../components/FilterChips.js";
 import type { FilterChip } from "../components/FilterChips.js";
 import { PLATFORM_CHIP } from "../lib/platforms.js";
 import Avatar from "../components/Avatar.js";
+import InvitationBadge from "../components/InvitationBadge.js";
 import ReportButton from "../components/ReportButton.js";
 import AppDialog from "../components/AppDialog.js";
 import Sheet from "../components/Sheet.js";
@@ -308,7 +309,10 @@ export default function ProfilePage() {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <h1 className="truncate text-xl font-semibold leading-tight">@{profile.username}</h1>
+                <div className="flex items-center gap-1.5 text-xl">
+                  <h1 className="truncate font-semibold leading-tight">@{profile.username}</h1>
+                  {profile.joinedByInvitation && <InvitationBadge />}
+                </div>
                 {profile.displayName && <p className="mt-0.5 truncate text-sm text-gray-500">{profile.displayName}</p>}
                 {profile.bio && <p className="mt-1.5 break-words text-sm leading-5 text-gray-700">{profile.bio}</p>}
                 {!profile.isMe && (
@@ -558,7 +562,10 @@ export default function ProfilePage() {
                     >
                       <Avatar avatarKey={person.avatarKey} username={person.username} size={38} />
                       <span className="min-w-0">
-                        <span className="block truncate text-sm font-semibold">{person.displayName || `@${person.username}`}</span>
+                        <span className="flex items-center gap-1 text-sm font-semibold">
+                          <span className="truncate">{person.displayName || `@${person.username}`}</span>
+                          {person.joinedByInvitation && <InvitationBadge />}
+                        </span>
                         {person.displayName && <span className="block truncate text-xs text-gray-500">@{person.username}</span>}
                       </span>
                     </Link>

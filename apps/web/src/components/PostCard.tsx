@@ -10,6 +10,7 @@ import { mediaPosterUrl, mediaUrl } from "../lib/upload.js";
 import ProgressiveImage from "./ProgressiveImage.js";
 import { card, btnDanger } from "../lib/ui.js";
 import Avatar from "./Avatar.js";
+import InvitationBadge from "./InvitationBadge.js";
 import AiChatPanel from "./AiChatPanel.js";
 import FactCheckTransparency from "./FactCheckTransparency.js";
 import CommentsSection from "./CommentsSection.js";
@@ -154,14 +155,17 @@ function PostCard({
         <div className="flex min-w-0 items-center gap-2">
           <Avatar avatarKey={post.author.avatarKey} username={post.author.username} />
           <div className="min-w-0">
-            <Link
-              to={`/u/${post.author.username}`}
-              onPointerDown={() => warmProfile(queryClient, post.author.username)}
-              onMouseEnter={() => warmProfile(queryClient, post.author.username)}
-              className="block truncate text-sm font-semibold hover:underline"
-            >
-              @{post.author.username}
-            </Link>
+            <div className="flex items-center gap-1 text-sm">
+              <Link
+                to={`/u/${post.author.username}`}
+                onPointerDown={() => warmProfile(queryClient, post.author.username)}
+                onMouseEnter={() => warmProfile(queryClient, post.author.username)}
+                className="truncate font-semibold hover:underline"
+              >
+                @{post.author.username}
+              </Link>
+              {post.author.joinedByInvitation && <InvitationBadge />}
+            </div>
             {compact && publishedAt}
           </div>
           {post.visibility === "close_friends" && (

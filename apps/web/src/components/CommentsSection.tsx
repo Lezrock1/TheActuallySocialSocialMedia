@@ -12,6 +12,7 @@ import { mediaUrl, uploadMedia } from "../lib/upload.js";
 import ProgressiveImage from "./ProgressiveImage.js";
 import ImageLightbox from "./ImageLightbox.js";
 import Avatar from "./Avatar.js";
+import InvitationBadge from "./InvitationBadge.js";
 import LinkedMentions from "./LinkedMentions.js";
 import MentionTextarea from "./MentionTextarea.js";
 
@@ -52,9 +53,10 @@ function CommentItem({
       </Link>
       <div className="min-w-0 flex-1">
         <p className="break-words text-sm leading-5 text-gray-800">
-          <Link to={`/u/${comment.author.username}`} className="mr-1 font-semibold text-gray-900 hover:underline">
+          <Link to={`/u/${comment.author.username}`} className="font-semibold text-gray-900 hover:underline">
             @{comment.author.username}
           </Link>
+          {comment.author.joinedByInvitation && <InvitationBadge className="ml-1" />}{" "}
           <LinkedMentions text={comment.text} />
         </p>
         {comment.imageKey && (

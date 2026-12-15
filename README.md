@@ -18,7 +18,7 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 - Direct messages including group chats, realtime via Socket.io
 - Profiles (bio, avatar, own posts)
 - Moderation: block, report
-- Invite-only registration: one-time 14-day invitation links, up to 100 active invites per member; invited members can invite friends onward
+- Open registration. Optional 30-day invitation links can be used by up to five friends and add a blue invitation badge.
 - Freely choosable FactCheck/Explain/Ask AI: bring your own provider configuration (OpenAI-compatible APIs including local Ollama, Anthropic), with an opt-in FactCheck transparency log
 
 ## Status
@@ -112,7 +112,7 @@ Both apps load their configuration from `.env` files (see `apps/api/.env.example
 
 `apps/api/.env`:
 
-For non-local deployments, generate independent secrets (for example, run `openssl rand -hex 32` three times) and set `JWT_SECRET`, `AI_KEY_ENCRYPTION_SECRET`, and `BOOTSTRAP_INVITE_CODE` to the three outputs. The API refuses known placeholders and secrets shorter than 32 characters when `NODE_ENV=production`.
+For non-local deployments, generate independent secrets (for example, run `openssl rand -hex 32` three times) and set `JWT_SECRET`, and `AI_KEY_ENCRYPTION_SECRET` to the three outputs. The API refuses known placeholders and secrets shorter than 32 characters when `NODE_ENV=production`.
 
 | Variable | Purpose | Example/placeholder |
 |---|---|---|
@@ -136,11 +136,11 @@ For non-local deployments, generate independent secrets (for example, run `opens
 
 ## Production Deployment (Hetzner)
 
-The repository includes a single-server Docker Compose deployment for a small invite-only test. It uses Caddy for HTTPS, PostgreSQL and media storage on private Docker networks, and persistent Docker volumes. This is not high availability: keep off-server backups and monitor disk space. The bundled SeaweedFS S3 gateway has no authentication and is intentionally not published to the internet; for a public launch, use authenticated object storage such as Hetzner Object Storage and set its endpoint and credentials in `.env.production`.
+The repository includes a single-server Docker Compose deployment for a small deployment. It uses Caddy for HTTPS, PostgreSQL and media storage on private Docker networks, and persistent Docker volumes. This is not high availability: keep off-server backups and monitor disk space. The bundled SeaweedFS S3 gateway has no authentication and is intentionally not published to the internet; for a public launch, use authenticated object storage such as Hetzner Object Storage and set its endpoint and credentials in `.env.production`.
 
 1. Create an Ubuntu 24.04 server at Hetzner. Allow inbound TCP `22`, `80`, and `443`, plus UDP `443` for HTTP/3. Do not expose PostgreSQL `5432` or SeaweedFS `8333`. Point DNS records `A intouchsocial.com`, `A www.intouchsocial.com`, and `A api.intouchsocial.com` to the server's public IPv4 address. Only add `AAAA` records if IPv6 is configured and reachable.
 2. Install Docker Engine and the Docker Compose plugin using Docker's official Ubuntu instructions. Clone this repository on the server and enter the project directory.
-3. Create the private production environment file and generate separate random values for `POSTGRES_PASSWORD`, `JWT_SECRET`, `AI_KEY_ENCRYPTION_SECRET`, and `BOOTSTRAP_INVITE_CODE`:
+3. Create the private production environment file and generate separate random values for `POSTGRES_PASSWORD`, `JWT_SECRET`, and `AI_KEY_ENCRYPTION_SECRET`:
 
 	```bash
 	cp .env.production.example .env.production
@@ -157,19 +157,15 @@ The repository includes a single-server Docker Compose deployment for a small in
 	curl https://api.intouchsocial.com/health
 	```
 
-	Caddy obtains and renews HTTPS certificates after DNS resolves and ports `80`/`443` are reachable. The API applies Prisma migrations before it starts. On the first boot, open `https://intouchsocial.com/register#invite=<BOOTSTRAP_INVITE_CODE>` and create the first account. Then remove `BOOTSTRAP_INVITE_CODE` from `.env.production` and recreate the API container:
-
-	```bash
-	docker compose --env-file .env.production -f compose.production.yaml up -d --force-recreate api
-	```
+	Caddy obtains and renews HTTPS certificates after DNS resolves and ports `80`/`443` are reachable. The API applies Prisma migrations before it starts. On the first boot, open `https://intouchsocial.com/register` to create the first account.
 
 5. Before inviting friends, configure automated off-server backups for both PostgreSQL and uploaded media, test restoring them, and monitor disk space and container health. Docker volumes survive container replacement but are not backups. Deploy pushed `main` updates with `./scripts/deploy-production.sh`; it announces the update to connected users, rebuilds API/Web, waits for health checks, and announces completion. The first rollout of this announcement feature necessarily bootstraps without a notice. Take a database backup before releases that change Prisma migrations.
 
 The frontend is built with `PUBLIC_API_URL` (default `https://api.intouchsocial.com`) and the API allows `CORS_ORIGIN` (default `https://intouchsocial.com`). If you use different hostnames, update both values and the site names in `Caddyfile`, then rebuild. The example deployment is a single VPS; it does not provide redundancy, or automated off-site backups.
 
-## Closed beta release
+## Public registration and moderation
 
-The current web deployment uses invitation-only registration. New participants accept the community rules before sharing. Leave public registration closed until the operator has reviewed a test report through to its outcome and verified access and support channels.
+Anyone can sign up. New participants accept the community rules before sharing. A blue check marks accounts that joined via an invitation, including the original invite-only members.
 
 Set the public operator and contact values in the production environment file with the `LEGAL_*` keys from the example. The web routes are `/imprint`, `/privacy`, `/community` and `/delete-account`. Keep the site's operator details current and confirm the privacy notice covers your actual hosting, backup retention and service providers.
 
@@ -192,7 +188,7 @@ On Android, users can enable push from **Notifications** and allow the browser p
 
 ## Usage
 
-After starting the app with a fresh database, set `BOOTSTRAP_INVITE_CODE` in `apps/api/.env`, restart the API, and open `http://localhost:5173/register#invite=<BOOTSTRAP_INVITE_CODE>` to create the first account. The code is in the URL fragment so browsers do not send it in HTTP requests. Remove the bootstrap value and restart the API after setup. That first member can create invite links from **Invite friends**; each link works once, expires after 14 days, and each member may have up to 100 active invites. Share links manually; the app does not email invitations. Invited members can issue their own links. Then post and follow others from the feed. Each user gets an **OpenRouter Free** provider by default under **AI Tools**; it uses OpenRouter's free-model router and requires either `OPENROUTER_API_KEY` on the server or a personal API key. Users can also configure other providers, such as a local Ollama instance at `http://localhost:11434/v1`.
+Open `http://localhost:5173/register` to create an account. Members can create optional invitation links from **Invite friends**. Each link works for up to five signups, expires after 30 days, and members may have up to 100 active links. Share links manually. Then post and follow others from the feed. Each user gets an **OpenRouter Free** provider by default under **AI Tools**; it uses OpenRouter's free-model router and requires either `OPENROUTER_API_KEY` on the server or a personal API key. Users can also configure other providers, such as a local Ollama instance at `http://localhost:11434/v1`.
 
 ## Tests, Typecheck & Build
 
@@ -262,7 +258,7 @@ Known limitations and next steps before this project should be run in production
 - Invite creation is capped at 100 active links per account, but there is no general API rate limiter yet; monitor invite abuse and add rate limits before a wider launch.
 
 **Moderation**
-- Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the closed-beta release notes below.
+- Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the public registration and moderation notes.
 - No automated action on repeated reports (e.g. shadow-ban, temporary suspension).
 
 **Infrastructure**

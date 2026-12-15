@@ -16,7 +16,7 @@ interface AuthContextValue {
     email: string,
     username: string,
     password: string,
-    inviteCode: string
+    inviteCode?: string
   ) => Promise<void>;
   updateUser: (user: PublicUser | null) => void;
   logout: () => Promise<void>;
@@ -71,7 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     email: string,
     username: string,
     password: string,
-    inviteCode: string
+    inviteCode?: string
   ) => {
     const res = await apiFetch<{ user: PublicUser }>("/auth/register", {
       method: "POST",

@@ -21,6 +21,7 @@ model User {
   passwordHash String
   authVersion  Int      @default(0)
   isModerator  Boolean  @default(false)
+  joinedByInvitation Boolean @default(false)
   communityRulesVersion String?
   communityRulesAcceptedAt DateTime?
   displayName  String?

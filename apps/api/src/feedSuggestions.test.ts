@@ -8,7 +8,7 @@ function post(id: string, authorId: string, text: string, hoursAgo: number): Fee
     type: "post", id, createdAt,
     post: {
       id, text, createdAt, imageKey: null, mediaType: "image", visibility: "public", circle: null,
-      author: { id: authorId, username: authorId, displayName: null, avatarKey: null, createdAt },
+      author: { id: authorId, username: authorId, displayName: null, avatarKey: null, createdAt, joinedByInvitation: false },
       parentPostId: null, pollId: null, replyCount: 0, commentCount: 0, factCheckCount: 0,
     },
   };
