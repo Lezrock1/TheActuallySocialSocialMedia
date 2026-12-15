@@ -39,9 +39,9 @@ test("public registration, first follow and chat start recover from failed respo
     });
 
     await page.goto("/register");
-    await page.getByPlaceholder("Email", { exact: true }).fill(email(username));
-    await page.getByPlaceholder("Username").fill(username);
-    await page.getByPlaceholder(/Password/).fill(PASSWORD);
+    await page.getByLabel("Email", { exact: true }).fill(email(username));
+    await page.getByLabel("Username", { exact: true }).fill(username);
+    await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await expect(page.getByPlaceholder("Invitation code")).toHaveCount(0);
     await page.getByRole("checkbox", { name: /accept the community rules/i }).check();
     const submit = page.getByRole("button", { name: "Create account" });
@@ -52,8 +52,8 @@ test("public registration, first follow and chat start recover from failed respo
     });
     await expect(page.getByRole("alert")).toContainText("Try again in a moment");
     expect(signups).toBe(1);
-    await expect(page.getByPlaceholder("Username")).toHaveValue(username);
-    await expect(page.getByPlaceholder(/Password/)).toHaveValue(PASSWORD);
+    await expect(page.getByLabel("Username", { exact: true })).toHaveValue(username);
+    await expect(page.getByLabel("Password", { exact: true })).toHaveValue(PASSWORD);
     await page.getByRole("button", { name: "Try again", exact: true }).click();
     await expect(page).toHaveURL(`${WEB}/`);
     expect(signups).toBe(2);

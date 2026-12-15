@@ -190,7 +190,7 @@ export default function FeedSuggestions({ userId, preferences, onOpenSettings }:
   const resetTime = session.resetsAt ? new Date(session.resetsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
   if (session.state === "active" && session.sessionId) {
     return <>
-      <div className="glass-sheet-header sticky top-0 z-10 flex min-h-9 items-center justify-between gap-2 border-b border-gray-100 text-xs text-gray-500">
+      <div className="for-you-timer sticky top-0 z-10 flex min-h-10 items-center justify-between gap-2 text-xs">
         <span>Daily time remaining</span>
         <time role="timer" className="font-semibold tabular-nums text-gray-900">
           {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}

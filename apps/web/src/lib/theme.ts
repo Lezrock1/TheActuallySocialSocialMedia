@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as SunCalc from "suncalc";
 
 export type AppTheme = "light" | "dark";
+export const THEME_BACKGROUND = { light: "#f8f7f2", dark: "#161b18" } as const;
 const STORAGE_KEY = "intouch:theme";
 const CHANGE_EVENT = "intouch:theme-change";
 const SCHEDULE_KEY = "intouch:theme-schedule";
@@ -78,8 +79,8 @@ export function readTheme(): AppTheme {
 function renderTheme(theme: AppTheme): void {
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
-  document.documentElement.style.backgroundColor = theme === "dark" ? "#111318" : "#f7f7f8";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#111318" : "#f7f7f8");
+  document.documentElement.style.backgroundColor = THEME_BACKGROUND[theme];
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_BACKGROUND[theme]);
   try {
     localStorage.setItem(STORAGE_KEY, theme);
   } catch {

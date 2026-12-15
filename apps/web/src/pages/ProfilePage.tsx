@@ -53,8 +53,8 @@ async function fetchUserTimeline(
   return apiFetch(`/users/${username}/timeline?${params.toString()}`);
 }
 
-const profileButton =
-  "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-3 text-sm font-medium text-gray-700 shadow-sm transition-[background-color,transform] hover:bg-gray-50 active:scale-[0.98]";
+const profileButtonLayout = "inline-flex min-h-11 items-center justify-center gap-2";
+const profileButton = `${btnSecondary} ${profileButtonLayout}`;
 
 export default function ProfilePage() {
   const { username = "" } = useParams();
@@ -279,7 +279,7 @@ export default function ProfilePage() {
       {profileQuery.isError && <ErrorState onRetry={() => void profileQuery.refetch()}>Could not load this profile.</ErrorState>}
       {profile && (
         <>
-          <div className={`${card} content-enter mb-6 overflow-hidden !p-5`}>
+          <div className="profile-intro content-enter">
             <div className="flex items-center gap-4">
               <div className="shrink-0">
                 {profile.isMe && editing ? (
@@ -313,13 +313,8 @@ export default function ProfilePage() {
                   <h1 className="truncate font-semibold leading-tight">@{profile.username}</h1>
                   {profile.joinedByInvitation && <InvitationBadge />}
                 </div>
-                {profile.displayName && <p className="mt-0.5 truncate text-sm text-gray-500">{profile.displayName}</p>}
+                {profile.displayName && <p className="mt-0.5 truncate text-sm font-medium text-gray-600">{profile.displayName}</p>}
                 {profile.bio && <p className="mt-1.5 break-words text-sm leading-5 text-gray-700">{profile.bio}</p>}
-                {!profile.isMe && (
-                  <p className="mt-1 text-xs text-gray-500">
-                    {profile.isFollowedByMe ? "Following this profile" : "Not following yet"}
-                  </p>
-                )}
               </div>
             </div>
 
@@ -342,7 +337,7 @@ export default function ProfilePage() {
                     onClick={() => void toggleFollow()}
                     disabled={followPending}
                     aria-busy={followPending}
-                    className={`${profileButton} ${profile.isFollowedByMe ? "" : "!border-black !bg-black !text-white hover:!bg-gray-800"}`}
+                    className={profile.isFollowedByMe ? profileButton : `${btnPrimary} ${profileButtonLayout}`}
                   >
                     {followPending ? (profile.isFollowedByMe ? "Following…" : "Unfollowing…") : profile.isFollowedByMe ? "Unfollow" : "Follow"}
                   </button>
@@ -351,7 +346,7 @@ export default function ProfilePage() {
                     onClick={() => void toggleCloseFriend()}
                     aria-pressed={isCloseFriend}
                     aria-label={isCloseFriend ? "Remove from close friends" : "Add to close friends"}
-                    className={`${profileButton} ${isCloseFriend ? "!border-green-300 !bg-green-50 !text-green-800" : ""}`}
+                    className={`${profileButton} profile-close-friend`}
                   >
                     {isCloseFriend ? "\u2713 Close friend" : "+ Close friend"}
                   </button>
@@ -367,7 +362,7 @@ export default function ProfilePage() {
               )}
             </div>
 
-            <div className="mt-4 grid grid-cols-3 rounded-xl bg-gray-50 py-3 text-center">
+            <div className="profile-stats mt-4 grid grid-cols-3 py-2 text-center">
               <div className="px-2">
                 <span className="block text-lg font-semibold leading-6 tabular-nums text-gray-900">{profile.postCount}</span>
                 <span className="block text-xs text-gray-500">Posts</span>
@@ -375,7 +370,7 @@ export default function ProfilePage() {
               {(["followers", "following"] as const).map((kind) => {
                 const count = kind === "followers" ? profile.followerCount : profile.followingCount;
                 return (
-                  <button key={kind} type="button" onClick={() => setConnectionList(kind)} className="px-2 transition-opacity active:opacity-60">
+                  <button key={kind} type="button" onClick={() => setConnectionList(kind)} className="pressable min-h-11 rounded-lg px-2">
                     <span className="block text-lg font-semibold leading-6 tabular-nums text-gray-900">{count}</span>
                     <span className="block text-xs text-gray-500">{kind === "followers" ? "Followers" : "Following"}</span>
                   </button>
@@ -384,11 +379,11 @@ export default function ProfilePage() {
             </div>
 
             {!profile.isMe && (
-              <div className="mt-3 flex justify-center gap-5 text-xs text-gray-400">
-                <button type="button" onClick={() => setBlockDialogOpen(true)} className="hover:underline">
+              <div className="mt-1 flex justify-end gap-4 text-xs text-gray-500">
+                <button type="button" onClick={() => setBlockDialogOpen(true)} className="min-h-11 hover:underline">
                   {isBlocked ? "Unblock" : "Block"}
                 </button>
-                <ReportButton type="user" id={profile.id} className="hover:underline" />
+                <ReportButton type="user" id={profile.id} className="min-h-11 hover:underline" />
               </div>
             )}
           </div>

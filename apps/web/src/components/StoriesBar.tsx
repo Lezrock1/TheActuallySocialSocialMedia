@@ -190,7 +190,7 @@ function StoryRingThumbnail({ imageKey, username }: { imageKey: string; username
   const [failed, setFailed] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   return (
-    <span className="relative block h-[52px] w-[52px] overflow-hidden rounded-full bg-gray-100">
+    <span className="relative block h-12 w-12 overflow-hidden rounded-full bg-gray-100">
       {!loaded && (
         <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center bg-gray-100 text-sm font-semibold text-gray-400">
           {username.slice(0, 1).toUpperCase()}
@@ -739,13 +739,13 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
             className="relative flex shrink-0 flex-col items-center gap-1"
           >
             {myMoment ? (
-              <span className="rounded-full bg-gradient-to-br from-cyan-400 via-teal-400 to-emerald-500 p-0.5">
+              <span className="friends-moment-ring rounded-full">
                 <span className="block overflow-hidden rounded-full">
                   <DecodedImage
                     key={myMoment.imageKey}
                     src={myMoment.mediaType === "video" ? mediaPosterUrl(myMoment.imageKey) : mediaUrl(myMoment.imageKey)}
                     alt=""
-                    className="h-[52px] w-[52px] rounded-full"
+                    className="h-12 w-12 rounded-full"
                     imageClassName="object-cover"
                   />
                 </span>
@@ -774,7 +774,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
             onClick={() => openStoryGroup(group)}
             className="pressable flex shrink-0 flex-col items-center gap-1"
           >
-            <span className={`rounded-full p-0.5 ${group.stories.every(isSeen) ? "bg-gray-300" : "bg-emerald-600"}`}>
+            <span data-unseen={group.stories.some((story) => !isSeen(story))} className="friends-story-ring rounded-full">
               <span className="block overflow-hidden rounded-full">
                 <StoryRingThumbnail key={group.stories[0].imageKey} imageKey={group.stories[0].imageKey} username={group.author.username} />
               </span>

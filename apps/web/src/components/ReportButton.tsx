@@ -8,10 +8,11 @@ import AppDialog from "./AppDialog.js";
 
 const labels: Record<ReportTargetType, string> = { post: "post", user: "profile", comment: "comment", story: "story" };
 
-export default function ReportButton({ type, id, className, onOpenChange }: {
+export default function ReportButton({ type, id, className, iconOnly = false, onOpenChange }: {
   type: ReportTargetType;
   id: string;
   className?: string;
+  iconOnly?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -55,8 +56,12 @@ export default function ReportButton({ type, id, className, onOpenChange }: {
 
   return <>
     {sent ? <span role="status"><Link to="/settings/reports" className={className}>Report sent</Link></span> : (
-      <button type="button" className={className} aria-label={`Report ${labels[type]}`} onClick={() => showReport(true)}>
-        Report
+      <button type="button" className={className} aria-label={`Report ${labels[type]}`} title={iconOnly ? `Report ${labels[type]}` : undefined} onClick={() => showReport(true)}>
+        {iconOnly ? (
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
+            <path d="M5 21V4m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0" />
+          </svg>
+        ) : "Report"}
       </button>
     )}
     <AppDialog open={open} title={`Report ${labels[type]}`} confirmLabel="Send report" pending={pending}

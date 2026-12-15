@@ -29,7 +29,7 @@ const HashtagPage = lazy(() => import("./pages/HashtagPage.js"));
 const LegalPage = lazy(() => import("./pages/LegalPage.js"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage.js"));
 const ModerationPage = lazy(() => import("./pages/ModerationPage.js"));
-import { MobileNav } from "./components/NavBar.js";
+import { DesktopNav, MobileNav } from "./components/NavBar.js";
 import { CameraProvider } from "./components/camera/CameraProvider.js";
 import DeviceSetupPrompt from "./components/DeviceSetupPrompt.js";
 import LocalMeetupReminderProvider from "./components/LocalMeetupReminderProvider.js";
@@ -205,7 +205,7 @@ function RequireAuth({ children }: { children: JSX.Element }) {
     return <ApiUnavailablePage onRetry={() => void retryBootstrap()} />;
   }
   if (!user) return <Navigate to="/login" replace />;
-  return <div className="pb-20 sm:pb-0">{children}</div>;
+  return children;
 }
 
 function titleForPath(pathname: string): string {
@@ -326,10 +326,12 @@ function AppRoutes() {
   useEffect(() => {
     document.title = `${titleForPath(location.pathname)} · InTouch`;
   }, [location.pathname]);
-  const showMobileNav = !!user && location.pathname !== "/login" && location.pathname !== "/register";
+  const showNavigation = !!user && !["/login", "/register", "/reset-password"].includes(location.pathname);
   const layout = location.pathname.startsWith("/dms") ? "chat" : location.pathname === "/dashboard" ? "dashboard" : undefined;
   return (
-    <div className="app-layout" data-layout={layout}>
+    <div className="app-layout" data-layout={layout} data-sidebar={showNavigation ? "" : undefined}>
+    {showNavigation && <DesktopNav />}
+    <div className="app-stage">
     <NewUpdateNotice />
     <OfflineBanner />
     <DeploymentNotice />
@@ -466,8 +468,9 @@ function AppRoutes() {
         </Routes>
       </Suspense>
     </div>
-    {showMobileNav && <MobileNav />}
-    {showMobileNav && <DeviceSetupPrompt />}
+    </div>
+    {showNavigation && <MobileNav />}
+    {showNavigation && <DeviceSetupPrompt />}
     </div>
   );
 }

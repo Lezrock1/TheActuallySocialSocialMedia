@@ -150,15 +150,15 @@ function EditionCard({ edition }: { edition: NewsEdition }) {
     );
   }
   return (
-    <section className={card}>
-      <h2 className="text-base font-semibold">
+    <section className="news-edition">
+      <h2 className="news-edition-date">
         <time dateTime={edition.scheduledAt}>{when.format(new Date(edition.scheduledAt))}</time>
       </h2>
-      <ul className="mt-1 divide-y divide-gray-200">{firstItems.map(renderItem)}</ul>
+      <ul className="news-edition-items">{firstItems.map(renderItem)}</ul>
       {moreItems.length > 0 && (
-        <details className="mt-3 border-t border-gray-200 pt-2">
+        <details className="news-edition-more">
           <summary className="cursor-pointer py-2 text-sm font-medium">Show {moreItems.length} more</summary>
-          <ul className="divide-y divide-gray-200">{moreItems.map(renderItem)}</ul>
+          <ul className="news-edition-items">{moreItems.map(renderItem)}</ul>
         </details>
       )}
     </section>

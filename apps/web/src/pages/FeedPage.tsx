@@ -83,11 +83,11 @@ type FeedRow =
 function FeedCaughtUp({ hasEarlierPosts = false }: { hasEarlierPosts?: boolean }) {
   return (
     <section aria-label="You're all caught up" className="flex flex-col items-center px-5 py-9 text-center">
-      <span aria-hidden="true" className="mb-4 flex h-16 w-16 items-center justify-center rounded-full border-2 border-emerald-600 text-emerald-700">
-        <svg viewBox="0 0 24 24" fill="none" className="h-8 w-8" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg>
+      <span aria-hidden="true" className="mb-3 grid h-10 w-10 place-items-center rounded-full text-[color:var(--glass-accent-text)]">
+        <svg viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 4.5 4.5L19 7" /></svg>
       </span>
       <h2 className="text-lg font-semibold text-gray-900">You're all caught up</h2>
-      <p className="mt-1.5 max-w-xs text-sm leading-6 text-gray-500">You've seen all new posts from people you follow.</p>
+      <p className="mt-1.5 max-w-xs text-sm leading-6 text-gray-500">You’ve seen the latest posts from people you follow.</p>
       {hasEarlierPosts && <div className="mt-7 flex w-full items-center gap-3 text-xs text-gray-400"><span className="h-px flex-1 bg-gray-200" /><span>Earlier posts</span><span className="h-px flex-1 bg-gray-200" /></div>}
     </section>
   );
@@ -268,7 +268,7 @@ export default function FeedPage() {
     return () => cancelAnimationFrame(frame);
   }, [feedRows.length, virtualScrollMargin]);
   const virtualRows = rowVirtualizer.getVirtualItems();
-  const firstRenderedPostIndex = virtualRows.find((virtualRow) => feedRows[virtualRow.index]?.kind === "post")?.index;
+  const firstMediaIndex = feedRows.findIndex((row) => row.kind === "post" && row.item.post.imageKey !== null);
 
   useEffect(() => {
     const cursor = lastPage?.nextCursor;
@@ -422,7 +422,7 @@ export default function FeedPage() {
   }
 
   return (
-    <div ref={pageRef} {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0 overflow-x-clip pb-4 sm:pb-8">
+    <div ref={pageRef} {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0 pb-4 sm:pb-8">
       <PullToRefresh onRefresh={async () => {
         setPages([]);
         setLoadMoreError(false);
@@ -435,9 +435,9 @@ export default function FeedPage() {
       <NavBar />
       <StoriesBar showShorts={feedPreferences?.showShorts ?? true} />
 
-      <form ref={formRef} onSubmit={onPost} className="friends-compose mb-3 flex flex-col px-2">
+      <form ref={formRef} onSubmit={onPost} className="friends-compose mb-2 flex flex-col">
         <div className="flex min-h-[3.25rem] items-start gap-1">
-          {user && <span className="ml-1 mt-[0.58rem] shrink-0"><Avatar avatarKey={user.avatarKey} username={user.username} size={34} /></span>}
+          {user && <span className="mt-[0.58rem] shrink-0"><Avatar avatarKey={user.avatarKey} username={user.username} size={34} /></span>}
           <MentionTextarea
             ref={textareaRef}
             value={text}
@@ -596,12 +596,12 @@ export default function FeedPage() {
       </Sheet>}
       {user && feedPreferences?.suggestionsEnabled && (
         <>
-          <button type="button" className="feed-discover pressable mb-3 flex w-full items-center gap-2 rounded-xl px-3 text-left"
+          <button type="button" className="feed-discover pressable mb-1 ml-auto flex w-fit items-center gap-2 rounded-lg px-2 text-left"
             aria-haspopup="dialog" aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
               <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
             </svg>
-            <span className="flex-1 text-sm font-semibold">For You</span>
+            <span className="text-sm font-semibold">For You</span>
             <span aria-hidden="true" className="text-sm">›</span>
           </button>
           <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall className="feed-panel">
@@ -627,7 +627,7 @@ export default function FeedPage() {
         </div>
       )}
 
-      {firstPageQuery.isLoading && <CardListSkeleton rows={3} />}
+      {firstPageQuery.isLoading && <CardListSkeleton rows={3} compact />}
       {firstPageQuery.isError && (
         <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           Could not load Friends. Pull to refresh or try again.
@@ -649,19 +649,15 @@ export default function FeedPage() {
               {row.kind === "boundary" ? (
                 <FeedCaughtUp hasEarlierPosts />
               ) : row.kind === "post" ? (
-                <div className="pb-3">
-                  <PostCard
-                    post={row.item.post}
-                    currentUserId={user?.id}
-                    onDeleted={onPostDeleted}
-                    mediaPriority={virtualRow.index === firstRenderedPostIndex}
-                    compact
-                  />
-                </div>
+                <PostCard
+                  post={row.item.post}
+                  currentUserId={user?.id}
+                  onDeleted={onPostDeleted}
+                  mediaPriority={virtualRow.index === firstMediaIndex}
+                  compact
+                />
               ) : row.kind === "external" ? (
-                <div className="pb-3">
-                  <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])} compact />
-                </div>
+                <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])} compact />
               ) : (
                 <div className="pb-3">
                   <FollowActivityCard item={row.item} />
@@ -674,7 +670,7 @@ export default function FeedPage() {
 
       {lastPage?.nextCursor && (
         <div className="flex min-h-12 items-center justify-center py-3">
-          {loadingMore && <div className="w-full"><CardListSkeleton rows={1} /><p role="status" className="sr-only">Loading more posts...</p></div>}
+          {loadingMore && <div className="w-full"><CardListSkeleton rows={1} compact /><p role="status" className="sr-only">Loading more posts...</p></div>}
           {loadMoreError && (
             <button
               type="button"

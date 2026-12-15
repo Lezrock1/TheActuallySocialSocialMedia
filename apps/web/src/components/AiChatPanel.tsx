@@ -203,7 +203,7 @@ export default function AiChatPanel({
   }
 
   return (
-    <div className={`w-full ${compact ? "mt-3 border-t border-gray-100 pt-0.5" : "mt-3"}`}>
+    <div className={`w-full ${compact ? "mt-1" : "mt-3"}`}>
       <div className={`flex min-w-0 items-center ${compact ? "min-h-11 flex-wrap" : "h-9 justify-between gap-2"}`}>
         {leading}
         <div className={`ml-auto flex shrink-0 items-center ${compact ? "gap-0.5" : "gap-2"}`}>
@@ -212,13 +212,20 @@ export default function AiChatPanel({
             type="button"
             onClick={() => setExpanded((value) => !value)}
             aria-expanded={expanded}
+            aria-label={compact ? "AI Tools" : undefined}
+            title={compact ? "AI Tools" : undefined}
             aria-controls={`ai-modes-${panelKey}`}
             className={compact
               ? "feed-card-action pressable"
               : "flex h-9 shrink-0 items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition-[background-color,transform] hover:bg-gray-50 active:scale-95"}
           >
-            AI Tools
-            <span aria-hidden="true" className="text-gray-400">{expanded ? "−" : "+"}</span>
+            {compact ? (
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-[18px] w-[18px]">
+                <circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none" />
+              </svg>
+            ) : <>AI Tools <span aria-hidden="true" className="text-gray-400">{expanded ? "−" : "+"}</span></>}
           </button>
         </div>
       </div>
