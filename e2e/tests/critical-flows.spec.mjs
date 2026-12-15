@@ -318,3 +318,103 @@ test("a reported post reaches an authorized moderator and both accounts see the 
     await Promise.all([moderator.close(), author.close()]);
   }
 });
+
+test("For You adds public posts after Friends and keeps the daily limit on reopening", async ({ page, context }) => {
+  const preferencePath = `${API}/feed/preferences`;
+  const previous = await context.request.get(preferencePath).then((response) => response.json());
+  const platforms = ["youtube", "bluesky", "mastodon"];
+  const publicPosts = Array.from({ length: 19 }, (_, index) => {
+    const platform = platforms[index % platforms.length];
+    const url = `https://example.test/${platform}/${index + 1}`;
+    return {
+      item: {
+        type: "external", id: `public-${index}`, createdAt: new Date().toISOString(),
+        external: {
+          platform, externalId: String(index), authorHandle: "fixture", authorName: "Public creator",
+          authorAvatarUrl: null, profileUrl: `https://example.test/${platform}`,
+          text: `Discovery sample ${index + 1}`, mediaUrl: null, thumbnailUrl: null, url,
+          publishedAt: new Date().toISOString(),
+        },
+      },
+      key: `source:${platform}:https://example.test/${platform}`, context: "Public creator",
+    };
+  });
+
+  async function save(change) {
+    const response = page.waitForResponse((response) => response.url() === preferencePath &&
+      response.request().method() === "PATCH" && response.ok());
+    await change();
+    await response;
+  }
+
+  let limitReached = false;
+  await page.route(`${API}/feed/suggestions/session`, (route) => {
+    const { action } = route.request().postDataJSON();
+    return route.fulfill({
+      headers: problem.headers,
+      json: {
+        state: action === "pause" ? "paused" : limitReached ? "limit" : "active",
+        remainingMs: limitReached ? 0 : 300_000,
+        leaseMs: limitReached ? 0 : 20_000,
+        resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    });
+  });
+  await page.route(`${API}/feed/suggestions/discover?*`, (route) => route.fulfill({
+    headers: problem.headers,
+    json: { posts: publicPosts, unavailable: [] },
+  }));
+
+  try {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Feed settings", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "Feed settings" });
+    if (await settings.getByRole("switch", { name: "For You suggestions" }).getAttribute("aria-checked") === "false") {
+      await save(() => settings.getByRole("switch", { name: "For You suggestions" }).click());
+    }
+    await expect(settings.getByLabel("Daily time limit")).toHaveValue(String(previous.forYouDailyMinutes));
+    await save(() => settings.getByLabel("Daily time limit").selectOption("5"));
+    await settings.getByText("Discover beyond Friends", { exact: true }).click();
+    for (const name of ["YouTube", "Bluesky", "Mastodon"]) {
+      await save(() => settings.getByRole("switch", { name, exact: true }).click());
+      await expect(settings.getByRole("switch", { name, exact: true })).toHaveAttribute("aria-checked", "true");
+    }
+    const saved = await context.request.get(preferencePath).then((response) => response.json());
+    expect(saved).toMatchObject({ forYouDailyMinutes: 5, forYouDiscoveryPlatforms: platforms });
+
+    await settings.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "For You", exact: true }).click();
+    const forYou = page.getByRole("dialog", { name: "For You", exact: true });
+    await expect(forYou.getByRole("timer")).toBeVisible();
+    const discovery = forYou.getByRole("region", { name: "Public discovery" });
+    const scrollToEnd = () => discovery.evaluate((region) => {
+      let scroller = region.parentElement;
+      while (scroller && !["auto", "scroll"].includes(getComputedStyle(scroller).overflowY)) {
+        scroller = scroller.parentElement;
+      }
+      if (!scroller) throw new Error("For You has no scroll container");
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await scrollToEnd();
+    await expect(discovery.getByText("Discovery sample 1", { exact: true })).toBeVisible();
+    await expect(discovery.getByText("Discovery sample 8", { exact: true })).toBeVisible();
+    await scrollToEnd();
+    await expect(discovery.getByText("Discovery sample 9", { exact: true })).toBeVisible();
+    await expect(forYou.getByRole("link", { name: /on YouTube/ }).first()).toHaveAttribute("href", /^https:\/\/example\.test\/youtube/);
+
+    limitReached = true;
+    await forYou.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByText("Discovery sample 1", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "For You", exact: true }).click();
+    await expect(forYou.getByRole("status")).toContainText("You’ve reached your For You limit");
+    await expect(forYou.getByRole("region", { name: "Public discovery" })).toHaveCount(0);
+  } finally {
+    await context.request.patch(preferencePath, {
+      data: {
+        suggestionsEnabled: previous.suggestionsEnabled,
+        forYouDiscoveryPlatforms: previous.forYouDiscoveryPlatforms,
+        forYouDailyMinutes: previous.forYouDailyMinutes,
+      },
+    });
+  }
+});

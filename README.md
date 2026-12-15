@@ -10,7 +10,7 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 
 - Friends lists posts from followed sources in publication order and marks when you're caught up
 - Feed settings offers Classic, Reading and Entertainment looks, optional content filters and a Shorts switch. The choices belong to the account and appear in its data export.
-- For You is an optional set of up to six posts from followed sources. Explicit feedback about a topic or creator changes future suggestions.
+- For You starts with up to six suggestions from your follows. You can enable YouTube, Bluesky and Mastodon discovery to continue with public posts. The daily For You limit starts at ten minutes and can be changed in Feed settings.
 - News collects original posts from followed Bluesky accounts at up to five local times per source. Each source can appear only in News, with optional Web Push for new editions.
 - Text/image posts, reply threads, nested comments, comment likes
 - Personal notifications for follows, comments, replies, likes, mentions, messages, and Snaps
@@ -44,7 +44,9 @@ code/
 └── pnpm-workspace.yaml
 ```
 
-Friends is ordered by publication time. For You draws from up to 48 available feed items, gives explicit positive feedback a bounded freshness boost and removes topics or sources with negative feedback. It limits repeats from an author and ignores watch time, clicks, chat contents and global popularity. Disabling suggestions hides them and pauses feedback. Resetting suggestions clears stored feedback. Measure whether people find a worthwhile post or return for a useful edition when evaluating future ranking changes.
+Friends is ordered by publication time. For You draws from up to 48 available feed items, gives explicit positive feedback a bounded freshness boost and removes topics or sources with negative feedback. After these suggestions, opted-in discovery sources provide a bounded catalog of public posts, loaded gradually as you scroll. Entertainment discovery includes video and posts with media. Reading discovery emphasizes text. Settings for hidden platforms, Shorts and news-only Bluesky follows apply. Public catalogs are shared across users and cached briefly. The YouTube catalog uses publishers’ public feeds and can use the optional `YOUTUBE_API_KEY` for video durations or as a fallback.
+
+For You ignores watch time, clicks, chat contents and global popularity when ranking. Resetting suggestions clears the feedback. The account-wide timer applies while For You is open in a visible tab. It starts at ten minutes per day, can be set from one to sixty minutes, and resets at midnight UTC. The API keeps one current budget and a short-lived session per account. Closing the panel or hiding the tab pauses the timer. External sites run outside the InTouch time limit.
 
 Feed views use the same account, follows and visibility rules. Alternate clients can read and write /feed/preferences and read the chronological /feed?view=friends. The export includes native and external follows and feed settings. Federated identity, account migration between servers and importing those archives are future work. [Nostr protocol](https://nostrcg.github.io/devguide/protocol/overview/) · [Mastodon account migration](https://docs.joinmastodon.org/user/moving/)
 

@@ -1,0 +1,125 @@
+import { useEffect, useRef, useState } from "react";
+import type { ForYouSession } from "@app/shared";
+import { apiFetch } from "./api.js";
+
+const REFRESH_INTERVAL_MS = 8_000;
+type Action = "start" | "refresh" | "pause";
+
+interface SessionReading {
+  id: string;
+  sentAt: number;
+  snapshot: ForYouSession;
+}
+
+function requestSession(sessionId: string, action: Action) {
+  return apiFetch<ForYouSession>("/feed/suggestions/session", {
+    method: "POST",
+    body: JSON.stringify({ sessionId, action }),
+    keepalive: action === "pause",
+  });
+}
+
+export function useForYouSession() {
+  const [reading, setReading] = useState<SessionReading | null>(null);
+  const [clock, setClock] = useState(() => performance.now());
+  const [error, setError] = useState(false);
+  const retryRef = useRef<() => void>(() => undefined);
+
+  useEffect(() => {
+    let disposed = false;
+    let activeId: string | null = null;
+    let lastState: ForYouSession["state"] | null = null;
+    const pending = new Set<string>();
+
+    function pause(id: string) {
+      void requestSession(id, "pause").catch(() => undefined);
+    }
+
+    async function synchronize() {
+      const id = activeId;
+      if (!id || pending.has(id)) return;
+      pending.add(id);
+      const sentAt = performance.now();
+      try {
+        const snapshot = await requestSession(id, lastState === "active" ? "refresh" : "start");
+        if (disposed || id !== activeId) {
+          if (snapshot.state === "active") pause(id);
+          return;
+        }
+        lastState = snapshot.state;
+        setClock(performance.now());
+        setReading({ id, sentAt, snapshot });
+        setError(false);
+      } catch {
+        if (!disposed && id === activeId) setError(true);
+      } finally {
+        pending.delete(id);
+      }
+    }
+
+    function start() {
+      if (activeId || document.visibilityState === "hidden") return;
+      activeId = crypto.randomUUID();
+      lastState = null;
+      setReading(null);
+      setError(false);
+      void synchronize();
+    }
+
+    function stop() {
+      if (!activeId) return;
+      const id = activeId;
+      activeId = null;
+      pause(id);
+    }
+
+    function visibilityChanged() {
+      if (document.visibilityState === "hidden") stop();
+      else start();
+    }
+
+    retryRef.current = () => { if (!activeId) start(); else void synchronize(); };
+    const initial = window.setTimeout(start, 0);
+    const refresh = window.setInterval(() => {
+      if (lastState !== "limit" && lastState !== "disabled") void synchronize();
+    }, REFRESH_INTERVAL_MS);
+    document.addEventListener("visibilitychange", visibilityChanged);
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("pageshow", start);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(initial);
+      window.clearInterval(refresh);
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("pageshow", start);
+      stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (reading?.snapshot.state !== "active") return;
+    const updateClock = () => setClock(performance.now());
+    const clockInterval = window.setInterval(updateClock, 1000);
+    const expiresIn = Math.max(0, reading.sentAt + reading.snapshot.leaseMs - performance.now());
+    const expiry = window.setTimeout(updateClock, expiresIn);
+    return () => {
+      window.clearInterval(clockInterval);
+      window.clearTimeout(expiry);
+    };
+  }, [reading]);
+
+  const elapsed = reading?.snapshot.state === "active" ? Math.max(0, clock - reading.sentAt) : 0;
+  const remainingMs = reading ? Math.max(0, reading.snapshot.remainingMs - elapsed) : 0;
+  let state: ForYouSession["state"] | "loading" | "error" = reading?.snapshot.state ?? "loading";
+  if (state === "active" && !remainingMs) state = "limit";
+  else if (state === "active" && reading && elapsed >= reading.snapshot.leaseMs) state = error ? "error" : "loading";
+  else if (!reading && error) state = "error";
+
+  return {
+    state, remainingMs, sessionId: state === "active" ? reading?.id : undefined,
+    resetsAt: reading?.snapshot.resetsAt,
+    retry: () => retryRef.current(),
+  };
+}

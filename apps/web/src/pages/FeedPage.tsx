@@ -605,7 +605,10 @@ export default function FeedPage() {
             <span aria-hidden="true" className="text-sm">›</span>
           </button>
           <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall className="feed-panel">
-            <FeedSuggestions userId={user.id} preferences={feedPreferences} />
+            <FeedSuggestions userId={user.id} preferences={feedPreferences} onOpenSettings={() => {
+              setSuggestionsOpen(false);
+              setSourcesOpen(true);
+            }} />
           </Sheet>
         </>
       )}
