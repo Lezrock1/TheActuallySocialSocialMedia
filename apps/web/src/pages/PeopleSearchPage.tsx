@@ -151,7 +151,7 @@ export default function PeopleSearchPage() {
   }
 
   return (
-    <div className="app-content app-page pb-4 sm:pb-8">
+    <div className="app-content app-page">
       <PullToRefresh onRefresh={() => (deferredQuery ? searchQuery.refetch() : suggestionsQuery.refetch())} />
       <PageHeader title="Find people" />
       <NavBar />

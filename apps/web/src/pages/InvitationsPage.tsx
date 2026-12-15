@@ -62,7 +62,7 @@ export default function InvitationsPage() {
   }
 
   return (
-    <div className="app-content app-page pb-4 sm:pb-8">
+    <div className="app-content app-page">
       <PageHeader title="Invite friends" />
       <NavBar />
 

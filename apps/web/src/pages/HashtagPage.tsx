@@ -20,7 +20,7 @@ export default function HashtagPage() {
   });
   const posts = query.data?.pages.flatMap((page) => page.posts) ?? [];
   return (
-    <main className="app-content app-page pb-4 sm:pb-8">
+    <main className="app-content app-page">
       <PullToRefresh onRefresh={() => query.refetch()} />
       <PageHeader title={`#${tag}`} /><NavBar />
       <p className="mb-5 text-xs text-gray-500">Recent posts</p>

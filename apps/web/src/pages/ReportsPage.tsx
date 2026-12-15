@@ -1,10 +1,9 @@
+import SettingsPage from "../components/SettingsPage.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ReportSummary } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
-import PageHeader from "../components/PageHeader.js";
-import NavBar from "../components/NavBar.js";
-import { btnSecondary, card } from "../lib/ui.js";
+import { btnSecondary } from "../lib/ui.js";
 
 const outcomes = {
   dismissed: "Closed",
@@ -38,20 +37,18 @@ export default function ReportsPage() {
     queryFn: () => apiFetch<{ allowed: boolean }>("/moderation/access"),
   });
 
-  return <main className="app-content app-page space-y-4 pb-24">
-    <PageHeader title="Reports" showSearch={false} />
-    <NavBar />
+  return <SettingsPage title="Reports">
     {access.data?.allowed && <Link className={`${btnSecondary} inline-flex`} to="/settings/moderation">Open moderation queue</Link>}
     {cases.isPending && <p role="status" className="text-sm text-gray-500">Loading reports…</p>}
     {cases.isError && <p role="alert" className="text-sm text-red-600">
       Could not load reports. <button className="underline" type="button" onClick={() => void cases.refetch()}>Try again</button>
     </p>}
     {cases.data && <>
-      <section className={card}>
+      <section className="settings-section">
         <h2 className="mb-2 font-semibold">Your reports</h2>
         <ReportList reports={cases.data.submitted} empty="You have no reports." />
       </section>
-      <section className={card}>
+      <section className="settings-section">
         <h2 className="mb-2 font-semibold">Decisions about your content or account</h2>
         <ReportList reports={cases.data.aboutYourContent} empty="You have no moderation decisions." />
         {!!cases.data.aboutYourContent.length && (
@@ -59,5 +56,5 @@ export default function ReportsPage() {
         )}
       </section>
     </>}
-  </main>;
+  </SettingsPage>;
 }

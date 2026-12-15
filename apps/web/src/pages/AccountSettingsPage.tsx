@@ -1,3 +1,4 @@
+import SettingsPage from "../components/SettingsPage.js";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -6,13 +7,11 @@ import { apiFetch } from "../lib/api.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { deleteDeviceEncryptionKeys, deleteVerifiedPeers } from "../lib/encryption.js";
 import { forgetDeviceEncryptionKeyRegistration } from "../lib/encryptionRegistration.js";
-import NavBar from "../components/NavBar.js";
-import PageHeader from "../components/PageHeader.js";
 import TranslationLanguageSettings from "../components/TranslationLanguageSettings.js";
 import { SettingsSkeleton } from "../components/LoadingSkeleton.js";
 import { ErrorState } from "../components/StateMessage.js";
 import Sheet from "../components/Sheet.js";
-import { btnPrimary, card, input } from "../lib/ui.js";
+import { btnPrimary, input } from "../lib/ui.js";
 
 interface AccountDetails {
   email: string;
@@ -233,10 +232,8 @@ export default function AccountSettingsPage() {
   }
 
   return (
-    <div className="app-content app-page pb-4 sm:pb-8">
-      <PageHeader title="Settings" />
-      <NavBar />
-      <p className="mb-4 text-sm leading-5 text-gray-500">Manage the details you use to sign in.</p>
+    <SettingsPage title="Account">
+      <p className="text-sm leading-5 text-gray-500">Manage the details you use to sign in.</p>
       <TranslationLanguageSettings />
 
       {accountQuery.isLoading && <SettingsSkeleton sections={2} />}
@@ -244,7 +241,7 @@ export default function AccountSettingsPage() {
 
       {accountQuery.data && (
         <>
-          <form onSubmit={(event) => void saveAccount(event)} className={`${card} mb-4 flex flex-col gap-4`}>
+          <form onSubmit={(event) => void saveAccount(event)} className="settings-section flex flex-col gap-4">
             <div>
               <h2 className="text-base font-semibold text-gray-900">Email and username</h2>
               <p className="mt-1 text-xs leading-5 text-gray-500">Your username is unique, regardless of capitalization. A new email takes effect immediately. Confirm with your current password to save changes.</p>
@@ -271,12 +268,12 @@ export default function AccountSettingsPage() {
 
             {accountError && <p role="alert" className="text-sm text-red-600">{accountError}</p>}
             {accountSaved && <p role="status" className="text-sm text-green-700">Account details saved.</p>}
-            <button type="submit" disabled={!canSaveAccount || accountSaving} className={`${btnPrimary} min-h-11 w-full disabled:cursor-not-allowed`}>
+            <button type="submit" disabled={!canSaveAccount || accountSaving} className={`${btnPrimary} min-h-11 w-full self-start sm:w-auto disabled:cursor-not-allowed`}>
               {accountSaving ? "Saving…" : "Save account details"}
             </button>
           </form>
 
-          <form onSubmit={(event) => void changePassword(event)} className={`${card} flex flex-col gap-4`}>
+          <form onSubmit={(event) => void changePassword(event)} className="settings-section flex flex-col gap-4">
             <div>
               <h2 className="text-base font-semibold text-gray-900">Change password</h2>
               <p className="mt-1 text-xs leading-5 text-gray-500">Use at least 8 characters.</p>
@@ -295,12 +292,12 @@ export default function AccountSettingsPage() {
             </label>
             {passwordError && <p role="alert" className="text-sm text-red-600">{passwordError}</p>}
             {passwordSaved && <p role="status" className="text-sm text-green-700">Password changed.</p>}
-            <button type="submit" disabled={passwordSaving || !currentPassword || newPassword.length < 8 || !confirmPassword} className={`${btnPrimary} min-h-11 w-full disabled:cursor-not-allowed`}>
+            <button type="submit" disabled={passwordSaving || !currentPassword || newPassword.length < 8 || !confirmPassword} className={`${btnPrimary} min-h-11 w-full self-start sm:w-auto disabled:cursor-not-allowed`}>
               {passwordSaving ? "Updating…" : "Update password"}
             </button>
           </form>
 
-          <section aria-labelledby="export-title" className={`${card} mt-6`}>
+          <section aria-labelledby="export-title" className="settings-section">
             <div className="flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -333,7 +330,7 @@ export default function AccountSettingsPage() {
             {exportStarted && <p role="status" className="mt-2 text-sm text-green-700">Your download is starting. Large archives can take a moment.</p>}
           </section>
 
-          <section className="mt-6 rounded-xl border border-red-200 bg-white p-4 shadow-sm">
+          <section id="delete-account" className="settings-section">
             <h2 className="text-base font-semibold text-red-700">Delete account</h2>
             <p className="mt-1 text-sm leading-5 text-gray-600">
               Permanently removes your profile, posts, comments, messages, Snaps, follows, circles, settings and uploaded files. This cannot be undone, so download your data first.
@@ -385,6 +382,6 @@ export default function AccountSettingsPage() {
           </Sheet>
         </>
       )}
-    </div>
+    </SettingsPage>
   );
 }

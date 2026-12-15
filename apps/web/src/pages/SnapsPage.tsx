@@ -50,14 +50,14 @@ function SnapRowsSkeleton() {
   return (
     <div aria-hidden="true">
       {[0, 1, 2, 3, 4].map((row) => (
-        <div key={row} className="flex items-center gap-3 border-b border-gray-100 px-1 py-2">
+        <div key={row} className="conversation-row">
           <span className="skeleton skeleton-round block h-12 w-12 shrink-0" />
           <span className="flex flex-1 flex-col gap-2">
             <span className="skeleton block h-3" style={{ width: `${46 + ((row * 17) % 30)}%` }} />
             <span className="skeleton block h-2.5 w-1/4" />
           </span>
-          <span className="skeleton skeleton-round block h-8 w-8 shrink-0" />
-          <span className="skeleton skeleton-round block h-8 w-8 shrink-0" />
+          <span className="skeleton skeleton-round block h-8 w-11 shrink-0" />
+          <span className="skeleton skeleton-round block h-8 w-11 shrink-0" />
         </div>
       ))}
     </div>
@@ -388,7 +388,7 @@ export default function SnapsPage() {
 
 
   return (
-    <div className="app-content app-page pb-28 sm:pb-8">
+    <main className="app-content app-page">
       <PullToRefresh enabled={!viewing} onRefresh={() => Promise.all([
         queryClient.invalidateQueries({ queryKey: ["snaps-inbox"] }),
         queryClient.invalidateQueries({ queryKey: ["snaps-sent"] }),
@@ -398,15 +398,14 @@ export default function SnapsPage() {
       <PageHeader title="Snaps" />
       <NavBar />
 
-      <main className="flex min-w-0 flex-col gap-4">
-        <aside className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-w-0 flex-col gap-4">
           <section aria-label="Snap filters" className="space-y-3">
-            <input type="search" aria-label="Search Snap friends" placeholder="Search friends" value={friendSearch} onChange={(event) => setFriendSearch(event.target.value)} className="app-search snap-search w-full" />
-            <div role="tablist" aria-label="Snap list" className="flex gap-1 border-b border-gray-200">
-              {([ ["all", "All"], ["unread", "New Snaps"], ["streaks", "Streaks"] ] as const).map(([value, label]) => <button key={value} role="tab" type="button" aria-selected={listFilter === value} onClick={() => setListFilter(value)} className={`snap-tab min-h-11 flex-1 border-b-2 px-2 text-sm font-semibold transition-colors ${listFilter === value ? "snap-tab-active" : "border-transparent text-gray-500"}`}>{label}{value === "unread" && snaps.length ? ` (${snaps.length})` : ""}</button>)}
+            <input type="search" aria-label="Search Snap friends" placeholder="Search friends" value={friendSearch} onChange={(event) => setFriendSearch(event.target.value)} className="app-search w-full" />
+            <div role="tablist" aria-label="Snap list" className="list-filters">
+              {([ ["all", "All"], ["unread", "New Snaps"], ["streaks", "Streaks"] ] as const).map(([value, label]) => <button key={value} role="tab" type="button" aria-selected={listFilter === value} onClick={() => setListFilter(value)} className="list-filter pressable">{label}{value === "unread" && snaps.length ? ` (${snaps.length})` : ""}</button>)}
             </div>
           </section>
-          <section aria-label="Received Snaps" className="divide-y divide-gray-200">
+          <section aria-label="Received Snaps">
             {snapError && <p role="alert" className="px-4 pt-3 text-sm text-red-600">{snapError}</p>}
             {(inboxLoading || followingLoading) && <><p role="status" className="sr-only">Loading Snaps...</p><SnapRowsSkeleton /></>}
             {(inboxFailed || followingFailed) && <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600"><span>Could not load all Snap friends.</span><button type="button" onClick={() => { void retryInbox(); void retryFollowing(); }} className="min-h-11 shrink-0 px-2 font-semibold">Retry</button></div>}
@@ -419,19 +418,19 @@ export default function SnapsPage() {
                     : seen ? "opened" : streak?.waitingForThem ? "delivered" : "chat";
                 const activityAt = snap?.createdAt || sentSnap?.createdAt || seen?.viewedAt || seen?.createdAt;
                 return (
-                <div key={friend.id} style={{ animationDelay: `${Math.min(rowIndex, 5) * 12}ms` }} className="snap-row-enter flex items-center gap-1 border-b border-gray-100 py-2">
+                <div key={friend.id} style={{ animationDelay: `${Math.min(rowIndex, 5) * 12}ms` }} className="conversation-row snap-row-enter">
                 <button
                   onClick={() => snap ? void openSnap(snap) : void openFriendChat(friend.username)}
                   onPointerDown={() => { if (snap) warmSnap(snap); }}
                   disabled={!!openingSnapId || !!openingChat}
                   aria-busy={!!snap && openingSnapId === snap.id}
-                  className="flex min-h-16 min-w-0 flex-1 items-center gap-3 rounded-xl px-1 text-left transition-[background-color,transform] duration-150 active:scale-[0.985] active:bg-gray-50"
+                  className="pressable flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
                 >
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white p-0.5">
                     <Avatar avatarKey={friend.avatarKey} username={friend.username} size={44} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-sm text-gray-900 ${snap ? "font-bold" : "font-medium"}`}>{friend.displayName || `@${friend.username}`}</span>
+                    <span className={`block truncate text-[15px] text-gray-900 ${snap ? "font-bold" : "font-semibold"}`}>{friend.displayName || `@${friend.username}`}</span>
                     <span className={`mt-1 flex items-center gap-1.5 text-xs ${snap ? "font-semibold text-red-600" : "text-gray-500"}`}>
                       <svg aria-hidden="true" viewBox="0 0 16 16" className={`h-4 w-4 shrink-0 ${status === "chat" ? "text-sky-600" : "text-red-500"}`} fill={status === "new" || status === "sent-delivered" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
                         {status === "new" && <rect x="3" y="3" width="10" height="10" rx="2" />}
@@ -473,7 +472,6 @@ export default function SnapsPage() {
               })}
               {!snapFriends.length && !followingLoading && !inboxLoading && !inboxFailed && !followingFailed && (
                 <div className="snap-row-enter flex flex-col items-center gap-2 px-4 py-10 text-center">
-                  <span aria-hidden="true" className="text-4xl">👻</span>
                   <p className="text-sm text-gray-500">{friendSearch ? "No matching friends." : listFilter === "unread" ? "No unopened Snaps." : listFilter === "streaks" ? "No active streaks yet." : "Follow friends to start a conversation."}</p>
                 </div>
               )}
@@ -481,10 +479,9 @@ export default function SnapsPage() {
             </div>
           </section>
 
-        </aside>
-      </main>
+      </div>
       <details className="mt-4 text-[11px] leading-5 text-gray-500">
-        <summary className="w-fit cursor-pointer font-medium text-gray-500 underline decoration-gray-300 underline-offset-2">Snap privacy</summary>
+        <summary className="w-fit cursor-pointer py-3 text-xs font-medium text-gray-500 underline decoration-gray-300 underline-offset-2">Snap privacy</summary>
         <p className="mt-1.5 max-w-2xl">
           When all recipient devices have keys, Snap content is encrypted on your device before upload, so the server cannot read it. The server can still see the sender, recipients, and view times.
         </p>
@@ -621,6 +618,6 @@ export default function SnapsPage() {
           </div>
         </div>, document.body
       )}
-    </div>
+    </main>
   );
 }

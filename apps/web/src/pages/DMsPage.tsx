@@ -1516,7 +1516,7 @@ export default function DMsPage() {
   ];
 
   return (
-    <main className="app-content app-page min-w-0 pb-4 sm:pb-8">
+    <main className="app-content app-page min-w-0">
       <PullToRefresh enabled={!activeId && !call.activeCall && !call.incomingCall} onRefresh={async () => {
         const refreshes = [
           queryClient.invalidateQueries({ queryKey: ["conversations"] }),
@@ -1691,12 +1691,12 @@ export default function DMsPage() {
                   <span aria-hidden="true">+</span>
                 </button>
               </div>
-              <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1">
+              <div className="list-filters pb-1">
                 <button
                   type="button"
                   onClick={() => setChatFilter("all")}
                   aria-pressed={chatFilter === "all"}
-                  className={`chat-filter ${chatFilter === "all" ? "chat-filter-active" : ""}`}
+                  className="list-filter pressable"
                 >
                   All
                 </button>
@@ -1704,7 +1704,7 @@ export default function DMsPage() {
                   type="button"
                   onClick={() => setChatFilter("unread")}
                   aria-pressed={chatFilter === "unread"}
-                  className={`chat-filter ${chatFilter === "unread" ? "chat-filter-active" : ""}`}
+                  className="list-filter pressable"
                 >
                   Unread
                 </button>
@@ -1712,11 +1712,11 @@ export default function DMsPage() {
                   type="button"
                   onClick={() => setChatFilter("groups")}
                   aria-pressed={chatFilter === "groups"}
-                  className={`chat-filter ${chatFilter === "groups" ? "chat-filter-active" : ""}`}
+                  className="list-filter pressable"
                 >
                   Groups
                 </button>
-                <button type="button" onClick={() => setChatFilter("pinned")} aria-pressed={chatFilter === "pinned"} className={`chat-filter ${chatFilter === "pinned" ? "chat-filter-active" : ""}`}>Pinned</button>
+                <button type="button" onClick={() => setChatFilter("pinned")} aria-pressed={chatFilter === "pinned"} className="list-filter pressable">Pinned</button>
               </div>
             </div>
           )}
@@ -1724,7 +1724,7 @@ export default function DMsPage() {
             {conversationsLoading && <ChatListSkeleton />}
             {conversationsFailed && <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600"><span>Could not load chats.</span><button type="button" onClick={() => void retryConversations()} className="min-h-11 shrink-0 px-2 font-semibold">Retry</button></div>}
             {visibleConversations.map((c, rowIndex) => (
-              <div key={c.id} data-conversation-id={c.id} style={{ animationDelay: `${Math.min(rowIndex, 8) * 28}ms` }} className={`chat-list-row chat-list-row-press snap-row-enter ${activeId === c.id ? "chat-list-selected" : ""}`}>
+              <div key={c.id} data-conversation-id={c.id} style={{ animationDelay: `${Math.min(rowIndex, 8) * 28}ms` }} className={`conversation-row chat-list-row-press snap-row-enter ${activeId === c.id ? "chat-list-selected" : ""}`}>
                 <button
                   type="button"
                   onPointerDown={() => warmChat(c.id)}

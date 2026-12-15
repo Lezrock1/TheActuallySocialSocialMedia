@@ -1,10 +1,9 @@
+import SettingsPage from "../components/SettingsPage.js";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { NotificationPreferences } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
-import { btnPrimary, card } from "../lib/ui.js";
-import NavBar from "../components/NavBar.js";
-import PageHeader from "../components/PageHeader.js";
+import { btnPrimary, input } from "../lib/ui.js";
 import PushNotificationSettings from "../components/PushNotificationSettings.js";
 import { SettingsSkeleton } from "../components/LoadingSkeleton.js";
 import { ErrorState } from "../components/StateMessage.js";
@@ -123,10 +122,8 @@ export default function NotificationSettingsPage() {
   }
 
   return (
-    <div className="app-content app-page pb-4 sm:pb-8">
-      <PageHeader title="Notifications" />
-      <NavBar />
-      <p className="mb-4 text-sm leading-5 text-gray-500">
+    <SettingsPage title="Notifications">
+      <p className="text-sm leading-5 text-gray-500">
         Choose which new activity creates an in-app alert and a phone notification. Existing alerts stay in your history.
       </p>
       <PushNotificationSettings />
@@ -134,8 +131,8 @@ export default function NotificationSettingsPage() {
       {preferencesQuery.isError && <ErrorState onRetry={() => void preferencesQuery.refetch()}>Could not load notification settings.</ErrorState>}
       {draft && (
         <form onSubmit={(event) => void savePreferences(event)}>
-          <fieldset disabled={saving}>
-          <section aria-labelledby="quiet-hours-title" className={`${card} mb-4`}>
+          <fieldset disabled={saving} className="min-w-0 space-y-4">
+          <section aria-labelledby="quiet-hours-title" className="settings-section">
             <label htmlFor="quiet-hours-enabled" className="flex cursor-pointer items-center gap-4">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -153,13 +150,13 @@ export default function NotificationSettingsPage() {
                 type="checkbox"
                 checked={draft.quietHoursEnabled}
                 onChange={(event) => updateQuiet({ quietHoursEnabled: event.target.checked })}
-                className="h-5 w-5 shrink-0 accent-[#1D9BF0]"
+                className="h-5 w-5 shrink-0 accent-[var(--accent-action)]"
               />
             </label>
             {draft.quietHoursEnabled && (
               <div className="mt-4 border-t border-gray-100 pt-4">
                 <div className="grid grid-cols-2 gap-3">
-                  <label className="flex flex-col gap-1 text-xs font-medium text-gray-600">
+                  <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600">
                     From
                     <input
                       type="time"
@@ -168,10 +165,10 @@ export default function NotificationSettingsPage() {
                         const minutes = timeToMinutes(event.target.value);
                         if (minutes !== null) updateQuiet({ quietStartMinute: minutes });
                       }}
-                      className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm focus:border-[#007AFF] focus:outline-none focus:ring-4 focus:ring-[#007AFF]/10"
+                      className={`${input} min-w-0 w-full`}
                     />
                   </label>
-                  <label className="flex flex-col gap-1 text-xs font-medium text-gray-600">
+                  <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600">
                     Until
                     <input
                       type="time"
@@ -180,7 +177,7 @@ export default function NotificationSettingsPage() {
                         const minutes = timeToMinutes(event.target.value);
                         if (minutes !== null) updateQuiet({ quietEndMinute: minutes });
                       }}
-                      className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm focus:border-[#007AFF] focus:outline-none focus:ring-4 focus:ring-[#007AFF]/10"
+                      className={`${input} min-w-0 w-full`}
                     />
                   </label>
                 </div>
@@ -195,12 +192,12 @@ export default function NotificationSettingsPage() {
             )}
             <label className="mt-3 block text-xs font-medium text-gray-600">Time zone
               <select aria-label="Quiet hours time zone" value={draft.timezone} onChange={(event) => updateQuiet({ timezone: event.target.value })}
-                className="mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm">
+                className={`${input} mt-1 w-full`}>
                 {[...new Set(["UTC", draft.timezone, getTimeZone(), ...((Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("timeZone") ?? [])])].sort().map((zone) => <option key={zone} value={zone}>{zone.replaceAll("_", " ")}</option>)}
               </select>
             </label>
           </section>
-          <div className={card}>
+          <div className="settings-section">
             {sections.map((section, sectionIndex) => (
               <section key={section.title} aria-labelledby={`notification-section-${sectionIndex}`} className={sectionIndex ? "border-t border-gray-100 pt-4 mt-4" : ""}>
                 <h2 id={`notification-section-${sectionIndex}`} className="mb-2 text-sm font-semibold text-gray-900">{section.title}</h2>
@@ -216,7 +213,7 @@ export default function NotificationSettingsPage() {
                         type="checkbox"
                         checked={draft[option.key]}
                         onChange={(event) => togglePreference(option.key, event.target.checked)}
-                        className="h-5 w-5 shrink-0 accent-[#1D9BF0]"
+                        className="h-5 w-5 shrink-0 accent-[var(--accent-action)]"
                       />
                     </label>
                   ))}
@@ -226,12 +223,12 @@ export default function NotificationSettingsPage() {
           </div>
           {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
           {saved && <p role="status" className="mt-3 text-sm text-green-700">Notification settings saved.</p>}
-          <button type="submit" disabled={!hasChanges || saving} className={`${btnPrimary} mt-4 min-h-11 w-full disabled:cursor-not-allowed`}>
+          <button type="submit" disabled={!hasChanges || saving} className={`${btnPrimary} min-h-11 w-full sm:w-auto disabled:cursor-not-allowed`}>
             {saving ? "Saving…" : "Save changes"}
           </button>
           </fieldset>
         </form>
       )}
-    </div>
+    </SettingsPage>
   );
 }

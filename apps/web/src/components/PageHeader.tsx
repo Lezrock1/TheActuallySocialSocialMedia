@@ -46,11 +46,11 @@ export default function PageHeader({
   const headerIconButton = "app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full";
 
   return (
-    <header className={`app-page-header relative z-50 flex min-w-0 items-center justify-between ${leading ? "mb-2 gap-1" : "mb-3"}`}>
-      {leading ? <div className="page-heading-group flex min-w-0 flex-1 items-baseline gap-2">
+    <header className="app-page-header relative z-50 flex min-w-0 items-center justify-between gap-1" data-feed={leading ? "" : undefined}>
+      <div className="page-heading-group flex min-w-0 flex-1 items-baseline gap-2">
         <span className="page-brand"><BrandMark compact /></span>
-        {leading}
-      </div> : <h1 className="page-title min-w-0 flex-1 truncate">{title}</h1>}
+        {leading ?? <h1 className="page-title min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</h1>}
+      </div>
       <div className="flex shrink-0 items-center text-sm">
         {user && (
           <Link to={`/u/${user.username}`} aria-label={`Your profile: @${user.username}`} title={`Your profile: @${user.username}`}
@@ -91,7 +91,7 @@ export default function PageHeader({
           {menuOpen && (
             <div
               role="menu"
-              className="app-header-menu glass-surface menu-enter absolute right-0 top-full mt-2 w-60 origin-top-right overflow-hidden rounded-2xl p-1.5 text-sm"
+              className="app-header-menu glass-surface menu-enter absolute right-0 top-full mt-2 w-60 origin-top-right rounded-2xl p-1.5 text-sm"
             >
                 <Link to="/settings/ai" role="menuitem" onClick={closeMenu} className={menuItem}>
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] shrink-0 text-gray-400" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3ZM18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8L18 15Z" /></svg>
@@ -121,7 +121,7 @@ export default function PageHeader({
                   <path d="m6 9 6 6 6-6" />
                 </svg>
               </button>
-              <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${settingsExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
+              <div aria-hidden={!settingsExpanded} className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${settingsExpanded ? "grid-rows-[1fr] opacity-100" : "invisible grid-rows-[0fr] opacity-0"}`}>
                 <div className="min-h-0 overflow-hidden">
                   <div role="group" aria-label="Settings" className="mx-1 mb-1 mt-0.5 flex flex-col gap-0.5 rounded-xl bg-gray-50 p-1">
                     <Link to="/settings/appearance" role="menuitem" onClick={closeMenu} className={subItem}>

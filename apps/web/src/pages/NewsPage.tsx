@@ -196,7 +196,7 @@ export default function NewsPage() {
   const anyScheduled = sources.data?.sources.some((source) => source.minutes.length > 0);
 
   return (
-    <main {...feedSwipe} className="app-content app-page min-w-0 overflow-x-clip pb-4 sm:pb-8">
+    <main {...feedSwipe} className="app-content app-page min-w-0 overflow-x-clip">
       <PullToRefresh onRefresh={async () => {
         if (editionId) await selected.refetch();
         else await Promise.all([sources.refetch(), editions.refetch()]);
