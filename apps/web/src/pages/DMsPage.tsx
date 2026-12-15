@@ -1516,7 +1516,7 @@ export default function DMsPage() {
   ];
 
   return (
-    <main className="app-content app-page min-w-0">
+    <main data-section="messages" className="app-content app-page min-w-0">
       <PullToRefresh enabled={!activeId && !call.activeCall && !call.incomingCall} onRefresh={async () => {
         const refreshes = [
           queryClient.invalidateQueries({ queryKey: ["conversations"] }),

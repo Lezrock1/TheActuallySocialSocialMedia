@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import * as SunCalc from "suncalc";
 
 export type AppTheme = "light" | "dark";
-export const THEME_BACKGROUND = { light: "#f8f7f2", dark: "#161b18" } as const;
+export const THEME_BACKGROUND = { light: "#f9f8f6", dark: "#1a181e" } as const;
 const STORAGE_KEY = "intouch:theme";
 const CHANGE_EVENT = "intouch:theme-change";
 const SCHEDULE_KEY = "intouch:theme-schedule";

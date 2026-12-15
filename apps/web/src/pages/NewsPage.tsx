@@ -212,21 +212,27 @@ export default function NewsPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          <details className={card} open={!!scheduleId || list.length === 0}>
-            <summary className="cursor-pointer font-semibold">Delivery schedule</summary>
+          <details className="news-schedule" open={!!scheduleId || list.length === 0}>
+            <summary className="pressable">
+              <span>Delivery schedule</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="news-schedule-chevron h-4 w-4 text-gray-500"
+                stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+            </summary>
             {sources.isLoading && <p role="status" className="mt-2 text-sm text-gray-500">Loading sources…</p>}
             {sources.isError && <ErrorState onRetry={() => void sources.refetch()}>Could not load your sources.</ErrorState>}
             {sources.data && (
               <>
-                <div className="mt-2">
+                <div>
                   {sources.data.sources.map((source) => (
                     <NewsSourceForm key={source.id} source={source} userId={userId} initiallyOpen={source.id === scheduleId} />
                   ))}
                   {!sources.data.sources.length && <p className="mb-2 text-sm text-gray-600">Follow a Bluesky account to schedule its updates.</p>}
                 </div>
                 <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-                  <Link to="/people?source=bluesky" className="font-medium underline underline-offset-2">Find Bluesky accounts</Link>
-                  {anyScheduled && <Link to="/notifications" className="font-medium underline underline-offset-2">Manage push alerts</Link>}
+                  <Link to="/people?source=bluesky" className={`${btnSecondary} inline-flex min-h-11 items-center`}>Find Bluesky accounts</Link>
+                  {anyScheduled && <Link to="/notifications" className="inline-flex min-h-11 items-center font-medium underline underline-offset-2">Manage push alerts</Link>}
                 </div>
               </>
             )}

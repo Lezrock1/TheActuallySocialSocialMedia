@@ -219,13 +219,7 @@ export default function AiChatPanel({
               ? "feed-card-action pressable"
               : "flex h-9 shrink-0 items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition-[background-color,transform] hover:bg-gray-50 active:scale-95"}
           >
-            {compact ? (
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" className="h-[18px] w-[18px]">
-                <circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none" />
-                <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
-                <circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none" />
-              </svg>
-            ) : <>AI Tools <span aria-hidden="true" className="text-gray-400">{expanded ? "−" : "+"}</span></>}
+            {compact ? <span className="feed-ai-label" aria-hidden="true">AI</span> : <>AI Tools <span aria-hidden="true" className="text-gray-400">{expanded ? "−" : "+"}</span></>}
           </button>
         </div>
       </div>

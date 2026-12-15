@@ -1,4 +1,4 @@
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import type { CSSProperties, MouseEvent } from "react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
@@ -104,19 +104,21 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
   ] as const;
 
   return (
-    <div className={mobile ? "mobile-dock-surface" : mode === "rail" ? "desktop-rail-tabs" : "desktop-dock-tabs"}>
+    <div className={mobile ? "mobile-dock-surface" : mode === "rail" ? "desktop-rail-tabs" : "desktop-dock-tabs"}
+      data-section={activeTab !== -1 ? items[activeTab]?.icon : undefined}>
       {mobile && <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
         style={{ "--dock-offset": `${(Math.max(activeTab, 0) + 0.5) * 20}%` } as CSSProperties} />}
       {items.map((item, index) => item ? (
-        <NavLink key={item.path} to={item.path} end={item.path === "/"}
+        <Link key={item.path} to={item.path}
           state={item.path === "/" ? { preserveFeedPosition: true } : undefined}
-          className="dock-link pressable" data-selected={activeTab === index} {...tab(item.path)}>
+          aria-current={activeTab === index ? (pathname === item.path ? "page" : "location") : undefined}
+          className="dock-link pressable" data-section={item.icon} data-selected={activeTab === index} {...tab(item.path)}>
           <span className="relative inline-flex">
             <TabIcon name={item.icon} />
             <CountBadge count={item.count} />
           </span>
           <span>{item.label}</span>
-        </NavLink>
+        </Link>
       ) : (
         <button key="camera" type="button" onClick={camera.open} onPointerDown={camera.prepare} onFocus={camera.prepare}
           aria-label="Open camera" className="dock-camera pressable">
@@ -140,9 +142,9 @@ export function DesktopNav() {
   const tab = useTabProps();
   return (
     <nav aria-label="Primary navigation" className="desktop-rail">
-      <NavLink to="/" end state={{ preserveFeedPosition: true }} className="desktop-brand pressable" {...tab("/")}>
+      <Link to="/" state={{ preserveFeedPosition: true }} className="desktop-brand pressable" {...tab("/")}>
         <BrandMark />
-      </NavLink>
+      </Link>
       <NavigationTabs mode="rail" />
     </nav>
   );

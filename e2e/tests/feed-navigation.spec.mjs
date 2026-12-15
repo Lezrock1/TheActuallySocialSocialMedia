@@ -329,6 +329,17 @@ test("post photos open full screen and close with Escape or the close button", a
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 220, { steps: 6 });
     await page.mouse.up();
     await expect(dialog).toHaveCount(0);
+    await page.goto("/");
+    const entry = page.locator("article").filter({ hasText: "Enlarge this photo" });
+    const feedPhoto = entry.getByRole("button", { name: "Enlarge photo by @leo", exact: true });
+    await expect(feedPhoto).toBeVisible();
+    const photoBounds = await feedPhoto.boundingBox();
+    const captionBounds = await entry.getByText("Enlarge this photo", { exact: true }).boundingBox();
+    const frameBounds = await feedPhoto.locator(".feed-image-frame").boundingBox();
+    expect(photoBounds.x).toBeCloseTo(0, 0);
+    expect(photoBounds.width).toBeCloseTo(page.viewportSize().width, 0);
+    expect(frameBounds.width).toBeCloseTo(photoBounds.width, 0);
+    expect(captionBounds.y + 1).toBeGreaterThan(photoBounds.y + photoBounds.height);
   } finally { await context.request.delete(`${API}/posts/${post.id}`); }
 });
 
@@ -789,6 +800,35 @@ test("hashtag links open exact, case-insensitive results and preserve private/ci
   } finally {
     await database.blockedUser.delete({ where: { id: edge.id } });
     await database.post.deleteMany({ where: { id: { in: [post.id, privatePost.id, blockedPost.id] } } });
+  }
+});
+
+test("mobile dock keeps its original section colors in both appearances", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const dock = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+  const sections = [
+    ["/", "Friends", "rgb(27, 101, 147)", "rgb(123, 197, 243)"],
+    ["/snaps", "Snaps", "rgb(143, 107, 0)", "rgb(255, 225, 77)"],
+    ["/dms", "Messages", "rgb(17, 122, 67)", "rgb(85, 219, 135)"],
+    ["/notifications", "Alerts", "rgb(162, 28, 118)", "rgb(240, 161, 213)"],
+  ];
+  await page.goto("/");
+  for (const [theme, index] of [["light", 2], ["dark", 3]]) {
+    await page.evaluate((value) => localStorage.setItem("intouch:theme", value), theme);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    for (const section of sections) {
+      const [path, name] = section;
+      const link = dock.getByRole("link", { name: new RegExp(name) });
+      await link.click();
+      await expect(page).toHaveURL(new URL(path, page.url()).href);
+      await expect(link).toHaveAttribute("aria-current", "page");
+      await expect(link).toHaveCSS("color", section[index]);
+      await expect(dock.locator(".mobile-dock-indicator")).toHaveCSS("background-color", section[index]);
+    }
+    await expect(dock.getByRole("button", { name: "Open camera", exact: true }))
+      .toHaveCSS("background-image", /rgb\(206, 58, 203\)/);
   }
 });
 

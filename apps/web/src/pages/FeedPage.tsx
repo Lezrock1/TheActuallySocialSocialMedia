@@ -436,8 +436,12 @@ export default function FeedPage() {
       <StoriesBar showShorts={feedPreferences?.showShorts ?? true} />
 
       <form ref={formRef} onSubmit={onPost} className="friends-compose mb-2 flex flex-col">
-        <div className="flex min-h-[3.25rem] items-start gap-1">
-          {user && <span className="mt-[0.58rem] shrink-0"><Avatar avatarKey={user.avatarKey} username={user.username} size={34} /></span>}
+        <div className="flex min-h-11 items-start gap-1">
+          <span aria-hidden="true" className="friends-compose-pencil">
+            <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4.5 19.5 5.7 14 15.9 3.8l4.3 4.3L10 18.3l-5.5 1.2Zm9.7-14 4.3 4.3M14 20h6" />
+            </svg>
+          </span>
           <MentionTextarea
             ref={textareaRef}
             value={text}
@@ -449,10 +453,10 @@ export default function FeedPage() {
             onFocus={() => setComposerFocused(true)}
             placeholder="Write a post…"
             aria-label="Write a post"
-            className="friends-compose-input min-h-[3.25rem] min-w-0 flex-1 resize-none rounded-xl border-0 bg-transparent px-2 py-3.5 text-[15px] leading-6 focus:outline-none"
+            className="friends-compose-input min-h-11 min-w-0 flex-1 resize-none border-0 bg-transparent px-0 py-2.5 text-[15px] leading-6 focus:outline-none"
             rows={1}
           />
-          <div className="flex shrink-0 items-center gap-0.5 pt-1">
+          <div className="flex shrink-0 items-center gap-0.5">
             {!composerOpen && <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen}
               onClick={() => setMusicOpen(true)} className="friends-quick-tool pressable">
               <MusicIcon />
@@ -463,7 +467,7 @@ export default function FeedPage() {
                 <path d="M4 7h16M7 12h10M10 17h4" />
               </svg>
               <span className="hidden text-xs font-semibold min-[360px]:inline">Feed</span>
-              {sourcesFiltered && <span aria-hidden="true" className="absolute right-1 top-2 h-1.5 w-1.5 rounded-full bg-current" />}
+              {sourcesFiltered && <span aria-hidden="true" className="friends-filter-dot absolute right-1 top-2 h-1.5 w-1.5 rounded-full" />}
             </button>
           </div>
         </div>

@@ -14,8 +14,8 @@ function ThemePreview({ option, selected }: { option: typeof options[number][0];
     ? `linear-gradient(90deg, ${THEME_BACKGROUND.light} 50%, ${THEME_BACKGROUND.dark} 50%)`
     : THEME_BACKGROUND[option];
   const surface = option === "auto"
-    ? "linear-gradient(90deg, #fdfcf8 50%, #1d2420 50%)"
-    : option === "light" ? "#fdfcf8" : "#1d2420";
+    ? "linear-gradient(90deg, #fffefd 50%, #221f27 50%)"
+    : option === "light" ? "#fffefd" : "#221f27";
   return (
     <span aria-hidden="true" data-selected={selected} style={{ background }}
       className="theme-preview block w-full min-w-0 overflow-hidden rounded-lg border border-[color:var(--surface-border)] p-2">

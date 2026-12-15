@@ -356,7 +356,7 @@ test("Snap friends support unread and streak filters, search and direct chat", a
   await page.goto("/snaps");
   const list = page.getByRole("region", { name: "Received Snaps" });
   await expect(list.getByRole("heading", { name: "Friends", exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("Search Snap friends")).toHaveCSS("background-color", "rgb(253, 252, 248)");
+  await expect(page.getByLabel("Search Snap friends")).toHaveCSS("background-color", "rgb(255, 254, 253)");
   await page.getByRole("tab", { name: /New Snaps/ }).click();
   await expect(page.getByRole("tab", { name: /New Snaps/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab", { name: "All", exact: true })).toHaveAttribute("aria-selected", "false");
@@ -603,7 +603,7 @@ test("mobile list preferences persist and chat ordering lives in Settings", asyn
     await page.evaluate((theme) => localStorage.setItem("intouch:theme", theme), theme);
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    const accent = theme === "light" ? "rgb(40, 93, 70)" : "rgb(178, 216, 190)";
+    const accent = theme === "light" ? "rgb(143, 107, 0)" : "rgb(255, 225, 77)";
     await expect(page.getByRole("tab", { name: "All", exact: true })).toHaveCSS("color", accent);
     const snapLink = page.locator('nav[aria-label="Primary navigation"]:visible').getByRole("link", { name: /Snaps/ });
     await expect(snapLink).toHaveAttribute("aria-current", "page");
@@ -611,7 +611,7 @@ test("mobile list preferences persist and chat ordering lives in Settings", asyn
     await expect(snapLink.locator("svg")).toHaveCSS("color", accent);
     const search = page.getByLabel("Search Snap friends");
     await search.focus();
-    await expect(search).toHaveCSS("outline-color", theme === "light" ? "rgb(48, 103, 81)" : "rgb(157, 202, 177)");
+    await expect(search).toHaveCSS("outline-color", theme === "light" ? "rgb(103, 69, 120)" : "rgb(210, 175, 217)");
     await page.screenshot({ path: `screenshots/${info.project.name}/snaps-contrast-${theme}.png`, animations: "disabled" });
   }
 });
@@ -643,7 +643,7 @@ test("saved dark appearance survives direct message entry and page resume", asyn
     window.dispatchEvent(new Event("pageshow"));
   });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#161b18");
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#1a181e");
   await page.goto("/snaps");
   await expect(page.getByLabel("Search Snap friends")).toHaveClass(/app-search/);
   await expect(page.getByLabel("All Snap streaks", { exact: true })).toHaveCount(0);
