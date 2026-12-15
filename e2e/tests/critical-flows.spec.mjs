@@ -387,9 +387,18 @@ test("For You adds public posts after Friends and keeps the daily limit on reope
     const forYou = page.getByRole("dialog", { name: "For You", exact: true });
     await expect(forYou.getByRole("timer")).toBeVisible();
     const discovery = forYou.getByRole("region", { name: "Public discovery" });
-    await discovery.getByRole("heading").scrollIntoViewIfNeeded();
+    const scrollToEnd = () => discovery.evaluate((region) => {
+      let scroller = region.parentElement;
+      while (scroller && !["auto", "scroll"].includes(getComputedStyle(scroller).overflowY)) {
+        scroller = scroller.parentElement;
+      }
+      if (!scroller) throw new Error("For You has no scroll container");
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    await scrollToEnd();
     await expect(discovery.getByText("Discovery sample 1", { exact: true })).toBeVisible();
-    await discovery.getByText("Discovery sample 8", { exact: true }).scrollIntoViewIfNeeded();
+    await expect(discovery.getByText("Discovery sample 8", { exact: true })).toBeVisible();
+    await scrollToEnd();
     await expect(discovery.getByText("Discovery sample 9", { exact: true })).toBeVisible();
     await expect(forYou.getByRole("link", { name: /on YouTube/ }).first()).toHaveAttribute("href", /^https:\/\/example\.test\/youtube/);
 
