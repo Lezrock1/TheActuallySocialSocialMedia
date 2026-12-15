@@ -9,22 +9,13 @@ import { getSocket } from "../lib/socket.js";
 import CameraIcon from "./CameraIcon.js";
 import { useCamera } from "./camera/CameraProvider.js";
 
-const primaryLinkClass = ({ isActive }: { isActive: boolean }) =>
-  `inline-flex h-10 items-center gap-2 border-b-2 px-1 text-sm font-medium transition-colors ${isActive ? "border-[#1D9BF0] text-gray-900" : "border-transparent text-gray-600 hover:text-gray-900"}`;
-
-function MobileTabIcon({
-  name,
-  className = "h-6 w-6",
-}: {
-  name: "feed" | "snaps" | "messages" | "alerts";
-  className?: string;
-}) {
+function TabIcon({ name }: { name: "feed" | "snaps" | "messages" | "alerts" }) {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 24 24"
       fill="none"
-      className={className}
+      className="dock-icon"
       stroke="currentColor"
       strokeWidth="1.8"
       strokeLinecap="round"
@@ -55,23 +46,10 @@ function useTabProps() {
   });
 }
 
-function CountBadge({
-  count,
-  tone,
-}: {
-  count: number;
-  tone: "red" | "green" | "yellow" | "blue" | "magenta";
-}) {
+function CountBadge({ count }: { count: number }) {
   if (!count) return null;
-  const toneClass = {
-    red: "bg-red-600 text-white",
-    green: "bg-green-600 text-white",
-    yellow: "bg-[#FFFC00] text-black ring-1 ring-yellow-500/60",
-    blue: "bg-[#1D9BF0] text-white",
-    magenta: "bg-[#c0268a] text-white",
-  }[tone];
   return (
-    <span key={count} className={`chat-badge-pop absolute -right-2 -top-1.5 z-10 inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold leading-4 shadow-sm ring-2 ring-white ${toneClass}`}>
+    <span key={count} className="dock-count chat-badge-pop absolute -right-2 -top-1.5 z-10 inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold leading-4">
       {count > 9 ? "9+" : count}
     </span>
   );
@@ -106,68 +84,7 @@ function useNavCounts() {
   return { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount };
 }
 
-export default function NavBar() {
-  const { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount } = useNavCounts();
-  const tab = useTabProps();
-
-  return (
-    <>
-      <nav aria-label="Primary navigation" className="mx-auto mb-3 hidden max-w-2xl items-center justify-between border-b border-gray-200 pb-2 sm:flex">
-        <div className="flex items-center gap-6">
-          <NavLink to="/" end state={{ preserveFeedPosition: true }} className={primaryLinkClass} {...tab("/")}>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="relative inline-flex">
-                <MobileTabIcon name="feed" className="h-5 w-5" />
-                <CountBadge count={feedUnreadCount} tone="blue" />
-              </span>
-              Friends
-            </span>
-          </NavLink>
-          <NavLink to="/snaps" className={primaryLinkClass} {...tab("/snaps")}>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="relative inline-flex">
-                <MobileTabIcon name="snaps" className="h-5 w-5" />
-                <CountBadge count={snapUnreadCount} tone="yellow" />
-              </span>
-              Snaps
-            </span>
-          </NavLink>
-          <NavLink to="/dms" className={primaryLinkClass} {...tab("/dms")}>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="relative inline-flex">
-                <MobileTabIcon name="messages" className="h-5 w-5" />
-                <CountBadge count={messageUnreadCount} tone="green" />
-              </span>
-              Messages
-            </span>
-          </NavLink>
-        </div>
-        <div className="flex items-center gap-4">
-          <NavLink
-            to="/invitations"
-            className={({ isActive }) => `inline-flex h-10 items-center border-b-2 px-1 bg-[linear-gradient(90deg,#ef4444_0%,#f97316_20%,#eab308_40%,#22c55e_60%,#3b82f6_80%,#d946ef_100%)] bg-clip-text text-sm font-semibold text-transparent hover:opacity-75 ${isActive ? "border-fuchsia-400" : "border-transparent"}`}
-          >
-            Invite your friends!
-          </NavLink>
-          <NavLink
-            to="/notifications"
-            {...tab("/notifications")}
-            className={({ isActive }) => `inline-flex h-10 items-center gap-2 border-b-2 px-1 text-sm font-medium transition-colors ${isActive ? "border-[#c0268a] alerts-command" : "border-transparent text-gray-600 hover:text-gray-900"}`}
-          >
-            <span className="relative inline-flex">
-              <MobileTabIcon name="alerts" className="h-5 w-5" />
-              <CountBadge count={notificationCount} tone="magenta" />
-            </span>
-            <span>Notifications</span>
-          </NavLink>
-        </div>
-      </nav>
-    </>
-  );
-}
-
-// Rendered once outside the page transition so tab changes never remount it.
-export function MobileNav() {
+function NavigationTabs({ mobile = false }: { mobile?: boolean }) {
   const { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount } = useNavCounts();
   const camera = useCamera();
   const tab = useTabProps();
@@ -176,6 +93,49 @@ export function MobileNav() {
     : pathname.startsWith("/snaps") ? 1
       : pathname.startsWith("/dms") ? 3
         : pathname.startsWith("/notifications") ? 4 : -1;
+  const items = [
+    { path: "/", label: "Friends", icon: "feed", count: feedUnreadCount },
+    { path: "/snaps", label: "Snaps", icon: "snaps", count: snapUnreadCount },
+    null,
+    { path: "/dms", label: "Messages", icon: "messages", count: messageUnreadCount },
+    { path: "/notifications", label: "Alerts", icon: "alerts", count: notificationCount },
+  ] as const;
+
+  return (
+    <div className={mobile ? "mobile-dock-surface glass-surface" : "desktop-dock-tabs"}>
+      {mobile && <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
+        style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />}
+      {items.map((item, index) => item ? (
+        <NavLink key={item.path} to={item.path} end={item.path === "/"}
+          state={item.path === "/" ? { preserveFeedPosition: true } : undefined}
+          className="dock-link pressable" data-selected={activeTab === index} {...tab(item.path)}>
+          <span className="relative inline-flex">
+            <TabIcon name={item.icon} />
+            <CountBadge count={item.count} />
+          </span>
+          <span>{item.label}</span>
+        </NavLink>
+      ) : (
+        <button key="camera" type="button" onClick={camera.open} onPointerDown={camera.prepare} onFocus={camera.prepare}
+          aria-label="Open camera" className="dock-camera pressable">
+          <CameraIcon />
+          {!mobile && <span>Camera</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function NavBar() {
+  return (
+    <nav aria-label="Primary navigation" className="desktop-dock mb-3 hidden sm:block">
+      <NavigationTabs />
+    </nav>
+  );
+}
+
+// Rendered once outside the page transition so tab changes never remount it.
+export function MobileNav() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -201,42 +161,7 @@ export function MobileNav() {
         aria-label="Primary navigation"
         className={`mobile-dock ${keyboardOpen ? "hidden" : ""} sm:hidden`}
       >
-        <div className="mobile-dock-surface glass-surface">
-          <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
-            style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />
-          <NavLink to="/" end state={{ preserveFeedPosition: true }} className="mobile-dock-link pressable" data-selected={activeTab === 0} {...tab("/")}>
-            <span className="relative inline-flex">
-              <MobileTabIcon name="feed" />
-              <CountBadge count={feedUnreadCount} tone="blue" />
-            </span>
-            <span>Friends</span>
-          </NavLink>
-          <NavLink to="/snaps" className="mobile-dock-link pressable" data-selected={activeTab === 1} {...tab("/snaps")}>
-            <span className="relative inline-flex">
-              <MobileTabIcon name="snaps" />
-              <CountBadge count={snapUnreadCount} tone="yellow" />
-            </span>
-            <span>Snaps</span>
-          </NavLink>
-          <button type="button" onClick={camera.open} onPointerDown={camera.prepare} onFocus={camera.prepare}
-            aria-label="Open camera" className="mobile-dock-camera pressable">
-            <CameraIcon />
-          </button>
-          <NavLink to="/dms" className="mobile-dock-link pressable" data-selected={activeTab === 3} {...tab("/dms")}>
-            <span className="relative inline-flex">
-              <MobileTabIcon name="messages" />
-              <CountBadge count={messageUnreadCount} tone="green" />
-            </span>
-            <span>Messages</span>
-          </NavLink>
-          <NavLink to="/notifications" className="mobile-dock-link pressable" data-selected={activeTab === 4} {...tab("/notifications")}>
-            <span className="relative inline-flex">
-              <MobileTabIcon name="alerts" />
-              <CountBadge count={notificationCount} tone="magenta" />
-            </span>
-            <span>Alerts</span>
-          </NavLink>
-        </div>
+        <NavigationTabs mobile />
       </nav>, document.body
   );
 }

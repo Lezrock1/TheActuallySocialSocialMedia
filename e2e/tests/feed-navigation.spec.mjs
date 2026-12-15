@@ -793,3 +793,40 @@ test("hashtag links open exact, case-insensitive results and preserve private/ci
     await database.post.deleteMany({ where: { id: { in: [post.id, privatePost.id, blockedPost.id] } } });
   }
 });
+
+test("the rules notice and primary navigation align on laptop and mobile layouts", async ({ page }) => {
+  const webOrigin = process.env.E2E_WEB ?? "http://localhost:5173";
+  await page.route(`${API}/auth/community-rules`, (route) => route.fulfill({
+    headers: { "access-control-allow-origin": webOrigin, "access-control-allow-credentials": "true" },
+    json: { required: true, version: "2026-12-15" },
+  }));
+  await page.setViewportSize({ width: 1366, height: 900 });
+  const notice = page.getByRole("complementary", { name: "Community rules", exact: true });
+  const header = page.locator(".app-page-header");
+  const navigation = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+
+  async function checkLayout(title, desktop) {
+    await expect(header.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await expect(notice).toBeVisible();
+    await expect(navigation.getByRole("button", { name: "Open camera", exact: true })).toBeVisible();
+    await expect.poll(async () => {
+      const [base, rules, nav] = await Promise.all([header.boundingBox(), notice.boundingBox(), navigation.boundingBox()]);
+      if (!base || !rules || !nav) return false;
+      const sameColumn = (box) => Math.abs(box.x - base.x) < 1 && Math.abs(box.width - base.width) < 1;
+      return sameColumn(rules) && (!desktop || sameColumn(nav));
+    }).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width);
+    return Math.round((await header.boundingBox()).width);
+  }
+
+  await page.goto("/");
+  const feedWidth = await checkLayout("Friends", true);
+  await page.getByRole("navigation", { name: "Feed views" }).getByRole("link", { name: "News", exact: true }).click();
+  expect(await checkLayout("News", true)).toBe(feedWidth);
+  await navigation.getByRole("link", { name: /Messages/ }).click();
+  expect(await checkLayout("Chats", true)).toBeGreaterThan(feedWidth);
+  await page.setViewportSize({ width: 900, height: 800 });
+  expect(await checkLayout("Chats", true)).toBe(feedWidth);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await checkLayout("Chats", false);
+});

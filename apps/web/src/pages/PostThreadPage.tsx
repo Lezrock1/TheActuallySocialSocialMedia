@@ -51,7 +51,7 @@ export default function PostThreadPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-4 sm:py-8">
+    <div className="app-content app-page pb-4 sm:pb-8">
       <PullToRefresh onRefresh={() => refetch()} />
       <PageHeader title="Post" />
       <NavBar />

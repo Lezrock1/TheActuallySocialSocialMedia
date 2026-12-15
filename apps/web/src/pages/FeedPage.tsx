@@ -422,7 +422,7 @@ export default function FeedPage() {
   }
 
   return (
-    <div ref={pageRef} {...feedSwipe} data-feed-mode={mode} className="mx-auto min-w-0 max-w-2xl overflow-x-clip px-4 py-4 sm:py-8">
+    <div ref={pageRef} {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0 overflow-x-clip pb-4 sm:pb-8">
       <PullToRefresh onRefresh={async () => {
         setPages([]);
         setLoadMoreError(false);

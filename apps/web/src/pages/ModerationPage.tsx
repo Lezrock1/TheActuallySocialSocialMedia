@@ -5,6 +5,7 @@ import { ApiError, apiFetch } from "../lib/api.js";
 import { btnSecondary, card, input } from "../lib/ui.js";
 import AppDialog from "../components/AppDialog.js";
 import PageHeader from "../components/PageHeader.js";
+import NavBar from "../components/NavBar.js";
 
 type Decision = "dismissed" | "removed" | "warned";
 const actions: Record<Decision, string> = {
@@ -48,8 +49,9 @@ export default function ModerationPage() {
     setActive({ report, decision });
   }
 
-  return <main className="mx-auto w-full max-w-2xl space-y-4 pb-24">
+  return <main className="app-content app-page space-y-4 pb-24">
     <PageHeader title="Moderation" showSearch={false} />
+    <NavBar />
     {saved && <p role="status" className="text-sm text-green-700">Decision saved.</p>}
     {queue.isPending && <p role="status" className="text-sm text-gray-500">Loading reports…</p>}
     {queue.isError && <p role="alert" className="text-sm text-red-600">

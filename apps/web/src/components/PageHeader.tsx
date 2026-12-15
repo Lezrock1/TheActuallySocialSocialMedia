@@ -44,18 +44,17 @@ export default function PageHeader({
 
   const headerIconButton = "app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full";
 
-
-
   return (
     <header className={`app-page-header page-header-enter glass-surface relative z-50 flex min-w-0 items-center justify-between ${leading ? "mb-2 gap-1" : "mb-3"}`}>
       {leading ? <div className="min-w-0 flex-1">{leading}</div>
         : <h1 className="min-w-0 flex-1 truncate text-[1.375rem] font-semibold tracking-[-0.035em]">{title}</h1>}
-      <div className={`flex shrink-0 items-center text-sm ${leading ? "" : "gap-1 sm:gap-2"}`}>
-        <Link to={`/u/${user?.username}`} aria-label={`Your profile: @${user?.username}`}
-          className={leading ? headerIconButton : "profile-link max-w-28 sm:max-w-none"}>
-          {leading && user ? <Avatar avatarKey={user.avatarKey} username={user.username} size={29} />
-            : <span className="truncate">@{user?.username}</span>}
-        </Link>
+      <div className="flex shrink-0 items-center text-sm">
+        {user && (
+          <Link to={`/u/${user.username}`} aria-label={`Your profile: @${user.username}`} title={`Your profile: @${user.username}`}
+            className={headerIconButton}>
+            <Avatar avatarKey={user.avatarKey} username={user.username} size={29} />
+          </Link>
+        )}
         {showSearch && (
           <Link
             to="/people"

@@ -327,13 +327,14 @@ function AppRoutes() {
     document.title = `${titleForPath(location.pathname)} · InTouch`;
   }, [location.pathname]);
   const showMobileNav = !!user && location.pathname !== "/login" && location.pathname !== "/register";
+  const layout = location.pathname.startsWith("/dms") ? "chat" : location.pathname === "/dashboard" ? "dashboard" : undefined;
   return (
-    <>
+    <div className="app-layout" data-layout={layout}>
     <NewUpdateNotice />
     <OfflineBanner />
-    <CommunityRulesNotice />
     <DeploymentNotice />
-    <div key={location.pathname} className={transitionRef.current.className}
+    <CommunityRulesNotice />
+    <div key={location.pathname} className={`app-route ${transitionRef.current.className}`}
       style={{ "--route-tab-offset": transitionRef.current.offset } as CSSProperties}>
       <Suspense fallback={<RouteSkeleton />}>
         <Routes>
@@ -467,7 +468,7 @@ function AppRoutes() {
     </div>
     {showMobileNav && <MobileNav />}
     {showMobileNav && <DeviceSetupPrompt />}
-    </>
+    </div>
   );
 }
 

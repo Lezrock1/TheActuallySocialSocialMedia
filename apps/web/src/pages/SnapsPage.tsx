@@ -388,7 +388,7 @@ export default function SnapsPage() {
 
 
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 py-4 pb-28 sm:py-8 sm:pb-8">
+    <div className="app-content app-page pb-28 sm:pb-8">
       <PullToRefresh enabled={!viewing} onRefresh={() => Promise.all([
         queryClient.invalidateQueries({ queryKey: ["snaps-inbox"] }),
         queryClient.invalidateQueries({ queryKey: ["snaps-sent"] }),
