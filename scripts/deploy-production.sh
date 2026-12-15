@@ -18,9 +18,16 @@ if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$BRANCH")" ]]; then
   exit 1
 fi
 
-git archive --format=tar HEAD | ssh "$DEPLOY_HOST" "mkdir -p '$DEPLOY_DIR' && tar -xf - -C '$DEPLOY_DIR'"
+printf -v remote_dir '%q' "$DEPLOY_DIR"
+release="$(git rev-parse HEAD)"
+git archive --format=tar HEAD | ssh -T "$DEPLOY_HOST" "mkdir -p -- $remote_dir && tar -xf - -C $remote_dir"
 
-ssh "$DEPLOY_HOST" "bash -s -- '$DEPLOY_DIR' '$(git rev-parse HEAD)'" <<'REMOTE'
+# Docker Compose can consume stdin even when the command it executes does not use it.
+ssh -T "$DEPLOY_HOST" "set -eu
+remote_script=\$(mktemp)
+trap 'rm -f -- \"\$remote_script\"' EXIT
+cat >\"\$remote_script\"
+bash \"\$remote_script\" $remote_dir $release </dev/null" <<'REMOTE'
 set -euo pipefail
 cd "$1"
 export INTOUCH_RELEASE="$2"
