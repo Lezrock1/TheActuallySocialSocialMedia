@@ -26,13 +26,16 @@ export function fetchFriendsFeed(cursor: string | null = null, signal?: AbortSig
   return apiFetch<FeedPage>(`/feed?${params}`, { signal });
 }
 
-export function preloadMainRoutes(): void {
+export function preloadMainRoutes(): (() => void) | undefined {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   if (connection?.saveData) return;
-  const run = () => { for (const path of ["/", "/news", "/snaps", "/dms", "/notifications"]) preloadRoute(path); };
-  const idle = (window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
-  if (idle) idle.call(window, run, { timeout: 4000 });
-  else window.setTimeout(run, 2000);
+  const run = () => { for (const path of ["/", "/snaps", "/dms", "/news", "/notifications"]) preloadRoute(path); };
+  if (typeof window.requestIdleCallback === "function") {
+    const request = window.requestIdleCallback(run, { timeout: 1600 });
+    return () => window.cancelIdleCallback(request);
+  }
+  const timer = window.setTimeout(run, 700);
+  return () => window.clearTimeout(timer);
 }
 
 // Warms what the destination of a tap needs, so the page opens with its content.

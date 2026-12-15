@@ -825,10 +825,127 @@ test("mobile dock keeps its original section colors in both appearances", async 
       await expect(page).toHaveURL(new URL(path, page.url()).href);
       await expect(link).toHaveAttribute("aria-current", "page");
       await expect(link).toHaveCSS("color", section[index]);
-      await expect(dock.locator(".mobile-dock-indicator")).toHaveCSS("background-color", section[index]);
+      const indicator = dock.locator(".mobile-dock-indicator");
+      await expect(indicator).toHaveCSS("color", section[index]);
+      const [spot, tab] = await Promise.all([indicator.boundingBox(), link.boundingBox()]);
+      expect(Math.abs(spot.x + spot.width / 2 - (tab.x + tab.width / 2))).toBeLessThan(1);
     }
     await expect(dock.getByRole("button", { name: "Open camera", exact: true }))
       .toHaveCSS("background-image", /rgb\(206, 58, 203\)/);
+  }
+});
+
+test("primary tabs animate the loaded page in dock order", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    window.__tabOffsets = [];
+    document.addEventListener("animationstart", (event) => {
+      if (event.animationName !== "route-enter-tab") return;
+      window.__tabOffsets.push(getComputedStyle(event.target).getPropertyValue("--route-tab-offset").trim());
+    });
+  });
+  let releaseSnaps;
+  const snapsReady = new Promise((resolve) => { releaseSnaps = resolve; });
+  await page.route(/\/(?:assets\/SnapsPage-[^/]+\.js|src\/pages\/SnapsPage\.tsx)(?:\?|$)/, async (route) => {
+    await snapsReady;
+    await route.continue();
+  });
+  const header = page.locator(".app-page-header");
+  const dock = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+  const tab = (name) => dock.getByRole("link", { name: new RegExp(name) });
+
+  try {
+    await page.goto("/");
+    await expect(header.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
+    const mountedDock = await dock.elementHandle();
+    const initial = await dock.boundingBox();
+    await tab("Snaps").click();
+    await expect(page).toHaveURL(/\/snaps$/);
+    await expect(page.locator(".app-route > [aria-busy='true']")).toBeVisible();
+    expect(await page.evaluate(() => window.__tabOffsets)).toEqual([]);
+    releaseSnaps();
+    await expect(header.getByRole("heading", { name: "Snaps", exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.__tabOffsets)).toEqual(["8px"]);
+
+    await tab("Messages").click();
+    await expect(header.getByRole("heading", { name: "Chats", exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.__tabOffsets)).toEqual(["8px", "8px"]);
+    await tab("Friends").click();
+    await expect(header.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.__tabOffsets)).toEqual(["8px", "8px", "-8px"]);
+    expect(await mountedDock.evaluate((element) => element.isConnected)).toBe(true);
+    expect(await dock.boundingBox()).toEqual(initial);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await tab("Snaps").click();
+    await expect(page.locator(".route-enter-tab")).toHaveCSS("animation-name", "none");
+    await expect(dock.locator(".mobile-dock-indicator")).toHaveCSS("transition-property", "none");
+  } finally {
+    releaseSnaps();
+  }
+});
+
+test("camera uses one transition across the download and permission prompt", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: false });
+    window.__cameraOpenings = 0;
+    document.addEventListener("animationstart", (event) => {
+      if (event.animationName === "camera-reveal") window.__cameraOpenings++;
+    });
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      getUserMedia: () => new Promise((_, reject) => {
+        window.__denyCamera = () => reject(new DOMException("Test permission denied", "NotAllowedError"));
+      }),
+    },
+    });
+  });
+  let releaseCamera;
+  const cameraReady = new Promise((resolve) => { releaseCamera = resolve; });
+  await page.route(/\/(?:assets\/CameraStudio-[^/]+\.js|src\/components\/camera\/CameraStudio\.tsx)(?:\?|$)/, async (route) => {
+    await cameraReady;
+    await route.continue();
+  });
+  const cameraButton = page.getByRole("button", { name: "Open camera", exact: true });
+  const camera = page.getByRole("dialog", { name: "Camera", exact: true });
+  try {
+    await page.goto("/dms");
+    await expect(page.locator(".app-page-header").getByRole("heading", { name: "Chats", exact: true })).toBeVisible();
+    await cameraButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(camera).toBeFocused();
+    const surface = camera.locator(".camera-surface");
+    const mountedSurface = await surface.elementHandle();
+    const preparing = camera.getByRole("status", { name: "Preparing camera" });
+    await expect(preparing).toBeVisible();
+    await expect(camera.getByRole("button", { name: "Close camera" })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.__cameraOpenings)).toBe(1);
+    await expect(surface).toHaveCSS("transform", "none");
+    const loadingArea = await preparing.boundingBox();
+
+    releaseCamera();
+    await expect.poll(() => page.evaluate(() => typeof window.__denyCamera)).toBe("function");
+    await expect(preparing).toBeVisible();
+    expect(await preparing.boundingBox()).toEqual(loadingArea);
+    await page.evaluate(() => window.__denyCamera());
+    await expect(camera.getByRole("heading", { name: "Camera access is off" })).toBeVisible();
+    expect(await mountedSurface.evaluate((element) => element.isConnected)).toBe(true);
+    expect(await page.evaluate(() => window.__cameraOpenings)).toBe(1);
+
+    await page.keyboard.press("Tab");
+    await expect(camera.getByRole("button", { name: "Try again" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(camera).toHaveCount(0);
+    await expect(cameraButton).toBeFocused();
+    await expect(page).toHaveURL(/\/dms$/);
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await cameraButton.click();
+    await expect(surface).toHaveCSS("animation-name", "none");
+    await camera.getByRole("button", { name: "Close camera" }).click();
+    await expect(camera).toHaveCount(0);
+  } finally {
+    releaseCamera();
   }
 });
 

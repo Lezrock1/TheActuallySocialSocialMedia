@@ -237,6 +237,8 @@ function titleForPath(pathname: string): string {
   return "Not Found";
 }
 
+const mainTabOrder = ["/", "/snaps", "/dms"];
+
 function AppRoutes() {
   const location = useLocation();
   useLayoutEffect(() => setQualityRoute(location.pathname), [location.pathname]);
@@ -251,18 +253,23 @@ function AppRoutes() {
     scrollPath.current = location.pathname;
     if (navigationType !== "POP") window.scrollTo({ top: 0, left: 0, behavior: "instant" });
   }, [location.pathname, navigationType]);
-  // Decided once per page so later re-renders never replay the transition.
+  // Keep the transition attached to the destination, even while its chunk is loading.
   const transitionRef = useRef({ path: location.pathname, className: "route-enter", offset: "8px" });
   if (transitionRef.current.path !== location.pathname) {
     const isDetail = /^\/(u|post|tags)\//.test(location.pathname);
+    const from = mainTabOrder.indexOf(transitionRef.current.path);
+    const to = mainTabOrder.indexOf(location.pathname);
     const feedDirection = navigationType === "PUSH" ? location.state?.feedDirection : undefined;
+    const direction = feedDirection === 1 || feedDirection === -1
+      ? feedDirection
+      : from >= 0 && to >= 0 ? Math.sign(to - from) : 0;
     let className = "route-enter";
     if (isDetail && navigationType === "PUSH") className = "route-enter-detail";
-    if (feedDirection === 1 || feedDirection === -1) className = "route-enter-tab";
-    transitionRef.current = { path: location.pathname, className, offset: feedDirection === -1 ? "-8px" : "8px" };
+    if (direction) className = "route-enter-tab";
+    transitionRef.current = { path: location.pathname, className, offset: direction < 0 ? "-8px" : "8px" };
   }
   useEffect(() => {
-    if (user) preloadMainRoutes();
+    if (user) return preloadMainRoutes();
   }, [user?.id]);
   useEffect(() => {
     if (!user || !("serviceWorker" in navigator)) return;
@@ -336,9 +343,10 @@ function AppRoutes() {
     <OfflineBanner />
     <DeploymentNotice />
     <CommunityRulesNotice />
-    <div key={location.pathname} className={`app-route ${transitionRef.current.className}`}
-      style={{ "--route-tab-offset": transitionRef.current.offset } as CSSProperties}>
+    <div key={location.pathname} className="app-route">
       <Suspense fallback={<RouteSkeleton />}>
+        <div className={transitionRef.current.className}
+          style={{ "--route-tab-offset": transitionRef.current.offset } as CSSProperties}>
         <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
@@ -466,6 +474,7 @@ function AppRoutes() {
         />
         <Route path="*" element={<NotFoundPage />} />
         </Routes>
+        </div>
       </Suspense>
     </div>
     </div>

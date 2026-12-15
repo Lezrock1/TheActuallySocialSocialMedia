@@ -1,8 +1,9 @@
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext.js";
+import CameraPreparing from "./CameraPreparing.js";
 
 const loadCamera = () => import("./CameraStudio.js");
 const CameraStudio = lazy(loadCamera);
@@ -23,7 +24,51 @@ export function useCamera(): CameraContextValue {
   return useContext(CameraContext);
 }
 
-// Mounts the camera above every page so the magenta button opens it instantly, without a route change.
+const FOCUSABLE = "a[href], button, input, select, textarea, video[controls], [tabindex]:not([tabindex='-1'])";
+
+function CameraLayer({ children }: { children: ReactNode }) {
+  const layer = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const element = layer.current;
+    const previousFocus = document.activeElement;
+    element?.focus({ preventScroll: true });
+    return () => {
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected &&
+        (document.activeElement === document.body || element?.contains(document.activeElement))) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented) return;
+    const element = event.currentTarget;
+    if (event.key === "Escape") {
+      element.querySelector<HTMLButtonElement>('button[aria-label="Close camera"]:not(:disabled)')?.click();
+      event.preventDefault();
+    } else if (event.key === "Tab") {
+      const controls = [...element.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .filter((control) => !control.matches(":disabled, [tabindex='-1']") &&
+          control.getClientRects().length && getComputedStyle(control).visibility === "visible");
+      const boundary = event.shiftKey ? controls[0] : controls.at(-1);
+      if (event.target === element || event.target === boundary || !boundary) {
+        event.preventDefault();
+        (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+      }
+    }
+  }
+
+  return createPortal(
+    <div ref={layer} className="camera-layer" role="dialog" aria-modal="true" aria-label="Camera"
+      tabIndex={-1} onKeyDown={onKeyDown}>
+      <div className="camera-surface">{children}</div>
+    </div>,
+    document.body,
+  );
+}
+
+// Keep the same surface on screen while the studio loads, waits for permission and shows a preview.
 export function CameraProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const location = useLocation();
@@ -70,19 +115,19 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   return (
     <CameraContext.Provider value={value}>
       {children}
-      {open && user && createPortal(
-        <Suspense fallback={
-          <div className="camera-opening fixed inset-0 z-[60] grid place-items-center bg-black text-white"
-            role="dialog" aria-modal="true" aria-label="Opening camera">
-            <p role="status" className="text-sm text-white/75">Opening camera…</p>
+      {open && user && (
+        <CameraLayer>
+          <Suspense fallback={<>
+            <CameraPreparing />
             <button type="button" onClick={closeCamera} aria-label="Close camera"
-              className="glass-media-control pressable absolute left-4 top-[max(0.75rem,env(safe-area-inset-top))] grid h-11 w-11 place-items-center rounded-full text-xl">
-              <span aria-hidden="true">×</span>
+              className="glass-media-control pressable absolute left-4 top-[max(0.75rem,env(safe-area-inset-top))] grid h-11 w-11 place-items-center rounded-full">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.8" strokeLinecap="round" className="h-[22px] w-[22px]"><path d="M6 6l12 12M18 6 6 18" /></svg>
             </button>
-          </div>
-        }>
-          <CameraStudio initialSnapRecipient={initialSnapRecipient} momentMode={momentMode} onClose={closeCamera} />
-        </Suspense>, document.body
+          </>}>
+            <CameraStudio initialSnapRecipient={initialSnapRecipient} momentMode={momentMode} onClose={closeCamera} />
+          </Suspense>
+        </CameraLayer>
       )}
     </CameraContext.Provider>
   );
