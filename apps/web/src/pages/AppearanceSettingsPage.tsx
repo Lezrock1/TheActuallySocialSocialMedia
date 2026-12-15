@@ -44,7 +44,7 @@ export default function AppearanceSettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-4 sm:py-8">
+    <div className="app-content app-page pb-4 sm:pb-8">
       <PageHeader title="Appearance" />
       <NavBar />
       <section className="mb-4 rounded-2xl border border-gray-200 bg-[linear-gradient(140deg,#f8fafc_0%,#ffffff_50%,#ecfeff_100%)] p-4">

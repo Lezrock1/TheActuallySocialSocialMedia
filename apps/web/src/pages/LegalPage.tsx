@@ -31,7 +31,7 @@ export default function LegalPage({ section }: { section: Section }) {
   const german = navigator.language.startsWith("de");
 
   return (
-    <main className="mx-auto w-full max-w-2xl px-4 pb-24 pt-[max(1.5rem,env(safe-area-inset-top))]">
+    <main className="app-content app-page pb-24">
       <Link to={user ? "/" : "/login"} className="text-sm font-semibold">InTouch</Link>
       <article className={`${card} mt-5 space-y-4 text-sm leading-6`}>
         <h1 className="text-2xl font-semibold tracking-tight">

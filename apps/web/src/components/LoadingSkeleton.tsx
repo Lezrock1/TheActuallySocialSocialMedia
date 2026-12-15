@@ -200,12 +200,12 @@ export function InlineSkeletonText({ width: widthClass = "w-32" }: { width?: str
 
 function HeaderSkeleton({ feed = false }: { feed?: boolean }) {
   return (
-    <div aria-hidden="true" className="mb-2 flex items-center justify-between">
-      <Bone className={feed ? "skeleton-round h-10 w-36" : "h-6 w-32"} />
-      <div className="flex items-center gap-2">
-        <Bone className={feed ? "skeleton-round h-9 w-9" : "skeleton-round h-9 w-24"} />
-        <Bone className="skeleton-round h-9 w-9" />
-        <Bone className="skeleton-round h-9 w-9" />
+    <div aria-hidden="true" className={`app-page-header flex items-center justify-between ${feed ? "mb-2" : "mb-3"}`}>
+      <Bone className={feed ? "skeleton-round h-10 w-32" : "h-6 w-32"} />
+      <div className="flex items-center gap-3">
+        <Bone className="skeleton-round h-8 w-8" />
+        <Bone className="skeleton-round h-7 w-7" />
+        <Bone className="skeleton-round h-7 w-7" />
       </div>
     </div>
   );
@@ -213,10 +213,12 @@ function HeaderSkeleton({ feed = false }: { feed?: boolean }) {
 
 function DesktopNavSkeleton() {
   return (
-    <div aria-hidden="true" className="mx-auto mb-3 hidden h-[41px] items-center gap-6 border-b border-gray-200 pb-2 sm:flex">
-      <Bone className="h-4 w-14" />
-      <Bone className="h-4 w-14" />
-      <Bone className="h-4 w-20" />
+    <div aria-hidden="true" className="desktop-dock mb-3 hidden h-[3.3125rem] items-center gap-3 sm:flex">
+      <Bone className="h-10 w-24 rounded-[0.875rem]" />
+      <Bone className="h-10 w-20 rounded-[0.875rem]" />
+      <Bone className="h-10 w-24 rounded-[0.875rem]" />
+      <Bone className="h-10 w-28 rounded-[0.875rem]" />
+      <Bone className="h-10 w-20 rounded-[0.875rem]" />
     </div>
   );
 }
@@ -253,14 +255,17 @@ function routeBody(pathname: string) {
   }
   if (pathname.startsWith("/dms")) {
     return (
-      <div className="lg:max-w-[380px]">
-        <SearchBarSkeleton />
-        <div className="mb-3 flex gap-2">
-          <Bone className="skeleton-round h-8 w-12" />
-          <Bone className="skeleton-round h-8 w-16" />
-          <Bone className="skeleton-round h-8 w-16" />
+      <div className="chat-columns">
+        <div className="min-w-0">
+          <SearchBarSkeleton />
+          <div className="mb-3 flex gap-2">
+            <Bone className="skeleton-round h-8 w-12" />
+            <Bone className="skeleton-round h-8 w-16" />
+            <Bone className="skeleton-round h-8 w-16" />
+          </div>
+          <ConversationRowsSkeleton rows={6} />
         </div>
-        <ConversationRowsSkeleton rows={6} />
+        <div aria-hidden="true" className="chat-empty hidden min-h-[34rem] lg:block" />
       </div>
     );
   }
@@ -300,9 +305,8 @@ function routeBody(pathname: string) {
 // Shown while the app boots or a page chunk loads; mirrors the shape of the page that is about to appear.
 export function RouteSkeleton() {
   const { pathname } = useLocation();
-  const wide = pathname.startsWith("/dms");
   return (
-    <div aria-busy="true" className={`mx-auto px-4 py-4 sm:py-8 ${wide ? "max-w-7xl" : "max-w-2xl"}`}>
+    <div aria-busy="true" className="app-content app-page pb-4 sm:pb-8">
       <HeaderSkeleton feed={pathname === "/" || pathname === "/news"} />
       <DesktopNavSkeleton />
       {routeBody(pathname)}

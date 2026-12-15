@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import type { ReportSummary } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import PageHeader from "../components/PageHeader.js";
+import NavBar from "../components/NavBar.js";
 import { btnSecondary, card } from "../lib/ui.js";
 
 const outcomes = {
@@ -37,8 +38,9 @@ export default function ReportsPage() {
     queryFn: () => apiFetch<{ allowed: boolean }>("/moderation/access"),
   });
 
-  return <main className="mx-auto w-full max-w-2xl space-y-4 pb-24">
+  return <main className="app-content app-page space-y-4 pb-24">
     <PageHeader title="Reports" showSearch={false} />
+    <NavBar />
     {access.data?.allowed && <Link className={`${btnSecondary} inline-flex`} to="/settings/moderation">Open moderation queue</Link>}
     {cases.isPending && <p role="status" className="text-sm text-gray-500">Loading reports…</p>}
     {cases.isError && <p role="alert" className="text-sm text-red-600">
