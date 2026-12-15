@@ -190,6 +190,7 @@ test("Chats offer compact rows, working filters, pins and responsive split view"
   await row.getByRole("button").first().click();
   await expect(page.getByRole("region", { name: "Conversation", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("previous Moment stays accessible until the next drop without allowing early posts", async ({ page, context }, info) => {
@@ -628,7 +629,7 @@ test("saved dark appearance survives direct message entry and page resume", asyn
     window.dispatchEvent(new Event("pageshow"));
   });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#111318");
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#161b18");
   await page.goto("/snaps");
   await expect(page.getByLabel("Search Snap friends")).toHaveClass(/app-search/);
   await expect(page.getByLabel("All Snap streaks", { exact: true })).toHaveCount(0);

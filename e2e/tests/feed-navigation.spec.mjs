@@ -196,7 +196,7 @@ test("authors see who viewed their story and nobody else can", async ({ page, co
 
 test("browser Back returns to the same place in Friends", async ({ page }, info) => {
   test.skip(info.project.name !== "android", "Mocked cross-origin /feed responses are not applied in the WebKit project");
-  const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
   const now = Date.now();
   const external = (n) => ({ type: "external", id: `external:scroll-${n}`, createdAt: new Date(now - n * 60_000).toISOString(), external: {
     platform: "mastodon", externalId: `scroll-${n}`, authorHandle: `scroll${n}@example.test`, authorName: `Scroll ${n}`, authorAvatarUrl: null,
