@@ -384,7 +384,7 @@ export default function CameraStudio({
 
   if (!file) {
     return (
-      <div role="dialog" aria-modal="true" aria-label="Camera" className="camera-opening fixed inset-0 z-[60] flex flex-col bg-black text-white">
+      <div className="absolute inset-0 flex flex-col">
         <CameraCapture onCaptured={capture} onClose={closeStudio} onPickFile={() => document.getElementById("camera-file-picker")?.click()} />
         {queueInfo && <p role="status" className="pointer-events-none absolute inset-x-4 bottom-32 z-20 mx-auto max-w-sm rounded-2xl bg-black/80 p-3 text-center text-sm text-white">{queueInfo}</p>}
         <input
@@ -403,8 +403,8 @@ export default function CameraStudio({
   }
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={momentMode ? "Share Moment" : "Share from camera"}
-      className={`camera-opening fixed inset-0 z-[60] flex flex-col ${dark ? "bg-[#0b0b0e] text-white" : "bg-[#f7f7f8] text-gray-900"}`}>
+    <div role="region" aria-label={momentMode ? "Share Moment" : "Share from camera"}
+      className={`absolute inset-0 flex flex-col ${dark ? "bg-[#0b0b0e] text-white" : "bg-[#f7f7f8] text-gray-900"}`}>
       <header className="glass-surface flex min-h-14 items-center justify-between rounded-b-2xl px-4 pt-[env(safe-area-inset-top)]">
         <button type="button" onClick={() => setFile(null)} disabled={sending} className={`flex h-10 w-10 items-center justify-center rounded-full text-xl disabled:opacity-40 ${dark ? "text-white/75 hover:bg-white/10" : "text-gray-600 hover:bg-gray-100"}`} aria-label="Retake">
           ‹

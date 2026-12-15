@@ -596,14 +596,22 @@ html[data-theme="dark"] :is(.mobile-dock-surface, .dock-link, .app-page)[data-se
 .mobile-dock-indicator {
   position: absolute;
   top: -1px;
-  width: 1.15rem;
+  left: 0;
+  width: 20%;
   height: 2px;
-  border-radius: 999px;
-  background-color: var(--section-color, var(--glass-accent-text));
-  left: var(--dock-offset, 10%);
-  transform: translateX(-50%);
-  transition: left var(--motion-panel) var(--ease-arrive), opacity var(--motion-quick), background-color var(--motion-quick);
+  display: grid;
+  place-items: center;
+  color: var(--section-color, var(--glass-accent-text));
+  transform: translateX(calc(var(--dock-index, 0) * 100%));
+  transition: transform var(--motion-panel) var(--ease-arrive), opacity var(--motion-quick), color var(--motion-quick);
   pointer-events: none;
+}
+.mobile-dock-indicator::before {
+  content: "";
+  width: 1.15rem;
+  height: 100%;
+  border-radius: 999px;
+  background-color: currentColor;
 }
 .mobile-dock-indicator[data-visible="false"] { opacity: 0; }
 .dock-link, .dock-camera {
@@ -713,12 +721,25 @@ html[data-theme="dark"] :is(.mobile-dock-surface, .dock-link, .app-page)[data-se
   transition: opacity var(--motion-quick) var(--ease-arrive);
 }
 
-.camera-opening {
-  animation: camera-opening 190ms var(--ease-arrive) backwards;
+.camera-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  overscroll-behavior: none;
+  outline: none;
 }
-@keyframes camera-opening {
-  from { opacity: 0.84; }
-  to { opacity: 1; }
+.camera-surface {
+  position: relative;
+  height: 100%;
+  background: #000;
+  color: #fff;
+  transform-origin: center bottom;
+  animation: camera-reveal 260ms var(--ease-arrive) backwards;
+}
+@keyframes camera-reveal {
+  from { opacity: 0.55; transform: translateY(14px) scale(0.99); }
+  to { opacity: 1; transform: none; }
 }
 
 .app-search {
@@ -1073,9 +1094,15 @@ a {
 }
 
 .route-enter-tab { animation: route-enter-tab var(--motion-panel) var(--ease-arrive) backwards; }
+.route-enter-tab :is(.page-header-enter, .snap-row-enter) { animation: none; }
 @keyframes route-enter-tab {
-  from { opacity: 0.88; transform: translateX(var(--route-tab-offset, 8px)); }
+  from { opacity: 0.92; transform: translateX(var(--route-tab-offset, 8px)); }
   to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-enter-tab, .camera-surface { animation: none; }
+  .mobile-dock-indicator { transition: none; }
 }
 
 .menu-enter {

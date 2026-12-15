@@ -76,9 +76,9 @@ jobs:
       - name: Critical browser flows (WebKit and Chromium)
         working-directory: e2e
         run: ./node_modules/.bin/playwright test tests/critical-flows.spec.mjs
-      - name: Responsive page layout (WebKit and Chromium)
+      - name: Responsive page layout and transitions (WebKit and Chromium)
         working-directory: e2e
-        run: ./node_modules/.bin/playwright test tests/feed-navigation.spec.mjs --grep "primary navigation and page edges align|mobile dock keeps its original section colors"
+        run: ./node_modules/.bin/playwright test tests/feed-navigation.spec.mjs --grep "primary navigation and page edges align|mobile dock keeps its original section colors|primary tabs animate|camera uses one transition"
       - name: Storage diagnostics
         if: failure()
         run: docker logs --tail 60 intouch-ci-storage 2>/dev/null || true

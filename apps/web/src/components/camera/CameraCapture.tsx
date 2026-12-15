@@ -9,6 +9,7 @@ import {
 } from "../../lib/video.js";
 import { formatDuration } from "../../lib/useAudioRecorder.js";
 import { requestUserMedia } from "../../lib/mediaPermissions.js";
+import CameraPreparing from "./CameraPreparing.js";
 
 type CameraFailure = "denied" | "unavailable" | "unsupported" | "error";
 type FacingMode = "environment" | "user";
@@ -685,11 +686,6 @@ export default function CameraCapture({
           <button type="button" aria-label="Swap dual camera views" title="Swap camera views" disabled={!ready}
             onClick={flipCamera} className="absolute bottom-[16%] right-[4%] z-20 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" />
         </>}
-        {!ready && !failure && (
-          <div role="status" aria-label="Preparing camera" className="absolute inset-0 flex items-center justify-center">
-            <span aria-hidden="true" className="h-8 w-8 animate-spin rounded-full border-2 border-white/70 border-t-transparent" />
-          </div>
-        )}
         {failure && <FailurePanel failure={failure} onRetry={() => setNonce((value) => value + 1)} onPickFile={onPickFile} />}
 
         {focusPoint && (
@@ -838,6 +834,7 @@ export default function CameraCapture({
           </button>
         </div>
       </footer>
+      {!ready && !failure && <CameraPreparing />}
     </div>
   );
 }

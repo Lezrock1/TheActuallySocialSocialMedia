@@ -107,7 +107,7 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
     <div className={mobile ? "mobile-dock-surface" : mode === "rail" ? "desktop-rail-tabs" : "desktop-dock-tabs"}
       data-section={activeTab !== -1 ? items[activeTab]?.icon : undefined}>
       {mobile && <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
-        style={{ "--dock-offset": `${(Math.max(activeTab, 0) + 0.5) * 20}%` } as CSSProperties} />}
+        style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />}
       {items.map((item, index) => item ? (
         <Link key={item.path} to={item.path}
           state={item.path === "/" ? { preserveFeedPosition: true } : undefined}
@@ -121,7 +121,8 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
         </Link>
       ) : (
         <button key="camera" type="button" onClick={camera.open} onPointerDown={camera.prepare} onFocus={camera.prepare}
-          aria-label="Open camera" className="dock-camera pressable">
+          onPointerEnter={(event) => { if (event.pointerType === "mouse") camera.prepare(); }}
+          aria-label="Open camera" aria-haspopup="dialog" className="dock-camera pressable">
           <CameraIcon />
           {!mobile && <span>Camera</span>}
         </button>
