@@ -792,44 +792,63 @@ test("hashtag links open exact, case-insensitive results and preserve private/ci
   }
 });
 
-test("the rules notice and primary navigation align on laptop and mobile layouts", async ({ page }) => {
+test("primary navigation and page edges align across laptop and phone layouts", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const webOrigin = process.env.E2E_WEB ?? "http://localhost:5173";
   await page.route(`${API}/auth/community-rules`, (route) => route.fulfill({
     headers: { "access-control-allow-origin": webOrigin, "access-control-allow-credentials": "true" },
     json: { required: true, version: "2026-12-15" },
   }));
-  await page.setViewportSize({ width: 1366, height: 900 });
-  const notice = page.getByRole("complementary", { name: "Community rules", exact: true });
+  const widths = [1366, 900, 390, 320];
+  const columns = new Map();
   const header = page.locator(".app-page-header");
+  const notice = page.getByRole("complementary", { name: "Community rules", exact: true });
   const navigation = page.getByRole("navigation", { name: "Primary navigation", exact: true });
 
-  async function checkLayout(title, navigationMode) {
-    await expect(header.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  async function checkLayout(title, width) {
+    await page.setViewportSize({ width, height: width < 640 ? 680 : 850 });
+    await expect(header.getByRole("heading", { name: title, exact: true, level: 1 })).toBeVisible();
     await expect(notice).toBeVisible();
     await expect(navigation).toHaveCount(1);
     await expect(navigation.getByRole("button", { name: "Open camera", exact: true })).toBeVisible();
-    await expect.poll(async () => {
-      const [base, rules, nav] = await Promise.all([header.boundingBox(), notice.boundingBox(), navigation.boundingBox()]);
-      if (!base || !rules || !nav) return false;
-      const sameColumn = (box) => Math.abs(box.x - base.x) < 1 && Math.abs(box.width - base.width) < 1;
-      const navPosition = navigationMode === "rail" ? nav.x + nav.width <= base.x
-        : navigationMode === "inline" ? sameColumn(nav) : nav.y > base.y;
-      return sameColumn(rules) && navPosition;
-    }).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width);
-    const bounds = await header.boundingBox();
-    return { left: Math.round(bounds.x), width: Math.round(bounds.width) };
+    const [content, rules, nav] = await Promise.all([header.boundingBox(), notice.boundingBox(), navigation.boundingBox()]);
+    const sameColumn = (first, second) => Math.abs(first.x - second.x) < 1 && Math.abs(first.width - second.width) < 1;
+    expect(sameColumn(content, rules), `${title} at ${width}px aligns with rules`).toBe(true);
+    expect(width >= 1152 ? nav.x + nav.width <= content.x : width >= 640 ? sameColumn(content, nav) : nav.y > content.y).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (columns.has(width)) expect(sameColumn(content, columns.get(width)), `${title} at ${width}px aligns with Friends`).toBe(true);
+    else columns.set(width, content);
   }
 
   await page.goto("/");
-  const feedColumn = await checkLayout("Friends", "rail");
-  await page.getByRole("navigation", { name: "Feed views" }).getByRole("link", { name: "News", exact: true }).click();
-  expect(await checkLayout("News", "rail")).toEqual(feedColumn);
-  await navigation.getByRole("link", { name: /Messages/ }).click();
-  expect(await checkLayout("Chats", "rail")).toEqual(feedColumn);
-  await page.setViewportSize({ width: 900, height: 800 });
-  expect((await checkLayout("Chats", "inline")).width).toBe(feedColumn.width);
-  await page.setViewportSize({ width: 390, height: 800 });
-  await checkLayout("Chats", "mobile");
+  for (const width of widths) await checkLayout("Friends", width);
+  const routes = [
+    ["/news", "News"], ["/dms", "Chats"], ["/snaps", "Snaps"],
+    ["/notifications", "Notifications"], ["/u/leo", "Profile"], ["/people", "Find people"],
+    ["/circles", "Circles"], ["/invitations", "Invite friends"],
+    ["/settings/account", "Account"], ["/settings/appearance", "Appearance"],
+    ["/settings/notifications", "Notifications"], ["/settings/security", "Security"],
+    ["/settings/ai", "AI Tools"], ["/settings/reports", "Reports"],
+    ["/settings/moderation", "Moderation"], ["/community", "Community rules"], ["/dashboard", "InTouch in numbers"],
+  ];
+  for (const [path, title] of routes) {
+    await page.goto(path);
+    for (const width of widths) await checkLayout(title, width);
+  }
+
+  await page.goto("/settings/appearance");
+  const settings = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(settings.getByRole("link", { name: "Appearance" })).toHaveAttribute("aria-current", "page");
+  await settings.getByRole("link", { name: "Account", exact: true }).click();
+  await expect(header.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
+  await expect(settings.getByRole("link", { name: "Account", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.goto("/u/leo");
+  const filters = page.getByRole("group", { name: "Show on this profile" });
+  const profileColumn = await header.boundingBox();
+  for (const option of await filters.getByRole("button").all()) {
+    const box = await option.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.x).toBeGreaterThanOrEqual(profileColumn.x);
+    expect(box.x + box.width).toBeLessThanOrEqual(profileColumn.x + profileColumn.width + 0.1);
+  }
 });

@@ -2,6 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import type { PublicUsageMetrics, UsageMetricCounts } from "@app/shared";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../lib/api.js";
+import { useAuth } from "../auth/AuthContext.js";
+import NavBar from "../components/NavBar.js";
+import PageHeader from "../components/PageHeader.js";
 
 const ACTIVITY_ROWS: Array<{ key: keyof UsageMetricCounts; label: string }> = [
   { key: "users", label: "New users" },
@@ -35,6 +38,7 @@ function formatTimestamp(value: string): string {
 }
 
 export default function UsageDashboardPage() {
+  const { user } = useAuth();
   const { data, isPending, isError, refetch } = useQuery({
     queryKey: ["public-usage-metrics"],
     queryFn: fetchUsageMetrics,
@@ -42,19 +46,21 @@ export default function UsageDashboardPage() {
   });
 
   return (
-    <main className="app-content app-page min-h-screen pb-6 sm:pb-10">
-      <header className="mb-8 flex items-center justify-between gap-4 border-b border-gray-200 pb-4">
+    <main className="app-content app-page">
+      {user ? <>
+        <PageHeader title="InTouch in numbers" />
+        <NavBar />
+      </> : <header className="mb-5 flex items-center justify-between gap-4 border-b border-gray-200 pb-4">
         <Link to="/" className="flex items-center gap-2 text-sm font-bold text-gray-900 transition-colors hover:text-emerald-700">
           <img src="/icon-192.png?v=4" alt="" aria-hidden="true" width={32} height={32} className="h-8 w-8 rounded-lg" />
           InTouch
         </Link>
         <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-emerald-800">Public dashboard</span>
-      </header>
+      </header>}
 
-      <section aria-labelledby="dashboard-title" className="mb-6">
-        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-emerald-700">Community activity</p>
+      <section aria-label="Community activity" className="mb-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <h1 id="dashboard-title" className="text-3xl font-bold leading-tight tracking-normal text-gray-950 sm:text-4xl">InTouch in numbers</h1>
+          {!user && <h1 className="page-title">InTouch in numbers</h1>}
           {data && <p className="text-xs text-gray-500">Updated {formatTimestamp(data.asOf)}</p>}
         </div>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-600">
@@ -68,7 +74,7 @@ export default function UsageDashboardPage() {
         </p>
       )}
 
-      <section aria-label="Activity totals" className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-[0_2px_12px_rgba(15,23,42,0.05)]">
+      <section aria-label="Activity totals" className="activity-list">
         <div className="grid grid-cols-[minmax(0,1fr)_repeat(3,minmax(0,64px))] items-end gap-2 border-b border-gray-200 bg-gray-50 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_repeat(3,120px)] sm:px-6">
           <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-500">Activity</span>
           <span className="text-right text-[10px] font-semibold leading-4 text-gray-600">Last<br className="sm:hidden" /> 24 hours</span>

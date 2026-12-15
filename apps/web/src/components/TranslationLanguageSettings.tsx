@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { TRANSLATION_LANGUAGES } from "@app/shared";
 import type { TranslationLanguage } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
-import { card, input } from "../lib/ui.js";
+import { input } from "../lib/ui.js";
 
 interface UserPreferences {
   translationLanguage: TranslationLanguage;
@@ -46,7 +46,7 @@ export default function TranslationLanguageSettings() {
   }
 
   return (
-    <section className={`${card} mb-4`}>
+    <section className="settings-section">
       <h2 className="text-base font-semibold text-gray-900">Post translation</h2>
       <label className="mt-3 flex flex-col gap-1.5 text-sm font-medium text-gray-800">
         Translate posts to

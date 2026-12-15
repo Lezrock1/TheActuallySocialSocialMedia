@@ -4,6 +4,8 @@ import { useAuth } from "../auth/AuthContext.js";
 import { apiFetch } from "../lib/api.js";
 import { btnPrimary, card } from "../lib/ui.js";
 import LegalLinks from "../components/LegalLinks.js";
+import NavBar from "../components/NavBar.js";
+import PageHeader from "../components/PageHeader.js";
 
 interface LegalDetails {
   operator: {
@@ -29,14 +31,16 @@ export default function LegalPage({ section }: { section: Section }) {
   const lookup = useQuery({ queryKey: ["legal-details"], queryFn: () => apiFetch<LegalDetails>("/legal") });
   const operator = lookup.data?.operator;
   const german = navigator.language.startsWith("de");
+  const title = german && section === "privacy" ? "Datenschutz" : german && section === "imprint" ? "Impressum und Kontakt" : titles[section];
 
   return (
-    <main className="app-content app-page pb-24">
-      <Link to={user ? "/" : "/login"} className="text-sm font-semibold">InTouch</Link>
-      <article className={`${card} mt-5 space-y-4 text-sm leading-6`}>
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {german && section === "privacy" ? "Datenschutz" : german && section === "imprint" ? "Impressum und Kontakt" : titles[section]}
-        </h1>
+    <main className="app-content app-page">
+      {user ? <>
+        <PageHeader title={title} />
+        <NavBar />
+      </> : <Link to="/login" className="mb-4 inline-flex min-h-11 items-center text-sm font-semibold">InTouch</Link>}
+      <article className={`${card} space-y-4 break-words text-sm leading-6`}>
+        {!user && <h1 className="page-title">{title}</h1>}
         {section === "privacy" && german && (
           <>
             {operator && <p>Verantwortlich ist {operator.name}, {operator.address}. Für Datenschutzanfragen erreichst du uns unter <a className="underline" href={`mailto:${operator.privacyEmail}`}>{operator.privacyEmail}</a>.</p>}

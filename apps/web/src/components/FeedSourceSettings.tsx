@@ -40,7 +40,7 @@ export default function FeedSourceSettings({ inSheet = false, onChanged }: { inS
     },
   });
   return (
-    <section aria-labelledby={inSheet ? undefined : "feed-sources-heading"} className={inSheet ? "divide-y divide-gray-100 border-t border-gray-200" : "mb-4 border-y border-gray-200 py-3"}>
+    <section aria-labelledby={inSheet ? undefined : "feed-sources-heading"} className={inSheet ? "divide-y divide-gray-100 border-t border-gray-200" : "settings-section"}>
       {!inSheet && <h2 id="feed-sources-heading" className="mb-2 text-sm font-semibold text-gray-900">Friends sources</h2>}
       <div className="flex min-h-11 items-center justify-between text-sm text-gray-700">
         <span>InTouch</span><span className="text-xs font-medium text-emerald-700">Always on</span>

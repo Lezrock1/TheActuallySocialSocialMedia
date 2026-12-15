@@ -16,7 +16,7 @@ import type {
   PageBackgroundPreference,
   PageSurface,
 } from "../lib/pageBackground.js";
-import { btnSecondary, card } from "../lib/ui.js";
+import { btnSecondary } from "../lib/ui.js";
 
 const pageLabels: Record<PageSurface, string> = {
   feed: "Friends and News",
@@ -144,7 +144,7 @@ export default function BackgroundSettings() {
     : PAGE_SURFACES.map((id) => ({ id, label: pageLabels[id] }));
 
   return (
-    <section className={`${card} mb-4`}>
+    <section className="settings-section">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="text-base font-semibold text-gray-900">Page backgrounds</h2>

@@ -348,18 +348,18 @@ test("Alerts unread toggle keeps read and completed states distinct", async ({ p
 test("Snap friends support unread and streak filters, search and direct chat", async ({ page, context }, info) => {
   const mia = await database.user.findUniqueOrThrow({ where: { username: "mia" } });
   const imageKey = await upload(context);
-  const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
   const friend = { id: mia.id, username: mia.username, displayName: mia.displayName, avatarKey: mia.avatarKey, createdAt: mia.createdAt.toISOString() };
   await page.route(/\/snaps\/inbox$/, (route) => route.fulfill({ headers, json: { snaps: [{ id: "list-snap", sender: friend, imageKey, text: null, isEncrypted: false, createdAt: new Date().toISOString(), viewedAt: null }], recentlyViewed: [] } }));
   await page.route(/\/snaps\/streaks$/, (route) => route.fulfill({ headers, json: { streaks: [{ friend, currentStreak: 4, bestStreak: 6, waitingForYou: true, waitingForThem: false, lastExchangeAt: new Date().toISOString() }] } }));
+  await page.addInitScript(() => localStorage.setItem("intouch:theme", "light"));
   await page.goto("/snaps");
   const list = page.getByRole("region", { name: "Received Snaps" });
   await expect(list.getByRole("heading", { name: "Friends", exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("Search Snap friends")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.getByLabel("Search Snap friends")).toHaveCSS("background-color", "rgb(253, 252, 248)");
   await page.getByRole("tab", { name: /New Snaps/ }).click();
-  await expect(page.getByRole("tab", { name: /New Snaps/ })).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(page.getByRole("tab", { name: /New Snaps/ })).toHaveCSS("border-bottom-color", "rgb(255, 252, 0)");
-  await expect(page.getByRole("tab", { name: /New Snaps/ })).toHaveCSS("color", "rgb(17, 24, 39)");
+  await expect(page.getByRole("tab", { name: /New Snaps/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "All", exact: true })).toHaveAttribute("aria-selected", "false");
   await expect(list.getByRole("button", { name: /New Snap/ })).toHaveCount(1);
   await page.getByLabel("Search Snap friends").fill("not-a-friend");
   await expect(list.getByText("No matching friends.", { exact: true })).toBeVisible();
@@ -597,18 +597,21 @@ test("mobile list preferences persist and chat ordering lives in Settings", asyn
   await expect(page.getByRole("button", { name: "Unread first", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("intouch:unread-first"))).toBe("1");
   const messages = page.locator('nav[aria-label="Primary navigation"]:visible').getByRole("link", { name: /Messages/ });
-  await expect(messages).toHaveClass(/messages-nav-active/);
+  await expect(messages).toHaveAttribute("aria-current", "page");
   await page.goto("/snaps");
   for (const theme of ["light", "dark"]) {
-    await page.evaluate(async (theme) => (await import("/src/lib/theme.ts")).applyTheme(theme), theme);
-    await expect(page.getByRole("tab", { name: "All", exact: true })).toHaveCSS("color", theme === "light" ? "rgb(17, 24, 39)" : "rgb(236, 238, 243)");
+    await page.evaluate((theme) => localStorage.setItem("intouch:theme", theme), theme);
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const accent = theme === "light" ? "rgb(40, 93, 70)" : "rgb(178, 216, 190)";
+    await expect(page.getByRole("tab", { name: "All", exact: true })).toHaveCSS("color", accent);
     const snapLink = page.locator('nav[aria-label="Primary navigation"]:visible').getByRole("link", { name: /Snaps/ });
-    const accent = theme === "light" ? "rgb(143, 107, 0)" : "rgb(255, 225, 77)";
+    await expect(snapLink).toHaveAttribute("aria-current", "page");
     await expect(snapLink).toHaveCSS("color", accent);
     await expect(snapLink.locator("svg")).toHaveCSS("color", accent);
     const search = page.getByLabel("Search Snap friends");
     await search.focus();
-    await expect(search).toHaveCSS("outline-color", theme === "light" ? "rgb(184, 138, 0)" : "rgb(255, 225, 77)");
+    await expect(search).toHaveCSS("outline-color", theme === "light" ? "rgb(48, 103, 81)" : "rgb(157, 202, 177)");
     await page.screenshot({ path: `screenshots/${info.project.name}/snaps-contrast-${theme}.png`, animations: "disabled" });
   }
 });

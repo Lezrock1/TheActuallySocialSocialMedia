@@ -1,6 +1,4 @@
-import NavBar from "../components/NavBar.js";
-import PageHeader from "../components/PageHeader.js";
-import { card } from "../lib/ui.js";
+import SettingsPage from "../components/SettingsPage.js";
 
 const bestPracticeItems = [
   "Use the updated app to send encrypted direct messages, group messages and Snaps.",
@@ -30,14 +28,12 @@ const missingItems = [
 
 export default function SecuritySettingsPage() {
   return (
-    <div className="app-content app-page pb-4 sm:pb-8">
-      <PageHeader title="Security" />
-      <NavBar />
-      <p className="mb-4 text-sm leading-5 text-gray-500">
+    <SettingsPage title="Security">
+      <p className="text-sm leading-5 text-gray-500">
         Quick overview of how to communicate as safely as possible in InTouch, and where current limits still exist.
       </p>
 
-      <section className={`${card} mb-4`}>
+      <section className="settings-section">
         <h2 className="text-base font-semibold text-gray-900">How to communicate with maximum safety</h2>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-gray-700">
           {bestPracticeItems.map((item) => (
@@ -46,7 +42,7 @@ export default function SecuritySettingsPage() {
         </ul>
       </section>
 
-      <section className={`${card} mb-4`}>
+      <section className="settings-section">
         <h2 className="text-base font-semibold text-gray-900">What is currently protected</h2>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-gray-700">
           {protectedNowItems.map((item) => (
@@ -55,7 +51,7 @@ export default function SecuritySettingsPage() {
         </ul>
       </section>
 
-      <section className={card}>
+      <section className="settings-section">
         <h2 className="text-base font-semibold text-gray-900">What is not available yet (or only partially)</h2>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-6 text-gray-700">
           {missingItems.map((item) => (
@@ -63,6 +59,6 @@ export default function SecuritySettingsPage() {
           ))}
         </ul>
       </section>
-    </div>
+    </SettingsPage>
   );
 }

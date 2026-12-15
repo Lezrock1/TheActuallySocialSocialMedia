@@ -5,7 +5,7 @@ export default function RefreshAppearanceSettings() {
   const [appearance, updateAppearance] = useRefreshAppearance();
 
   return (
-    <section aria-labelledby="refresh-appearance-heading" className="mb-4 border-y border-gray-200 py-3">
+    <section aria-labelledby="refresh-appearance-heading" className="settings-section">
       <div className="mb-3">
         <h2 id="refresh-appearance-heading" className="text-sm font-semibold text-gray-900">Refresh indicator</h2>
         <p className="mt-1 text-xs leading-5 text-gray-500">Choose a bird or the classic arrows, then pick its color. Saved on this device.</p>

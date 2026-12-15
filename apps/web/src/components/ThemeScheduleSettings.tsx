@@ -35,7 +35,7 @@ export default function ThemeScheduleSettings() {
       update({ latitude: coords.latitude, longitude: coords.longitude }); setLocating(false);
     }, () => { setError("Location access is unavailable. Enter coordinates instead."); setLocating(false); }, { timeout: 10000, maximumAge: 3600000 });
   }
-  return <section aria-labelledby="time-appearance-heading" className="mb-4 border-y border-gray-200 py-3">
+  return <section aria-labelledby="time-appearance-heading" className="settings-section">
     <h2 id="time-appearance-heading" className="mb-3 text-sm font-semibold text-gray-900">Time and automatic appearance</h2>
     <label className="block text-xs font-medium text-gray-600">Time zone
       <select aria-label="Time zone" value={schedule.timeZone} className={`${input} mt-1 w-full`} disabled={zoneSave.isPending}

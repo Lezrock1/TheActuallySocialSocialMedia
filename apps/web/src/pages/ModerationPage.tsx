@@ -1,11 +1,10 @@
+import SettingsPage from "../components/SettingsPage.js";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ModerationCase } from "@app/shared";
 import { ApiError, apiFetch } from "../lib/api.js";
 import { btnSecondary, card, input } from "../lib/ui.js";
 import AppDialog from "../components/AppDialog.js";
-import PageHeader from "../components/PageHeader.js";
-import NavBar from "../components/NavBar.js";
 
 type Decision = "dismissed" | "removed" | "warned";
 const actions: Record<Decision, string> = {
@@ -49,9 +48,7 @@ export default function ModerationPage() {
     setActive({ report, decision });
   }
 
-  return <main className="app-content app-page space-y-4 pb-24">
-    <PageHeader title="Moderation" showSearch={false} />
-    <NavBar />
+  return <SettingsPage title="Moderation">
     {saved && <p role="status" className="text-sm text-green-700">Decision saved.</p>}
     {queue.isPending && <p role="status" className="text-sm text-gray-500">Loading reports…</p>}
     {queue.isError && <p role="alert" className="text-sm text-red-600">
@@ -93,5 +90,5 @@ export default function ModerationPage() {
       {validationError && <p role="alert" className="mt-2 text-sm text-red-600">Enter a reason for the decision.</p>}
       {review.isError && <p role="alert" className="mt-2 text-sm text-red-600">{review.error.message}</p>}
     </AppDialog>}
-  </main>;
+  </SettingsPage>;
 }

@@ -13,7 +13,6 @@ import PostCard from "../components/PostCard.js";
 import ExternalPostCard from "../components/ExternalPostCard.js";
 import FilterChips from "../components/FilterChips.js";
 import type { FilterChip } from "../components/FilterChips.js";
-import { PLATFORM_CHIP } from "../lib/platforms.js";
 import Avatar from "../components/Avatar.js";
 import InvitationBadge from "../components/InvitationBadge.js";
 import ReportButton from "../components/ReportButton.js";
@@ -38,9 +37,9 @@ type ProfileFilter = "all" | "intouch" | "bluesky" | "mastodon" | "youtube";
 const PROFILE_FILTERS: FilterChip<ProfileFilter>[] = [
   { value: "all", label: "All" },
   { value: "intouch", label: "InTouch posts" },
-  { value: "bluesky", label: "Bluesky reposts", activeClass: PLATFORM_CHIP.bluesky.active, inactiveClass: PLATFORM_CHIP.bluesky.inactive },
-  { value: "mastodon", label: "Mastodon reposts", activeClass: PLATFORM_CHIP.mastodon.active, inactiveClass: PLATFORM_CHIP.mastodon.inactive },
-  { value: "youtube", label: "YouTube reposts", activeClass: PLATFORM_CHIP.youtube.active, inactiveClass: PLATFORM_CHIP.youtube.inactive },
+  { value: "bluesky", label: "Bluesky reposts" },
+  { value: "mastodon", label: "Mastodon reposts" },
+  { value: "youtube", label: "YouTube reposts" },
 ];
 
 async function fetchUserTimeline(
@@ -271,7 +270,7 @@ export default function ProfilePage() {
   const profile = profileQuery.data;
 
   return (
-    <div className="app-content app-page pb-4 sm:pb-8">
+    <main className="app-content app-page">
       <PullToRefresh onRefresh={async () => { setReloadKey((key) => key + 1); await profileQuery.refetch(); }} />
       <PageHeader title="Profile" />
       <NavBar />
@@ -310,7 +309,7 @@ export default function ProfilePage() {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-xl">
-                  <h1 className="truncate font-semibold leading-tight">@{profile.username}</h1>
+                  <h2 className="min-w-0 font-semibold leading-tight [overflow-wrap:anywhere]">@{profile.username}</h2>
                   {profile.joinedByInvitation && <InvitationBadge />}
                 </div>
                 {profile.displayName && <p className="mt-0.5 truncate text-sm font-medium text-gray-600">{profile.displayName}</p>}
@@ -388,7 +387,7 @@ export default function ProfilePage() {
             )}
           </div>
 
-          <details className="music-disclosure group mb-6">
+          <details className="music-disclosure group mb-4">
             <summary>
               <span className="music-disclosure-icon"><MusicIcon /></span>
               <span className="flex-1 text-[15px] font-semibold">Music</span>
@@ -447,7 +446,7 @@ export default function ProfilePage() {
             ) : null)}
             {items.length === 0 && !postsLoaded && <CardListSkeleton rows={2} />}
             {items.length === 0 && postsLoaded && (
-              <EmptyState icon="📝">
+              <EmptyState>
                 {filter === "all" ? "Nothing here yet." : filter === "intouch" ? "No posts yet." : "No reposts yet."}
               </EmptyState>
             )}
@@ -586,6 +585,6 @@ export default function ProfilePage() {
       />
 
 
-    </div>
+    </main>
   );
 }

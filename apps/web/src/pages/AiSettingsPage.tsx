@@ -1,11 +1,10 @@
+import SettingsPage from "../components/SettingsPage.js";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AiProviderConfigPublic, AiProviderType } from "@app/shared";
 import { AI_PROVIDER_TYPES } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
-import NavBar from "../components/NavBar.js";
-import PageHeader from "../components/PageHeader.js";
 import { SettingsSkeleton } from "../components/LoadingSkeleton.js";
 import { card, input, btnPrimary, btnSecondary, btnDanger } from "../lib/ui.js";
 
@@ -95,13 +94,11 @@ export default function AiSettingsPage() {
   }
 
   return (
-    <div className="app-content app-page pb-4 sm:pb-8">
-      <PageHeader title="AI Tools" />
-      <NavBar />
+    <SettingsPage title="AI Tools">
       <p className="mb-3 text-sm text-gray-600">
         Your default provider answers AI requests. InTouch AI (shared key from the server) is your default when it is available; otherwise OpenRouter Free is. You can add your own provider or API key below. Personal keys are encrypted at rest on this server.
       </p>
-      <p className="mb-4 text-xs text-gray-500">
+      <p className="text-sm leading-5 text-gray-500">
         Post content and prompts are sent to the provider you select. The server admin can provide a shared key, or you can enter your own here.
       </p>
 
@@ -199,7 +196,7 @@ export default function AiSettingsPage() {
         )}
       </div>
 
-      <form onSubmit={(e) => void onCreate(e)} className={`${card} flex flex-col gap-2`}>
+      <form onSubmit={(e) => void onCreate(e)} className="settings-section flex flex-col gap-2">
         <input
           value={label}
           onChange={(e) => setLabel(e.target.value)}
@@ -251,6 +248,6 @@ export default function AiSettingsPage() {
           Add provider
         </button>
       </form>
-    </div>
+    </SettingsPage>
   );
 }

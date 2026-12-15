@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../lib/api.js";
-import { btnPrimary, card } from "../lib/ui.js";
+import { btnPrimary } from "../lib/ui.js";
 import {
   disablePush,
   enablePush,
@@ -123,7 +123,7 @@ export default function PushNotificationSettings() {
     status === "install-required" || status === "permission-denied" || status === "not-configured";
 
   return (
-    <section aria-labelledby="push-settings-title" className={`${card} mb-4 p-3 sm:p-4`}>
+    <section aria-labelledby="push-settings-title" className="settings-section">
       <div className="flex items-start gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
