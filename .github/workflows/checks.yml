@@ -78,7 +78,7 @@ jobs:
         run: ./node_modules/.bin/playwright test tests/critical-flows.spec.mjs
       - name: Responsive page layout (WebKit and Chromium)
         working-directory: e2e
-        run: ./node_modules/.bin/playwright test tests/feed-navigation.spec.mjs --grep "primary navigation and page edges align"
+        run: ./node_modules/.bin/playwright test tests/feed-navigation.spec.mjs --grep "primary navigation and page edges align|mobile dock keeps its original section colors"
       - name: Storage diagnostics
         if: failure()
         run: docker logs --tail 60 intouch-ci-storage 2>/dev/null || true

@@ -308,12 +308,12 @@ export default function ProfilePage() {
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 text-xl">
-                  <h2 className="min-w-0 font-semibold leading-tight [overflow-wrap:anywhere]">@{profile.username}</h2>
+                {profile.displayName && <p className="profile-display-name min-w-0 [overflow-wrap:anywhere]">{profile.displayName}</p>}
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <h2 className={`min-w-0 leading-tight [overflow-wrap:anywhere] ${profile.displayName ? "text-sm font-medium text-gray-600" : "profile-display-name"}`}>@{profile.username}</h2>
                   {profile.joinedByInvitation && <InvitationBadge />}
                 </div>
-                {profile.displayName && <p className="mt-0.5 truncate text-sm font-medium text-gray-600">{profile.displayName}</p>}
-                {profile.bio && <p className="mt-1.5 break-words text-sm leading-5 text-gray-700">{profile.bio}</p>}
+                {profile.bio && <p className="profile-bio mt-1.5 break-words text-sm leading-5">{profile.bio}</p>}
               </div>
             </div>
 

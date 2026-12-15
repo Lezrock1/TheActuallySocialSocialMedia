@@ -113,8 +113,8 @@ export function StoriesRowSkeleton() {
   return (
     <div aria-hidden="true" className="friends-story-rail flex overflow-hidden">
       {Array.from({ length: 6 }, (_, index) => (
-        <div key={index} className="flex w-14 shrink-0 flex-col items-center gap-1">
-          <Bone className="skeleton-round h-14 w-14" />
+        <div key={index} className="flex shrink-0 flex-col items-center gap-1">
+          <Bone className="friends-story-tile" />
           <Bone className="h-[1.03125rem] w-10" />
         </div>
       ))}

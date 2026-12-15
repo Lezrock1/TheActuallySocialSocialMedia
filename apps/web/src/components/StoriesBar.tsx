@@ -185,12 +185,12 @@ function StoryImage({ imageKey, alt, onReady }: { imageKey: string; alt: string;
   );
 }
 
-function StoryRingThumbnail({ imageKey, username }: { imageKey: string; username: string }) {
+function StoryThumbnail({ imageKey, username }: { imageKey: string; username: string }) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   return (
-    <span className="relative block h-12 w-12 overflow-hidden rounded-full bg-gray-100">
+    <span className="friends-story-thumb relative block bg-gray-100">
       {!loaded && (
         <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center bg-gray-100 text-sm font-semibold text-gray-400">
           {username.slice(0, 1).toUpperCase()}
@@ -204,7 +204,7 @@ function StoryRingThumbnail({ imageKey, username }: { imageKey: string; username
           loading="lazy"
           decoding="async"
           onError={() => setPreviewFailed(true)}
-          className={`absolute inset-0 h-full w-full scale-110 rounded-full object-cover blur-sm transition-opacity duration-300 ${loaded ? "opacity-0" : "opacity-100"}`}
+          className={`absolute inset-0 h-full w-full scale-110 object-cover blur-sm transition-opacity duration-300 ${loaded ? "opacity-0" : "opacity-100"}`}
         />
       )}
       {!failed && (
@@ -717,16 +717,16 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
           aria-label="Create a story"
           className="pressable flex shrink-0 flex-col items-center gap-1"
         >
-          <span className="friends-story-create flex h-14 w-14 items-center justify-center rounded-full">
+          <span className="friends-story-tile friends-story-create">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="h-6 w-6">
               <path d="M12 5v14M5 12h14" />
             </svg>
           </span>
-          <span className="text-[11px] font-medium text-gray-600">Add story</span>
+          <span className="friends-story-name font-medium text-gray-600">Add story</span>
         </button>
         {storiesLoading && [0, 1, 2, 3].map((index) => (
           <span key={index} aria-hidden="true" className="flex shrink-0 flex-col items-center gap-1">
-            <span className="skeleton skeleton-round block h-14 w-14" />
+            <span className="friends-story-tile skeleton" />
             <span className="skeleton block h-2.5 w-10" />
           </span>
         ))}
@@ -739,26 +739,26 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
             className="relative flex shrink-0 flex-col items-center gap-1"
           >
             {myMoment ? (
-              <span className="friends-moment-ring rounded-full">
-                <span className="block overflow-hidden rounded-full">
+              <span className="friends-story-tile">
+                <span className="friends-story-thumb block">
                   <DecodedImage
                     key={myMoment.imageKey}
                     src={myMoment.mediaType === "video" ? mediaPosterUrl(myMoment.imageKey) : mediaUrl(myMoment.imageKey)}
                     alt=""
-                    className="h-12 w-12 rounded-full"
+                    className="h-full w-full"
                     imageClassName="object-cover"
                   />
                 </span>
               </span>
             ) : (
-              <span className={`flex h-14 w-14 items-center justify-center rounded-full border ${momentStarted ? "border-cyan-300 bg-cyan-50 text-cyan-700" : "border-gray-200 text-gray-500"}`}>
+              <span className={`friends-story-tile friends-story-create ${momentStarted ? "text-[color:var(--glass-accent-text)]" : "text-gray-500"}`}>
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="12" cy="12" r="8.5" />
                   <path d="M12 7.5V12l3 2" />
                 </svg>
               </span>
             )}
-            <span className={`max-w-[68px] truncate text-[11px] font-medium ${momentStarted || myMoment ? "text-cyan-700" : "text-gray-500"}`}>Moment</span>
+            <span className={`friends-story-name truncate font-medium ${momentStarted || myMoment ? "text-[color:var(--glass-accent-text)]" : "text-gray-500"}`}>Moment</span>
             {!myMoment && momentFeed?.locked && momentFeed.friendPostCount > 0 && (
               <span className="absolute -right-1 top-0 rounded-full bg-cyan-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {momentFeed.friendPostCount}
@@ -766,22 +766,23 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
             )}
           </button>
         )}
-        {groups.map((group) => (
-          <button
-            key={group.author.id}
-            aria-label={`Stories from @${group.author.username}${group.stories.some((story) => !isSeen(story)) ? " · Unseen stories" : " · All seen"}`}
-            data-unseen-count={group.stories.filter((story) => !isSeen(story)).length}
-            onClick={() => openStoryGroup(group)}
-            className="pressable flex shrink-0 flex-col items-center gap-1"
-          >
-            <span data-unseen={group.stories.some((story) => !isSeen(story))} className="friends-story-ring rounded-full">
-              <span className="block overflow-hidden rounded-full">
-                <StoryRingThumbnail key={group.stories[0].imageKey} imageKey={group.stories[0].imageKey} username={group.author.username} />
+        {groups.map((group) => {
+          const unseenCount = group.stories.filter((story) => !isSeen(story)).length;
+          return (
+            <button
+              key={group.author.id}
+              aria-label={`Stories from @${group.author.username}${unseenCount ? " · Unseen stories" : " · All seen"}`}
+              data-unseen-count={unseenCount}
+              onClick={() => openStoryGroup(group)}
+              className="pressable flex shrink-0 flex-col items-center gap-1"
+            >
+              <span data-unseen={unseenCount > 0} className="friends-story-tile">
+                <StoryThumbnail key={group.stories[0].imageKey} imageKey={group.stories[0].imageKey} username={group.author.username} />
               </span>
-            </span>
-            <span className="max-w-[60px] truncate text-[11px] text-gray-600">@{group.author.username}</span>
-          </button>
-        ))}
+              <span className="friends-story-name truncate font-medium text-gray-600">{group.author.displayName || group.author.username}</span>
+            </button>
+          );
+        })}
         <LiveRoomsBar compact />
         <RadioRoomsBar compact />
         <ExternalStoryChips showShorts={showShorts} />

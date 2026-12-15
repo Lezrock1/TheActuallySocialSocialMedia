@@ -28,10 +28,10 @@ export default function ExternalStoryChips({ showShorts = true }: { showShorts?:
             rel="noopener noreferrer"
             aria-label={item.live ? `${item.authorName} is live on Twitch: ${item.title}` : `${item.authorName} on YouTube: ${item.title}`}
             title={item.title}
-            className="flex w-16 shrink-0 flex-col items-center gap-1"
+            className="pressable flex shrink-0 flex-col items-center gap-1"
           >
-            <span className={`rounded-full p-0.5 ${item.live ? "bg-gradient-to-br from-purple-500 to-fuchsia-500" : "bg-gradient-to-br from-red-500 to-rose-400"}`}>
-              <span className="block h-[52px] w-[52px] overflow-hidden rounded-full bg-gray-100">
+            <span className="friends-story-tile">
+              <span className="friends-story-thumb block">
                 {image ? (
                   <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />
                 ) : (
@@ -40,10 +40,9 @@ export default function ExternalStoryChips({ showShorts = true }: { showShorts?:
                   </span>
                 )}
               </span>
+              <span className="story-source-tag">{item.live ? "Live" : "Short"}</span>
             </span>
-            <span className={`text-[10px] font-semibold ${item.live ? "text-purple-600" : "text-red-600"}`}>
-              {item.live ? "LIVE" : "Short"}
-            </span>
+            <span className="friends-story-name truncate font-medium">{item.authorName}</span>
           </a>
         );
       })}

@@ -152,8 +152,31 @@ function PostCard({
     <ReportButton type="post" id={post.id} iconOnly={compact} className={compact ? "feed-card-action pressable shrink-0" : "pressable min-h-9 rounded-full px-3 text-xs font-medium text-gray-500 hover:bg-gray-100"} />
   );
 
+  const caption = post.text && (
+    <div className={compact ? "feed-caption" : undefined}>
+      <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}><LinkedMentions text={post.text} /></p>
+      {canTranslate && (!compact || translationError || (translation && translationVisible)) && (
+        <div className="mt-2">
+          {!compact && translationToggle}
+          {translationError && (
+            <p role="alert" className="mt-1 text-xs text-red-600">
+              {translationError} <Link to="/settings/ai" className="font-medium underline">AI Tools</Link>
+            </p>
+          )}
+          {translation && translationVisible && (
+            <div className="mt-2 border-l-2 border-[color:var(--surface-border)] pl-3">
+              <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">{languageLabel}</p>
+              <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}>{translation}</p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <article className={compact ? "feed-entry" : `${card} ${seen ? "opacity-60" : ""}`}>
+    <article className={compact ? "feed-entry" : `${card} ${seen ? "opacity-60" : ""}`}
+      data-post-format={compact && !post.imageKey && !post.pollId ? "text" : undefined}>
       <div className={compact ? "feed-entry-header gap-2" : "mb-2 flex items-center justify-between"}>
         <div className="flex min-w-0 items-center gap-2">
           <Avatar avatarKey={post.author.avatarKey} username={post.author.username} size={compact ? 40 : undefined} />
@@ -189,23 +212,7 @@ function PostCard({
           </button>
         ) : !compact && report}
       </div>
-      {post.text && <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}><LinkedMentions text={post.text} /></p>}
-      {canTranslate && (!compact || translationError || (translation && translationVisible)) && (
-        <div className="mt-2">
-          {!compact && translationToggle}
-          {translationError && (
-            <p role="alert" className="mt-1 text-xs text-red-600">
-              {translationError} <Link to="/settings/ai" className="font-medium underline">AI Tools</Link>
-            </p>
-          )}
-          {translation && translationVisible && (
-            <div className="mt-2 border-l-2 border-blue-300 pl-3">
-              <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">{languageLabel}</p>
-              <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}>{translation}</p>
-            </div>
-          )}
-        </div>
-      )}
+      {(!compact || !post.imageKey) && caption}
       {post.pollId && <PollCard pollId={post.pollId} />}
       {post.imageKey && post.mediaType === "video" ? (
         <PostVideo key={`${post.id}:${post.imageKey}`} mediaKey={post.imageKey} priority={mediaPriority} framed={compact} />
@@ -214,16 +221,15 @@ function PostCard({
           <ProgressiveImage mediaKey={post.imageKey} className="rounded-lg" priority={mediaPriority} framed={compact} />
         </button>
       )}
+      {compact && post.imageKey && caption}
       {photoOpen && post.imageKey && <ImageLightbox mediaKey={post.imageKey} onClose={() => setPhotoOpen(false)} />}
       <AiChatPanel
         postId={post.id}
         compact={compact}
-        leading={compact ? (
-          <div className="flex items-center gap-0.5">
-            <FeedPostComments {...commentProps} />
-            {translationToggle}
-          </div>
-        ) : publishedAt}
+        leading={compact ? <div className="flex items-center gap-0.5">
+          <FeedPostComments {...commentProps} />
+          {translationToggle}
+        </div> : publishedAt}
         actions={
           <>
             <button

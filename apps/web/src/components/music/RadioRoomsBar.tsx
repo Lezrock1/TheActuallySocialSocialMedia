@@ -252,12 +252,12 @@ export default function RadioRoomsBar({ compact = false }: { compact?: boolean }
       {compact ? (
         <>
           {visibleRooms.map((room) => (
-            <button key={room.radioId} type="button" onClick={() => void joinRadio(room)} disabled={!!activeRadio} aria-label={`Join radio: ${room.title}`} title={room.title} className="flex shrink-0 flex-col items-center gap-1">
-              <span className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-emerald-400 bg-emerald-50 text-emerald-800">
+            <button key={room.radioId} type="button" onClick={() => void joinRadio(room)} disabled={!!activeRadio} aria-label={`Join radio: ${room.title}`} title={room.title} className="pressable flex shrink-0 flex-col items-center gap-1">
+              <span className="friends-story-tile friends-story-create">
                 <span aria-hidden="true" className="text-xl">♫</span>
-                <span className="absolute -bottom-1 rounded-full bg-emerald-700 px-1.5 text-[9px] font-bold uppercase leading-4 text-white ring-2 ring-white">Radio</span>
+                <span className="story-source-tag">Radio</span>
               </span>
-              <span className="max-w-[62px] truncate text-[11px] font-semibold text-emerald-800">@{room.mix.owner.username}</span>
+              <span className="friends-story-name truncate font-medium">{room.mix.owner.displayName || room.mix.owner.username}</span>
             </button>
           ))}
           {activeRadio && renderRadioStage()}

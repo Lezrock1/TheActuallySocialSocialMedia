@@ -195,7 +195,7 @@ export default function NotificationsPage() {
   }
 
   return (
-    <div className="app-content app-page">
+    <div data-section="alerts" className="app-content app-page">
       <PullToRefresh onRefresh={() => Promise.all([
         queryClient.invalidateQueries({ queryKey: ["notifications", "list"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications", "unread-count"] }),

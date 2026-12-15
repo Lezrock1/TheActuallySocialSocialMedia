@@ -136,17 +136,15 @@ export default function LiveRoomsBar({ compact = false }: { compact?: boolean })
               disabled={alreadyInRoom || !!call.activeCall || !!call.incomingCall}
               aria-label={`${alreadyInRoom ? "Already in" : "Join"} live room with @${host?.username ?? "friend"}`}
               title={room.title}
-              className="flex shrink-0 flex-col items-center gap-1 transition-transform active:scale-95 disabled:cursor-default"
+              className="pressable flex shrink-0 flex-col items-center gap-1 disabled:cursor-default"
             >
-              <span className="live-ring relative block rounded-full bg-gradient-to-br from-red-500 via-[#FF5A5F] to-orange-400 p-0.5">
-                <span className="block overflow-hidden rounded-full">
-                  <Avatar avatarKey={host?.avatarKey ?? null} username={host?.username ?? "room"} size={52} />
+              <span className="friends-story-tile">
+                <span className="friends-story-thumb grid place-items-center">
+                  <Avatar avatarKey={host?.avatarKey ?? null} username={host?.username ?? "room"} size={46} />
                 </span>
-                <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-[#FF5A5F] px-1.5 text-[9px] font-bold uppercase leading-4 tracking-wider text-white ring-2 ring-white">
-                  Live
-                </span>
+                <span className="story-source-tag">Live</span>
               </span>
-              <span className="max-w-[60px] truncate text-[11px] font-semibold text-red-600">@{host?.username ?? "friend"}</span>
+              <span className="friends-story-name truncate font-medium">{host?.displayName || host?.username || "Live room"}</span>
             </button>
           );
         })}
