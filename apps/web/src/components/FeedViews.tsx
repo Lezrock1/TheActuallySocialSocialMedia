@@ -1,21 +1,18 @@
 import { useRef } from "react";
-import type { CSSProperties, TouchEvent } from "react";
+import type { TouchEvent } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { preloadRoute } from "../lib/prefetch.js";
 
 export default function FeedViews({ onLeaveFriends }: { onLeaveFriends?: () => void }) {
-  const { pathname } = useLocation();
   return (
-    <nav aria-label="Feed views" className="feed-view-switch feed-view-switch-header"
-      style={{ "--feed-view-index": pathname === "/news" ? 1 : 0 } as CSSProperties}>
-      <span className="feed-view-indicator" aria-hidden="true" />
+    <nav aria-label="Feed views" className="feed-view-switch">
       <NavLink to="/" end className="feed-view-link pressable" state={{ preserveFeedPosition: true, feedDirection: -1 }}
         onFocus={() => preloadRoute("/")} onPointerDown={() => preloadRoute("/")}>
-        {({ isActive }) => isActive ? <h1>Friends</h1> : <span>Friends</span>}
+        {({ isActive }) => isActive ? <h1 className="page-title">Friends</h1> : <span>Friends</span>}
       </NavLink>
       <NavLink to="/news" end className="feed-view-link pressable" state={{ feedDirection: 1 }}
         onFocus={() => preloadRoute("/news")} onPointerDown={() => preloadRoute("/news")} onClick={onLeaveFriends}>
-        {({ isActive }) => isActive ? <h1>News</h1> : <span>News</span>}
+        {({ isActive }) => isActive ? <h1 className="page-title">News</h1> : <span>News</span>}
       </NavLink>
     </nav>
   );

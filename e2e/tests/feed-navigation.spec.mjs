@@ -11,9 +11,9 @@ test.beforeEach(async ({ context }, info) => {
 });
 
 for (const theme of ["light", "dark"]) {
-  test(`${theme} feed contains long clickable external links, rainbow invites and borderless story previews`, async ({ page, context }, info) => {
+  test(`${theme} feed contains long clickable external links, an invites shortcut and borderless story previews`, async ({ page, context }, info) => {
     await page.addInitScript((value) => localStorage.setItem("intouch:theme", value), theme);
-    const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+    const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
     const image = await readFile(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url));
     await page.route(/\/media\/story-thumb/, (route) => route.fulfill({ contentType: "image/png", body: image }));
     const url = `https://example.test/@404mediaco/1175083025053424006?source=${"long-link-".repeat(35)}`;
@@ -56,9 +56,7 @@ for (const theme of ["light", "dark"]) {
     await story.evaluate((element) => { element.parentElement.scrollLeft = 0; });
     await page.getByRole("button", { name: "Open settings menu", exact: true }).click();
     const invite = page.getByRole("menuitem", { name: "Invites", exact: true });
-    const gradient = invite.locator("span");
-    await expect(gradient).toHaveCSS("background-image", /linear-gradient/);
-    await expect(gradient).toHaveCSS("background-clip", "text");
+    await expect(invite).toHaveAttribute("href", "/invitations");
     await page.screenshot({ path: `screenshots/${info.project.name}/feed-overflow-menu-${theme}.png`, animations: "disabled" });
     await page.getByRole("button", { name: "Open settings menu", exact: true }).click();
     const popupPromise = page.waitForEvent("popup");
@@ -198,7 +196,7 @@ test("authors see who viewed their story and nobody else can", async ({ page, co
 
 test("browser Back returns to the same place in Friends", async ({ page }, info) => {
   test.skip(info.project.name !== "android", "Mocked cross-origin /feed responses are not applied in the WebKit project");
-  const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
   const now = Date.now();
   const external = (n) => ({ type: "external", id: `external:scroll-${n}`, createdAt: new Date(now - n * 60_000).toISOString(), external: {
     platform: "mastodon", externalId: `scroll-${n}`, authorHandle: `scroll${n}@example.test`, authorName: `Scroll ${n}`, authorAvatarUrl: null,
@@ -805,28 +803,31 @@ test("the rules notice and primary navigation align on laptop and mobile layouts
   const header = page.locator(".app-page-header");
   const navigation = page.getByRole("navigation", { name: "Primary navigation", exact: true });
 
-  async function checkLayout(title, desktop) {
+  async function checkLayout(title, navigationMode) {
     await expect(header.getByRole("heading", { name: title, exact: true })).toBeVisible();
     await expect(notice).toBeVisible();
+    await expect(navigation).toHaveCount(1);
     await expect(navigation.getByRole("button", { name: "Open camera", exact: true })).toBeVisible();
     await expect.poll(async () => {
       const [base, rules, nav] = await Promise.all([header.boundingBox(), notice.boundingBox(), navigation.boundingBox()]);
       if (!base || !rules || !nav) return false;
       const sameColumn = (box) => Math.abs(box.x - base.x) < 1 && Math.abs(box.width - base.width) < 1;
-      return sameColumn(rules) && (!desktop || sameColumn(nav));
+      const navPosition = navigationMode === "rail" ? nav.x + nav.width <= base.x
+        : navigationMode === "inline" ? sameColumn(nav) : nav.y > base.y;
+      return sameColumn(rules) && navPosition;
     }).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize().width);
     return Math.round((await header.boundingBox()).width);
   }
 
   await page.goto("/");
-  const feedWidth = await checkLayout("Friends", true);
+  const feedWidth = await checkLayout("Friends", "rail");
   await page.getByRole("navigation", { name: "Feed views" }).getByRole("link", { name: "News", exact: true }).click();
-  expect(await checkLayout("News", true)).toBe(feedWidth);
+  expect(await checkLayout("News", "rail")).toBe(feedWidth);
   await navigation.getByRole("link", { name: /Messages/ }).click();
-  expect(await checkLayout("Chats", true)).toBeGreaterThan(feedWidth);
+  expect(await checkLayout("Chats", "rail")).toBeGreaterThan(feedWidth);
   await page.setViewportSize({ width: 900, height: 800 });
-  expect(await checkLayout("Chats", true)).toBe(feedWidth);
+  expect(await checkLayout("Chats", "inline")).toBe(feedWidth);
   await page.setViewportSize({ width: 390, height: 800 });
-  await checkLayout("Chats", false);
+  await checkLayout("Chats", "mobile");
 });

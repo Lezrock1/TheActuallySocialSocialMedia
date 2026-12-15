@@ -3,7 +3,8 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { useAuth, ApiError } from "../auth/AuthContext.js";
-import { card, input, btnPrimary } from "../lib/ui.js";
+import { input, btnPrimary } from "../lib/ui.js";
+import AuthFrame from "../components/AuthFrame.js";
 
 export default function LoginPage() {
   const { login, bootError } = useAuth();
@@ -42,23 +43,23 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
-      <div className={`${card} w-full max-w-sm`}>
-        <h1 className="mb-6 text-xl font-semibold">Log in</h1>
-        {bootError && (
-          <p role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-            Server connection issue detected. You can still try signing in, or retry shortly.
-          </p>
-        )}
-        {accountDeletionState?.accountDeleted && (
-          <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
-            <p>Your account and its server data have been deleted.</p>
-            {accountDeletionState.localCleanupWarning && (
-              <p className="mt-1 text-xs">This browser could not remove its local encryption key. Clear this site’s data in your browser settings to remove it.</p>
-            )}
-          </div>
-        )}
-        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+    <AuthFrame title="Log in">
+      {bootError && (
+        <p role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          Server connection issue detected. You can still try signing in, or retry shortly.
+        </p>
+      )}
+      {accountDeletionState?.accountDeleted && (
+        <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+          <p>Your account and its server data have been deleted.</p>
+          {accountDeletionState.localCleanupWarning && (
+            <p className="mt-1 text-xs">This browser could not remove its local encryption key. Clear this site’s data in your browser settings to remove it.</p>
+          )}
+        </div>
+      )}
+      <form onSubmit={onSubmit} noValidate className="auth-form">
+        <label className="auth-field">
+          <span>Email or username</span>
           <input
             type="text"
             name="identifier"
@@ -66,36 +67,37 @@ export default function LoginPage() {
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            placeholder="Email or username"
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
             className={input}
           />
+        </label>
+        <label className="auth-field">
+          <span>Password</span>
           <input
             type="password"
             name="password"
             autoComplete="current-password"
-            placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className={input}
           />
-          <Link to="/reset-password" className="-mt-1 self-end text-xs font-medium text-gray-600 hover:underline">
-            Forgot password?
-          </Link>
-          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-          <button type="submit" disabled={submitting} className={`${btnPrimary} disabled:opacity-60`}>
-            {submitting ? "Logging in…" : "Log in"}
-          </button>
-        </form>
-        <p className="mt-4 text-sm text-gray-500">
-          Don't have an account?{" "}
-          <Link to="/register" className="font-medium text-black hover:underline">
-            Sign up
-          </Link>
-        </p>
-        <LegalLinks />
-      </div>
-    </div>
+        </label>
+        <Link to="/reset-password" className="-mt-1 justify-self-end text-xs font-medium text-gray-600 hover:underline">
+          Forgot password?
+        </Link>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        <button type="submit" disabled={submitting} className={`${btnPrimary} disabled:opacity-60`}>
+          {submitting ? "Logging in…" : "Log in"}
+        </button>
+      </form>
+      <p className="mt-4 text-sm text-gray-500">
+        Don't have an account?{" "}
+        <Link to="/register" className="font-semibold text-[color:var(--glass-accent-text)] hover:underline">
+          Sign up
+        </Link>
+      </p>
+      <LegalLinks />
+    </AuthFrame>
   );
 }

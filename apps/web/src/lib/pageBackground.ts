@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { mediaUrl } from "./upload.js";
-import { readTheme } from "./theme.js";
+import { readTheme, THEME_BACKGROUND } from "./theme.js";
 
 export const PAGE_SURFACES = ["feed", "snaps", "messages", "alerts", "profile", "people", "settings", "other"] as const;
 export type PageSurface = (typeof PAGE_SURFACES)[number];
@@ -18,7 +18,7 @@ const MODE_STORAGE_KEY = "intouch:page-background-mode";
 const CHANGE_EVENT = "intouch:page-background-change";
 const THEME_CHANGE_EVENT = "intouch:theme-change";
 export const DEFAULT_BACKGROUND: PageBackgroundPreference = {
-  color: "#f7f7f8",
+  color: THEME_BACKGROUND.light,
   imageKey: null,
 };
 
@@ -122,7 +122,7 @@ function clampColorForTone(color: string, tone: Tone): string {
 
 function resolveBackground(preference: PageBackgroundPreference): { preference: PageBackgroundPreference; tone: Tone } {
   const tone = readTheme();
-  const color = tone === "dark" && preference.color === DEFAULT_BACKGROUND.color ? "#111318" : clampColorForTone(preference.color, tone);
+  const color = preference.color === DEFAULT_BACKGROUND.color ? THEME_BACKGROUND[tone] : clampColorForTone(preference.color, tone);
   return { preference: { ...preference, color }, tone };
 }
 
@@ -132,7 +132,7 @@ function mixColor(color: string, base: string, amount: number): string {
 }
 
 function backgroundStyle(preference: PageBackgroundPreference, imageOverlayOpacity: number, tone: Tone): CSSProperties {
-  const overlay = tone === "dark" ? "17, 19, 24" : "247, 247, 248";
+  const overlay = hexToRgb(THEME_BACKGROUND[tone]).join(", ");
   return {
     backgroundColor: preference.color,
     backgroundImage: preference.imageKey
@@ -147,7 +147,8 @@ export function usePageBackground(surface: PageSurface): void {
   useEffect(() => {
     const body = document.body;
     const root = document.documentElement;
-    const paletteKeys = ["--page-background", "--surface", "--surface-muted", "--surface-strong", "--surface-border", "--secondary-text"];
+    const surfaceKeys = ["--surface", "--surface-muted", "--surface-strong", "--surface-border"];
+    const paletteKeys = ["--page-background", ...surfaceKeys];
     const previousPalette = paletteKeys.map((key) => [key, root.style.getPropertyValue(key)] as const);
     const previous = {
       backgroundColor: body.style.backgroundColor,
@@ -156,16 +157,28 @@ export function usePageBackground(surface: PageSurface): void {
       backgroundPosition: body.style.backgroundPosition,
       backgroundAttachment: body.style.backgroundAttachment,
     };
+    function restorePalette() {
+      for (const [key, value] of previousPalette) {
+        if (value) root.style.setProperty(key, value);
+        else root.style.removeProperty(key);
+      }
+    }
     const apply = () => {
       const key = readBackgroundMode() === "shared" ? "all" : surface;
-      const resolved = resolveBackground(readPageBackground(key));
-      const dark = resolved.tone === "dark";
+      const saved = readPageBackground(key);
+      restorePalette();
+      if (saved.color === DEFAULT_BACKGROUND.color && !saved.imageKey) {
+        Object.assign(body.style, previous);
+        return;
+      }
+
+      const resolved = resolveBackground(saved);
+      const palette = getComputedStyle(root);
+      const colors = surfaceKeys.map((token) => [token, palette.getPropertyValue(token).trim()] as const);
       root.style.setProperty("--page-background", resolved.preference.color);
-      root.style.setProperty("--surface", mixColor(resolved.preference.color, dark ? "#191c23" : "#ffffff", 0.08));
-      root.style.setProperty("--surface-muted", mixColor(resolved.preference.color, dark ? "#222630" : "#f3f4f6", 0.08));
-      root.style.setProperty("--surface-strong", mixColor(resolved.preference.color, dark ? "#2d323d" : "#e5e7eb", 0.08));
-      root.style.setProperty("--surface-border", mixColor(resolved.preference.color, dark ? "#48505e" : "#cbd0d8", 0.08));
-      root.style.setProperty("--secondary-text", dark ? "#bdc4d0" : "#4b5563");
+      for (const [token, base] of colors) {
+        root.style.setProperty(token, mixColor(resolved.preference.color, base, 0.08));
+      }
       Object.assign(body.style, backgroundStyle(resolved.preference, 0.78, resolved.tone));
       body.style.backgroundSize = "cover";
       body.style.backgroundPosition = "center";
@@ -180,10 +193,7 @@ export function usePageBackground(surface: PageSurface): void {
       window.removeEventListener(THEME_CHANGE_EVENT, apply);
       window.removeEventListener("storage", apply);
       Object.assign(body.style, previous);
-      for (const [key, value] of previousPalette) {
-        if (value) root.style.setProperty(key, value);
-        else root.style.removeProperty(key);
-      }
+      restorePalette();
     };
   }, [surface]);
 }

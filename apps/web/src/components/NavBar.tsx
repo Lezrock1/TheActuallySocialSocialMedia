@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api.js";
 import { warmTab } from "../lib/prefetch.js";
 import { getSocket } from "../lib/socket.js";
+import BrandMark from "./BrandMark.js";
 import CameraIcon from "./CameraIcon.js";
 import { useCamera } from "./camera/CameraProvider.js";
 
@@ -84,7 +85,8 @@ function useNavCounts() {
   return { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount };
 }
 
-function NavigationTabs({ mobile = false }: { mobile?: boolean }) {
+function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rail" }) {
+  const mobile = mode === "mobile";
   const { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount } = useNavCounts();
   const camera = useCamera();
   const tab = useTabProps();
@@ -102,9 +104,9 @@ function NavigationTabs({ mobile = false }: { mobile?: boolean }) {
   ] as const;
 
   return (
-    <div className={mobile ? "mobile-dock-surface glass-surface" : "desktop-dock-tabs"}>
+    <div className={mobile ? "mobile-dock-surface" : mode === "rail" ? "desktop-rail-tabs" : "desktop-dock-tabs"}>
       {mobile && <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
-        style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />}
+        style={{ "--dock-offset": `${(Math.max(activeTab, 0) + 0.5) * 20}%` } as CSSProperties} />}
       {items.map((item, index) => item ? (
         <NavLink key={item.path} to={item.path} end={item.path === "/"}
           state={item.path === "/" ? { preserveFeedPosition: true } : undefined}
@@ -130,6 +132,18 @@ export default function NavBar() {
   return (
     <nav aria-label="Primary navigation" className="desktop-dock mb-3 hidden sm:block">
       <NavigationTabs />
+    </nav>
+  );
+}
+
+export function DesktopNav() {
+  const tab = useTabProps();
+  return (
+    <nav aria-label="Primary navigation" className="desktop-rail">
+      <NavLink to="/" end state={{ preserveFeedPosition: true }} className="desktop-brand pressable" {...tab("/")}>
+        <BrandMark />
+      </NavLink>
+      <NavigationTabs mode="rail" />
     </nav>
   );
 }
@@ -161,7 +175,7 @@ export function MobileNav() {
         aria-label="Primary navigation"
         className={`mobile-dock ${keyboardOpen ? "hidden" : ""} sm:hidden`}
       >
-        <NavigationTabs mobile />
+        <NavigationTabs mode="mobile" />
       </nav>, document.body
   );
 }

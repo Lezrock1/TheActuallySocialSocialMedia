@@ -1743,7 +1743,7 @@ export default function DMsPage() {
                     </span>
                     <span className="mt-0.5 flex min-w-0 items-center gap-2">
                       {typingByConversation[c.id]?.length ? (
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 text-green-600">typing<TypingDots /></span>
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 chat-unread-text">typing<TypingDots /></span>
                       ) : (<>
                       {c.lastMessage?.isEncrypted && (
                         <span aria-hidden="true" className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-gray-200 text-gray-500">
@@ -1758,13 +1758,13 @@ export default function DMsPage() {
                   </span>
                   <span className="flex w-14 shrink-0 flex-col items-end gap-1.5 self-center">
                     {c.lastMessage && (
-                      <time dateTime={c.lastMessage.createdAt} className={`text-[11px] ${c.unreadCount > 0 ? "font-semibold text-green-600" : "text-gray-400"}`}>{formatActivityTime(c.lastMessage.createdAt)}</time>
+                      <time dateTime={c.lastMessage.createdAt} className={`text-[11px] ${c.unreadCount > 0 ? "font-semibold chat-unread-text" : "text-gray-400"}`}>{formatActivityTime(c.lastMessage.createdAt)}</time>
                     )}
                     {c.unreadCount > 0 ? (
                         <span
                           key={c.unreadCount}
                           aria-label={`${c.unreadCount} unread messages`}
-                          className="chat-badge-pop inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-green-600 px-1.5 text-[11px] font-bold text-white"
+                          className="chat-unread-badge chat-badge-pop inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-bold"
                         >
                           {c.unreadCount > 99 ? "99+" : c.unreadCount}
                         </span>
@@ -1817,7 +1817,7 @@ export default function DMsPage() {
             style={{ bottom: keyboardOffset }}
             aria-label="Conversation"
           >
-            <div className="chat-conversation-header glass-surface chat-glass-chrome shrink-0">
+            <div className="chat-conversation-header shrink-0">
               <div className="mx-auto flex w-full max-w-2xl items-center gap-1.5 px-1.5 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] lg:max-w-none lg:gap-2.5 lg:px-4 lg:pt-3">
                 <button
                   type="button"
@@ -2291,7 +2291,7 @@ export default function DMsPage() {
               </div>
             )}
             <div
-              className="glass-surface chat-glass-chrome shrink-0 rounded-t-2xl px-2 pt-2"
+              className="chat-composer shrink-0 px-2 pt-1.5"
               style={{ paddingBottom: keyboardOffset > 0 ? "0.5rem" : "max(0.5rem, env(safe-area-inset-bottom))" }}
             >
               <div className="mx-auto w-full max-w-2xl lg:max-w-none lg:px-2">
@@ -2303,13 +2303,13 @@ export default function DMsPage() {
                   <button type="button" onClick={() => setReplyTarget(null)} className="rounded-full px-2 py-0.5 text-emerald-800 hover:bg-emerald-100">Cancel</button>
                 </div>
               )}
-              <div className="mb-2 flex gap-1.5 overflow-x-auto pb-0.5 text-xs">
+              <div className="mb-0.5 flex overflow-x-auto text-xs">
                 {["On my way", "Seen", "Call you in 5", "😂"].map((chip) => (
                   <button
                     key={chip}
                     type="button"
                     onClick={() => setMessageText((current) => current ? `${current} ${chip}` : chip)}
-                    className="pressable min-h-8 shrink-0 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-gray-700 hover:bg-gray-100"
+                    className="chat-quick-reply pressable shrink-0"
                   >
                     {chip}
                   </button>
@@ -2344,7 +2344,7 @@ export default function DMsPage() {
                     type="button"
                     onClick={recorder.stop}
                     aria-label="Send voice message"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-green-700 text-white hover:bg-green-800 active:scale-95"
+                    className="accent-button pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M5 12h14M13 6l6 6-6 6" />
@@ -2360,7 +2360,7 @@ export default function DMsPage() {
                       disabled={!deviceKeyReady || !allMembersHaveKeys || !!imageDraft || imageBusy}
                     aria-label="Attach photo"
                     title="Attach photo"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-200 text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-40"
+                    className="list-icon-action pressable"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
                   </button>
@@ -2370,7 +2370,7 @@ export default function DMsPage() {
                     disabled={!deviceKeyReady || !allMembersHaveKeys}
                     aria-label="Propose a meetup"
                     title="Propose a meetup"
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-200 text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-40"
+                    className="list-icon-action pressable"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       <rect x="3.5" y="5" width="17" height="15" rx="3" />
@@ -2405,7 +2405,7 @@ export default function DMsPage() {
                     }}
                     placeholder={voiceBusy ? "Sending voice message..." : "Message"}
                     aria-label="Message"
-                    className="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-3xl border border-gray-200 bg-white px-4 py-2 text-[15px] leading-6 text-gray-900 placeholder:text-gray-400 focus:border-gray-300 focus:outline-none"
+                    className="chat-input max-h-32 min-w-0 flex-1 resize-none rounded-[1.4rem] px-4 py-2 text-[15px] leading-6"
                   />
                   {messageText.trim() || imageDraft || voiceBusy ? (
                     <button
@@ -2415,7 +2415,7 @@ export default function DMsPage() {
                       disabled={!deviceKeyReady || !allMembersHaveKeys || voiceBusy || imageBusy}
                       onPointerDown={() => { sendKeepFocusRef.current = document.activeElement === composerInputRef.current; }}
                       onMouseDown={(event) => event.preventDefault()}
-                      className="composer-btn-pop flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-700 text-white transition-transform hover:bg-green-800 active:scale-90 disabled:opacity-50"
+                      className="accent-button pressable composer-btn-pop flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
                     >
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12 20 4l-4 16-4.5-6.5L5 12Zm6.5 1.5L20 4" /></svg>
                     </button>
@@ -2427,7 +2427,7 @@ export default function DMsPage() {
                       disabled={!deviceKeyReady || !allMembersHaveKeys}
                       aria-label="Record a voice message"
                       title="Voice message"
-                      className="composer-btn-pop flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-green-700 text-white transition-transform hover:bg-green-800 active:scale-95 disabled:opacity-50"
+                      className="list-icon-action pressable composer-btn-pop"
                     >
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                         <rect x="9" y="3" width="6" height="12" rx="3" />

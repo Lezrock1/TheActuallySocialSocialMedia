@@ -148,21 +148,25 @@ function PostCard({
     </button>
   );
   const commentProps = { postId: post.id, commentCount, onCommentAdded: () => setCommentCount((count) => count + 1) };
+  const report = !isOwn && currentUserId && (
+    <ReportButton type="post" id={post.id} iconOnly={compact} className={compact ? "feed-card-action pressable shrink-0" : "pressable min-h-9 rounded-full px-3 text-xs font-medium text-gray-500 hover:bg-gray-100"} />
+  );
 
   return (
-    <article className={`${card} ${seen ? "opacity-60" : ""}`}>
-      <div className="mb-2 flex items-center justify-between">
+    <article className={compact ? "feed-entry" : `${card} ${seen ? "opacity-60" : ""}`}>
+      <div className={compact ? "feed-entry-header gap-2" : "mb-2 flex items-center justify-between"}>
         <div className="flex min-w-0 items-center gap-2">
-          <Avatar avatarKey={post.author.avatarKey} username={post.author.username} />
+          <Avatar avatarKey={post.author.avatarKey} username={post.author.username} size={compact ? 40 : undefined} />
           <div className="min-w-0">
             <div className="flex items-center gap-1 text-sm">
               <Link
                 to={`/u/${post.author.username}`}
                 onPointerDown={() => warmProfile(queryClient, post.author.username)}
                 onMouseEnter={() => warmProfile(queryClient, post.author.username)}
-                className="truncate font-semibold hover:underline"
+                className={`truncate hover:underline ${compact ? "feed-byline" : "font-semibold"}`}
+                title={`@${post.author.username}`}
               >
-                @{post.author.username}
+                {compact ? post.author.displayName || `@${post.author.username}` : `@${post.author.username}`}
               </Link>
               {post.author.joinedByInvitation && <InvitationBadge />}
             </div>
@@ -180,12 +184,10 @@ function PostCard({
           )}
         </div>
         {isOwn ? (
-          <button onClick={() => setDeleteDialogOpen(true)} className={btnDanger}>
+          <button onClick={() => setDeleteDialogOpen(true)} className={compact ? `${btnDanger} pressable min-h-11 shrink-0 px-2` : btnDanger}>
             Delete
           </button>
-        ) : currentUserId && (
-          <ReportButton type="post" id={post.id} className="pressable min-h-9 rounded-full px-3 text-xs font-medium text-gray-500 hover:bg-gray-100" />
-        )}
+        ) : !compact && report}
       </div>
       {post.text && <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}><LinkedMentions text={post.text} /></p>}
       {canTranslate && (!compact || translationError || (translation && translationVisible)) && (
@@ -206,10 +208,10 @@ function PostCard({
       )}
       {post.pollId && <PollCard pollId={post.pollId} />}
       {post.imageKey && post.mediaType === "video" ? (
-        <PostVideo key={`${post.id}:${post.imageKey}`} mediaKey={post.imageKey} priority={mediaPriority} />
+        <PostVideo key={`${post.id}:${post.imageKey}`} mediaKey={post.imageKey} priority={mediaPriority} framed={compact} />
       ) : post.imageKey && (
         <button type="button" aria-label={`Enlarge photo by @${post.author.username}`} onClick={() => setPhotoOpen(true)} className="feed-card-media mt-2 block w-full cursor-zoom-in rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
-          <ProgressiveImage mediaKey={post.imageKey} className="rounded-lg" priority={mediaPriority} />
+          <ProgressiveImage mediaKey={post.imageKey} className="rounded-lg" priority={mediaPriority} framed={compact} />
         </button>
       )}
       {photoOpen && post.imageKey && <ImageLightbox mediaKey={post.imageKey} onClose={() => setPhotoOpen(false)} />}
@@ -223,20 +225,23 @@ function PostCard({
           </div>
         ) : publishedAt}
         actions={
-          <button
-            type="button"
-            onClick={() => setSelfieOpen(true)}
-            aria-label="React with a selfie"
-            title="React with a selfie"
-            className={compact ? "feed-card-action pressable" : "flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 text-gray-500 transition-[background-color,transform] hover:bg-gray-50 active:scale-90"}
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="8.5" />
-              <circle cx="9" cy="10" r="0.4" fill="currentColor" />
-              <circle cx="15" cy="10" r="0.4" fill="currentColor" />
-              <path d="M8.5 14.5c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8" />
-            </svg>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setSelfieOpen(true)}
+              aria-label="React with a selfie"
+              title="React with a selfie"
+              className={compact ? "feed-card-action pressable" : "flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 text-gray-500 transition-[background-color,transform] hover:bg-gray-50 active:scale-90"}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="8.5" />
+                <circle cx="9" cy="10" r="0.4" fill="currentColor" />
+                <circle cx="15" cy="10" r="0.4" fill="currentColor" />
+                <path d="M8.5 14.5c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8" />
+              </svg>
+            </button>
+            {compact && report}
+          </>
         }
       />
       {selfieOpen && (
@@ -265,13 +270,13 @@ function PostCard({
   );
 }
 
-function PostVideo({ mediaKey, priority }: { mediaKey: string; priority: boolean }) {
+function PostVideo({ mediaKey, priority, framed }: { mediaKey: string; priority: boolean; framed: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const poster = mediaPosterUrl(mediaKey);
   return (
-    <div className={`relative mt-2 overflow-hidden rounded-lg ${ready || failed ? "mx-auto w-fit max-w-full" : "mx-auto flex min-h-48 w-full items-center justify-center"}`}>
+    <div className={`relative mt-2 overflow-hidden rounded-lg ${framed ? "feed-card-media feed-video-frame" : ready || failed ? "mx-auto w-fit max-w-full" : "mx-auto flex min-h-48 w-full items-center justify-center"}`}>
       <img
         src={poster}
         alt=""
@@ -291,7 +296,7 @@ function PostVideo({ mediaKey, priority }: { mediaKey: string; priority: boolean
         preload="metadata"
         onLoadedData={() => { setReady(true); setFailed(false); }}
         onError={() => setFailed(true)}
-        className={`relative block h-auto max-h-[32rem] w-auto max-w-full transition-opacity duration-300 ${ready && !failed ? "opacity-100" : "opacity-0"}`}
+        className={`block transition-opacity duration-300 ${framed ? "absolute inset-0 h-full w-full object-contain" : "relative h-auto max-h-[32rem] w-auto max-w-full"} ${ready && !failed ? "opacity-100" : "pointer-events-none opacity-0"}`}
       />
       {!ready && !failed && (
         <span role="status" aria-label="Loading post video" className="absolute inset-0 flex items-center justify-center">

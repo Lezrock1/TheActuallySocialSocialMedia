@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.js";
 import Avatar from "./Avatar.js";
+import BrandMark from "./BrandMark.js";
 
 const menuItem = "flex items-center gap-3 rounded-xl px-3 py-2.5 font-medium text-gray-800 transition-colors hover:bg-gray-50 active:bg-gray-100";
 const subItem = "flex items-center gap-3 rounded-lg px-3 py-2 text-[13px] text-gray-600 transition-colors hover:bg-white hover:text-gray-900";
@@ -45,9 +46,11 @@ export default function PageHeader({
   const headerIconButton = "app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full";
 
   return (
-    <header className={`app-page-header page-header-enter glass-surface relative z-50 flex min-w-0 items-center justify-between ${leading ? "mb-2 gap-1" : "mb-3"}`}>
-      {leading ? <div className="min-w-0 flex-1">{leading}</div>
-        : <h1 className="min-w-0 flex-1 truncate text-[1.375rem] font-semibold tracking-[-0.035em]">{title}</h1>}
+    <header className={`app-page-header relative z-50 flex min-w-0 items-center justify-between ${leading ? "mb-2 gap-1" : "mb-3"}`}>
+      {leading ? <div className="page-heading-group flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="page-brand"><BrandMark compact /></span>
+        {leading}
+      </div> : <h1 className="page-title min-w-0 flex-1 truncate">{title}</h1>}
       <div className="flex shrink-0 items-center text-sm">
         {user && (
           <Link to={`/u/${user.username}`} aria-label={`Your profile: @${user.username}`} title={`Your profile: @${user.username}`}
@@ -96,7 +99,7 @@ export default function PageHeader({
                 </Link>
                 <Link to="/invitations" role="menuitem" onClick={closeMenu} className={menuItem}>
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] shrink-0 text-gray-400" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 1 1 0-5C11 2 12 7 12 7ZM12 7h4.5a2.5 2.5 0 1 0 0-5C13 2 12 7 12 7Z" /></svg>
-                  <span className="bg-[linear-gradient(90deg,#ef4444_0%,#f97316_20%,#eab308_40%,#22c55e_60%,#3b82f6_80%,#d946ef_100%)] bg-clip-text font-semibold text-transparent">Invites</span>
+                  <span>Invites</span>
                 </Link>
                 <Link to="/circles" role="menuitem" onClick={closeMenu} className={menuItem}>
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] shrink-0 text-gray-400" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="12" r="6" /><circle cx="15" cy="12" r="6" /></svg>
