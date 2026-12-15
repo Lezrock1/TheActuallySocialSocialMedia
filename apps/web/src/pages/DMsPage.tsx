@@ -1517,7 +1517,7 @@ export default function DMsPage() {
       <NavBar />
       {encryptionError && <p role="alert" className="mb-3 text-xs text-red-600">{encryptionError}</p>}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:items-start lg:gap-0">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:items-start">
         <div className={`w-full min-w-0 ${activeId ? "hidden lg:block" : ""}`}>
           <div role="tablist" aria-label="Messages view" className="mb-3 inline-flex max-w-full gap-1 border-b border-gray-200 pb-2">
             <button
@@ -1528,7 +1528,7 @@ export default function DMsPage() {
                 setMessageView("chats");
                 setSelectedGroupUsernames([]);
               }}
-              className={`min-h-9 rounded-full px-3 text-sm font-semibold transition-colors ${messageView === "chats" || groupMode ? "bg-emerald-50 text-emerald-800" : "text-gray-500 hover:text-gray-800"}`}
+              className="chat-view-tab pressable min-h-11 rounded-xl px-3 text-sm font-semibold"
             >
               Chats
             </button>
@@ -1537,9 +1537,9 @@ export default function DMsPage() {
               role="tab"
               aria-selected={messageView === "live_rooms"}
               onClick={() => setMessageView("live_rooms")}
-              className={`min-h-9 rounded-md px-3 text-sm font-medium transition-colors ${messageView === "live_rooms" ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-800"}`}
+              className="chat-view-tab pressable min-h-11 rounded-xl px-3 text-sm font-semibold"
             >
-              <span className={hasJoinableLiveRoom ? "live-tab-pulse" : "live-tab-red"}>Live Rooms</span>
+              <span className={hasJoinableLiveRoom ? "live-tab-pulse" : undefined}>Live Rooms</span>
             </button>
           </div>
           {messageView !== "live_rooms" && (groupMode || friendPickerOpen) && <form
@@ -1663,7 +1663,7 @@ export default function DMsPage() {
                   onChange={(e) => setChatSearch(e.target.value)}
                   placeholder="Search"
                   type="search"
-                  className="app-search min-w-0 flex-1"
+                  className="app-search chat-search min-w-0 flex-1"
                 />
                 <button
                   type="button"
@@ -1674,7 +1674,7 @@ export default function DMsPage() {
                     setFriendPickerOpen(true);
                     friendSearchInputRef.current?.focus();
                   }}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-2xl font-medium text-white transition-colors hover:bg-emerald-800"
+                  className="chat-new-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-2xl font-medium"
                 >
                   <span aria-hidden="true">+</span>
                 </button>
@@ -1802,15 +1802,18 @@ export default function DMsPage() {
           {messageView === "live_rooms" && <LiveRoomsBar />}
         </div>
 
-        {!activeId && <section aria-label="No chat selected" className="chat-empty hidden min-h-[34rem] flex-col items-center justify-center border-l border-gray-200 lg:flex">
-          <img src="/icon-192.png?v=3" alt="" aria-hidden="true" width={80} height={80} className="mb-4 h-20 w-20 rounded-[22%] shadow-lg" />
-          <h2 className="text-xl font-semibold text-gray-900">InTouch</h2>
-          <p className="mt-2 text-sm text-gray-500">Chats</p>
+        {!activeId && <section aria-label="No chat selected" className="chat-empty hidden min-h-[34rem] flex-col items-center justify-center gap-3 lg:flex">
+          <span aria-hidden="true" className="chat-empty-icon grid h-12 w-12 place-items-center rounded-xl">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6">
+              <path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5a7.5 7.5 0 1 1 17.5-3Z" />
+            </svg>
+          </span>
+          <h2 className="text-base font-semibold">Select a chat</h2>
         </section>}
         {activeId && (
           <section
             key={activeId}
-            className={`chat-conversation fixed inset-x-0 top-0 z-[56] flex flex-col bg-gray-50 lg:relative lg:inset-auto lg:z-auto lg:h-[calc(100dvh-12rem)] lg:min-h-[34rem] lg:overflow-hidden lg:border-l lg:border-gray-200 ${chatClosing ? "chat-slide-out" : "chat-slide-in"}`}
+            className={`chat-conversation fixed inset-x-0 top-0 z-[56] flex flex-col bg-gray-50 lg:relative lg:inset-auto lg:z-auto lg:h-[calc(100dvh-12rem)] lg:min-h-[34rem] lg:overflow-hidden lg:rounded-[var(--chrome-radius)] lg:border lg:border-[color:var(--glass-line)] ${chatClosing ? "chat-slide-out" : "chat-slide-in"}`}
             style={{ bottom: keyboardOffset }}
             aria-label="Conversation"
           >

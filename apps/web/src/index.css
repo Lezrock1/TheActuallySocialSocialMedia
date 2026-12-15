@@ -119,11 +119,11 @@ html[data-theme="dark"] {
 .community-rules-description { color: var(--secondary-text); }
 .community-rules-link { color: var(--glass-accent-text); }
 .community-rules-link:hover { text-decoration: underline; text-underline-offset: 0.2em; }
-.community-rules-accept, .dock-camera {
+.community-rules-accept, .dock-camera, .chat-new-action {
   background: var(--accent-action);
   color: var(--accent-action-text);
 }
-.community-rules-accept:hover:not(:disabled), .dock-camera:hover { background: var(--accent-action-hover); }
+.community-rules-accept:hover:not(:disabled), .dock-camera:hover, .chat-new-action:hover { background: var(--accent-action-hover); }
 .community-rules-accept:disabled { opacity: 0.7; }
 
 .app-page-header {
@@ -1125,9 +1125,20 @@ a {
   color: var(--secondary-text);
   background: var(--surface-muted);
 }
-.chat-filter-active { color: #075e45; background: #d9fdd3; }
-html[data-theme="dark"] .chat-filter-active { color: #b5edce; background: #0a4438; }
-.chat-empty { background: var(--surface-muted); }
+.chat-view-tab { color: var(--secondary-text); }
+.chat-view-tab:hover { color: var(--glass-accent-text); }
+.chat-view-tab[aria-selected="true"],
+.chat-filter-active,
+.chat-empty-icon { color: var(--glass-accent-text); background: var(--glass-accent-fill); }
+.chat-search {
+  background: var(--surface);
+  border-color: var(--glass-line);
+}
+.chat-empty {
+  background: var(--surface);
+  border: 1px solid var(--glass-line);
+  border-radius: var(--chrome-radius);
+}
 .chat-conversation-header { background: var(--surface) !important; }
 
 .chat-bubble-mine {
@@ -1359,28 +1370,18 @@ html[data-theme="dark"] .gold-shimmer {
 }
 
 @keyframes live-tab-pulse {
-  0%, 100% { color: #b91c1c; opacity: 1; }
-  50% { color: #ef4444; opacity: 0.7; }
-}
-
-.live-tab-red {
-  color: #b91c1c;
-  animation: live-tab-fade 2.8s ease-in-out infinite;
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.8; }
 }
 
 .live-tab-pulse {
   color: #b91c1c;
   animation: live-tab-pulse 1.8s ease-in-out infinite;
 }
-
-@keyframes live-tab-fade {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.76; }
-}
+html[data-theme="dark"] .live-tab-pulse { color: #fca5a5; }
 
 @media (prefers-reduced-motion: reduce) {
   .gold-shimmer,
-  .live-tab-red,
   .live-tab-pulse {
     animation: none;
   }
