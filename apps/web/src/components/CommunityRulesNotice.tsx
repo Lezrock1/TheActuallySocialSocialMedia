@@ -31,7 +31,7 @@ export default function CommunityRulesNotice() {
       </span>
       <div className="min-w-0">
         <h2 id="community-rules-title" className="text-[0.9375rem] font-semibold leading-5 tracking-tight">Community rules</h2>
-        <p className="community-rules-description mt-0.5 text-[0.8125rem] leading-[1.125rem]">Accept the rules to share on InTouch.</p>
+        <p className="community-rules-description mt-0.5 text-[0.8125rem] leading-[1.125rem]">Review and accept before sharing.</p>
       </div>
       <div className="col-start-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:col-start-3 sm:row-start-1 sm:justify-end sm:gap-x-3">
         <Link to="/community" className="community-rules-link pressable inline-flex min-h-11 items-center gap-1 rounded-lg text-[0.8125rem] font-semibold">
