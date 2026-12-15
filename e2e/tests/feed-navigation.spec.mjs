@@ -843,9 +843,12 @@ test("primary navigation and page edges align across laptop and phone layouts", 
   await expect(header.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
   await expect(settings.getByRole("link", { name: "Account", exact: true })).toHaveAttribute("aria-current", "page");
   await page.goto("/u/leo");
+  await checkLayout("Profile", 320);
   const filters = page.getByRole("group", { name: "Show on this profile" });
+  const options = filters.getByRole("button");
+  await expect(options).toHaveCount(5);
   const profileColumn = await header.boundingBox();
-  for (const option of await filters.getByRole("button").all()) {
+  for (const option of await options.all()) {
     const box = await option.boundingBox();
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.x).toBeGreaterThanOrEqual(profileColumn.x);
