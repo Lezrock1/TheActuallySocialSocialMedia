@@ -62,7 +62,8 @@ test("public registration, first follow and chat start recover from failed respo
     await expect(page.getByRole("heading", { name: `@${username}`, exact: true })).toBeVisible();
     await expect(page.getByRole("img", { name: "Joined by invitation" })).toHaveCount(0);
     await page.goto("/u/mia");
-    await expect(page.getByRole("img", { name: "Joined by invitation" })).toBeVisible();
+    const profileName = page.getByRole("heading", { name: "@mia", exact: true });
+    await expect(profileName.locator("..").getByRole("img", { name: "Joined by invitation" })).toBeVisible();
     let followAttempts = 0;
     await page.route(`${API}/users/mia/follow`, (route) => {
       if (route.request().method() !== "POST") return route.continue();
