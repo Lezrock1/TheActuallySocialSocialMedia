@@ -20,6 +20,7 @@ import DecodedImage from "../components/DecodedImage.js";
 import PlaybackProgress from "../components/PlaybackProgress.js";
 import CameraIcon from "../components/CameraIcon.js";
 import { card, formatActivityTime } from "../lib/ui.js";
+import { useViewerDrag } from "../lib/viewerDrag.js";
 
 interface SnapInboxData {
   snaps: InboxSnap[];
@@ -84,9 +85,8 @@ export default function SnapsPage() {
   const [snapClosing, setSnapClosing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
   const [openingSnapId, setOpeningSnapId] = useState<string | null>(null);
-  const [dragY, setDragY] = useState(0);
-  const [dragX, setDragX] = useState(0);
-  const dragRef = useRef<{ startY: number; startX: number; startedAt: number; moved: boolean; mode: "x" | "y" | null } | null>(null);
+  const viewerMotion = useViewerDrag();
+  const dragRef = useRef<{ pointerId: number; startY: number; startX: number; startedAt: number; mode: "x" | "y" | null } | null>(null);
   const suppressClickRef = useRef(false);
   const [snapError, setSnapError] = useState<string | null>(null);
   const [quickReplyText, setQuickReplyText] = useState("");
@@ -240,8 +240,8 @@ export default function SnapsPage() {
       setViewingText(caption);
       setViewerRevealed(false);
       setSnapClosing(false);
-      setDragY(0);
-      setDragX(0);
+      dragRef.current = null;
+      viewerMotion.resetDrag();
       setQuickReplyText("");
       setReplyFocused(false);
       setSnapHeld(false);
@@ -303,11 +303,11 @@ export default function SnapsPage() {
       setViewing(null);
       setViewerRevealed(false);
       setSnapClosing(false);
-      setDragY(0);
-      setDragX(0);
+      dragRef.current = null;
+      viewerMotion.resetDrag();
       setQuickReplyText("");
       closeTimerRef.current = null;
-    }, 220);
+    }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 185);
   }
 
   async function quickReply(message: string) {
@@ -336,55 +336,54 @@ export default function SnapsPage() {
   }
 
   function onViewerPointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    if (snapClosing || (event.target as HTMLElement).closest("[data-snap-controls]")) return;
+    if (snapClosing || event.button !== 0 || dragRef.current || (event.target as HTMLElement).closest("[data-snap-controls]")) return;
     suppressClickRef.current = false;
     setSnapHeld(true);
-    dragRef.current = { startY: event.clientY, startX: event.clientX, startedAt: performance.now(), moved: false, mode: null };
+    dragRef.current = { pointerId: event.pointerId, startY: event.clientY, startX: event.clientX, startedAt: performance.now(), mode: null };
   }
 
   function onViewerPointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
-    if (!drag) return;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     const deltaY = event.clientY - drag.startY;
     const deltaX = event.clientX - drag.startX;
-    if (Math.abs(deltaX) > 8 || Math.abs(deltaY) > 8) drag.moved = true;
-    if (!drag.moved) return;
-
-    if (!drag.mode) drag.mode = Math.abs(deltaX) > Math.abs(deltaY) ? "x" : "y";
+    if (!drag.mode && Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= 10) {
+      drag.mode = Math.abs(deltaX) > Math.abs(deltaY) ? "x" : "y";
+      if (event.isTrusted) event.currentTarget.setPointerCapture(event.pointerId);
+    }
     if (drag.mode === "x") {
-      setDragX(Math.max(0, deltaX));
-      setDragY(0);
-    } else {
-      setDragY(Math.max(0, deltaY));
-      setDragX(0);
+      viewerMotion.updateDrag(Math.max(0, deltaX), 0);
+    } else if (drag.mode === "y") {
+      viewerMotion.updateDrag(0, Math.max(0, deltaY));
     }
   }
 
   function onViewerPointerEnd(event: React.PointerEvent<HTMLDivElement>) {
     const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
     setSnapHeld(false);
-    if (drag && performance.now() - drag.startedAt > 220) suppressClickRef.current = true;
-    if (!drag?.moved) return;
+    if (performance.now() - drag.startedAt > 220) suppressClickRef.current = true;
+    if (!drag.mode) return;
     suppressClickRef.current = true;
-    if ((drag.mode === "x" && dragX > 95) || event.clientY - drag.startY < -80) {
-      setDragX(0);
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if ((drag.mode === "x" && dx > 95) || (drag.mode === "y" && dy < -80)) {
+      viewerMotion.resetDrag();
       replyInputRef.current?.focus();
       return;
     }
-    if (drag.mode === "y" && dragY > 110) closeSnap();
-    else {
-      setDragY(0);
-      setDragX(0);
-    }
+    if (drag.mode === "y" && dy > 110) closeSnap();
+    else viewerMotion.resetDrag();
   }
 
-  const mediaStyle: React.CSSProperties = (dragY > 0 || dragX > 0) && !snapClosing
-    ? {
-        transform: `translate(${dragX}px, ${dragY}px) scale(${Math.max(0.85, 1 - Math.max(dragY, dragX) / 1400)})`,
-        transition: "none",
-      }
-    : { transition: "transform 260ms cubic-bezier(0.22, 0.8, 0.25, 1)" };
+  function onViewerPointerCancel(event: React.PointerEvent<HTMLDivElement>) {
+    if (dragRef.current?.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    suppressClickRef.current = true;
+    setSnapHeld(false);
+    viewerMotion.resetDrag();
+  }
   const openingSnap = snaps.find((snap) => snap.id === openingSnapId);
 
 
@@ -420,7 +419,7 @@ export default function SnapsPage() {
                     : seen ? "opened" : streak?.waitingForThem ? "delivered" : "chat";
                 const activityAt = snap?.createdAt || sentSnap?.createdAt || seen?.viewedAt || seen?.createdAt;
                 return (
-                <div key={friend.id} style={{ animationDelay: `${Math.min(rowIndex, 8) * 30}ms` }} className="snap-row-enter flex items-center gap-1 border-b border-gray-100 py-2">
+                <div key={friend.id} style={{ animationDelay: `${Math.min(rowIndex, 5) * 12}ms` }} className="snap-row-enter flex items-center gap-1 border-b border-gray-100 py-2">
                 <button
                   onClick={() => snap ? void openSnap(snap) : void openFriendChat(friend.username)}
                   onPointerDown={() => { if (snap) warmSnap(snap); }}
@@ -503,10 +502,8 @@ export default function SnapsPage() {
       </div>, document.body)}
       {viewing && createPortal(
         <div
-          className={`fixed inset-0 z-50 flex touch-none select-none flex-col items-center justify-center bg-black ${snapClosing ? "snap-viewer-exit" : ""}`}
-          style={(dragY > 0 || dragX > 0) && !snapClosing
-            ? { backgroundColor: `rgba(0,0,0,${Math.max(0.35, 1 - Math.max(dragY, dragX) / 500)})`, animation: "none" }
-            : undefined}
+          ref={viewerMotion.surfaceRef}
+          className={`media-viewer-surface fixed inset-0 z-50 flex touch-none select-none flex-col items-center justify-center ${snapClosing ? "snap-viewer-exit" : "snap-viewer-enter"}`}
           role="dialog"
           aria-modal="true"
           aria-label={`Snap from @${viewing.sender.username}`}
@@ -519,7 +516,7 @@ export default function SnapsPage() {
           onPointerDown={onViewerPointerDown}
           onPointerMove={onViewerPointerMove}
           onPointerUp={onViewerPointerEnd}
-          onPointerCancel={onViewerPointerEnd}
+          onPointerCancel={onViewerPointerCancel}
         >
           {!viewingIsVideo && !snapClosing && (
             <span key={`${viewing.id}:${restartKey}`} className="pointer-events-none absolute inset-x-4 top-[max(0.5rem,env(safe-area-inset-top))] z-20 h-[3px] overflow-hidden rounded-full">
@@ -531,16 +528,16 @@ export default function SnapsPage() {
               <Avatar avatarKey={viewing.sender.avatarKey} username={viewing.sender.username} size={28} />
               {viewing.sender.displayName || `@${viewing.sender.username}`}
             </span>
-            <button type="button" onClick={closeSnap} aria-label="Close Snap" className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-xl leading-none hover:bg-white/25">
+            <button type="button" onClick={closeSnap} aria-label="Close Snap" className="glass-media-control pressable flex h-11 w-11 items-center justify-center rounded-full text-xl leading-none">
               ×
             </button>
           </div>
-          {dragX > 0 && !snapClosing && (
-            <div className="pointer-events-none absolute right-4 top-1/2 z-20 -translate-y-1/2 rounded-full bg-white/18 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur">
+          {!snapClosing && (
+            <div aria-hidden="true" className="snap-swipe-hint glass-media-control pointer-events-none absolute right-4 top-1/2 z-20 -translate-y-1/2 rounded-full px-3 py-1.5 text-xs font-semibold">
               Swipe right to reply
             </div>
           )}
-          <div className="flex h-[100dvh] w-full items-center justify-center" style={mediaStyle}>
+          <div className="media-viewer-panel flex h-[100dvh] w-full items-center justify-center">
           {viewingIsVideo ? (
             <video
               key={viewing.id}
@@ -589,7 +586,7 @@ export default function SnapsPage() {
                   type="button"
                   onClick={() => void quickReply(chip)}
                   disabled={quickReplyBusy}
-                  className="min-h-8 rounded-full border border-white/35 bg-white/10 px-3 text-xs font-semibold text-white backdrop-blur transition-colors hover:bg-white/20 disabled:opacity-50"
+                  className="glass-media-control pressable min-h-9 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
                 >
                   {chip}
                 </button>

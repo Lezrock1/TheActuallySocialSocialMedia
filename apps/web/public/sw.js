@@ -1,4 +1,4 @@
-const SHELL_CACHE = "intouch-shell-v5";
+const SHELL_CACHE = "intouch-shell-v6";
 const MEDIA_CACHE = "intouch-media-v1";
 
 self.addEventListener("install", (event) => {
@@ -86,7 +86,7 @@ async function clearDisplayedNotifications(tags, activeTags) {
   const selected = new Set(tags || []);
   const active = activeTags ? new Set(activeTags) : null;
   for (const notification of notifications) {
-    const managed = notification.tag && notification.tag !== "moment" && notification.tag !== "quiet-hours-digest";
+    const managed = notification.tag && notification.tag !== "moment" && notification.tag !== "quiet-hours-digest" && !notification.tag.startsWith("news-");
     if (selected.has(notification.tag) || (active && managed && !active.has(notification.tag)) || (active?.size === 0 && notification.tag === "quiet-hours-digest")) notification.close();
   }
 }

@@ -1,10 +1,11 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { ConversationSummary } from "@app/shared";
+import type { ConversationSummary, FeedPage } from "@app/shared";
 import { apiFetch } from "./api.js";
 
 // Dynamic imports share the chunks that React.lazy uses in App.tsx, so warming them removes the loading flash on first visit.
 const chunkLoaders: Record<string, () => Promise<unknown>> = {
   "/": () => import("../pages/FeedPage.js"),
+  "/news": () => import("../pages/NewsPage.js"),
   "/snaps": () => import("../pages/SnapsPage.js"),
   "/dms": () => import("../pages/DMsPage.js"),
   "/notifications": () => import("../pages/NotificationsPage.js"),
@@ -18,10 +19,17 @@ export function preloadRoute(path: string): void {
   void chunkLoaders[path]?.().catch(() => undefined);
 }
 
+export function fetchFriendsFeed(cursor: string | null = null, signal?: AbortSignal, limit?: number): Promise<FeedPage> {
+  const params = new URLSearchParams({ view: "friends" });
+  if (cursor) params.set("cursor", cursor);
+  if (limit) params.set("limit", String(limit));
+  return apiFetch<FeedPage>(`/feed?${params}`, { signal });
+}
+
 export function preloadMainRoutes(): void {
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
   if (connection?.saveData) return;
-  const run = () => { for (const path of Object.keys(chunkLoaders)) preloadRoute(path); };
+  const run = () => { for (const path of ["/", "/news", "/snaps", "/dms", "/notifications"]) preloadRoute(path); };
   const idle = (window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
   if (idle) idle.call(window, run, { timeout: 4000 });
   else window.setTimeout(run, 2000);
@@ -30,6 +38,13 @@ export function preloadMainRoutes(): void {
 // Warms what the destination of a tap needs, so the page opens with its content.
 export function warmTab(queryClient: QueryClient, path: string): void {
   preloadRoute(path);
+  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  if (path === "/") {
+    void queryClient.prefetchQuery({ queryKey: ["feed", "first"], queryFn: ({ signal }) => fetchFriendsFeed(null, signal) });
+  }
+  if (path === "/snaps") {
+    void queryClient.prefetchQuery({ queryKey: ["snaps-inbox"], queryFn: ({ signal }) => apiFetch("/snaps/inbox", { signal }) });
+  }
   if (path === "/dms") {
     void queryClient.prefetchQuery({
       queryKey: ["conversations"],

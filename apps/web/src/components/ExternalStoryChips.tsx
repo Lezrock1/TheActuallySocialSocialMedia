@@ -6,16 +6,17 @@ import { apiFetch } from "../lib/api.js";
  * Story-bar chips for external content: live Twitch streamers (purple, LIVE)
  * and fresh YouTube Shorts (red) from followed channels.
  */
-export default function ExternalStoryChips() {
+export default function ExternalStoryChips({ showShorts = true }: { showShorts?: boolean }) {
   const { data: items = [] } = useQuery({
     queryKey: ["external-story-items"],
     queryFn: async () => (await apiFetch<{ items: ExternalStoryItem[] }>("/external/story-items")).items,
     staleTime: 5 * 60 * 1000,
   });
-  if (items.length === 0) return null;
+  const visible = showShorts ? items : items.filter((item) => item.platform !== "youtube");
+  if (visible.length === 0) return null;
   return (
     <>
-      {items.map((item) => {
+      {visible.map((item) => {
         const image = item.platform === "twitch"
           ? item.authorAvatarUrl
           : item.thumbnailUrl ?? item.authorAvatarUrl;

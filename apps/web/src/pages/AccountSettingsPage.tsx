@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { apiFetch } from "../lib/api.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { deleteDeviceEncryptionKeys, deleteVerifiedPeers } from "../lib/encryption.js";
@@ -28,6 +28,7 @@ export default function AccountSettingsPage() {
   const { user, updateUser } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const { hash } = useLocation();
   const accountQuery = useQuery({
     queryKey: ["account-settings"],
     queryFn: fetchAccountDetails,
@@ -49,7 +50,7 @@ export default function AccountSettingsPage() {
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(hash === "#delete-account");
   const [exportPassword, setExportPassword] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);

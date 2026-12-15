@@ -6,17 +6,22 @@ import { defineConfig, devices } from "@playwright/test";
 const root = new URL("..", import.meta.url).pathname;
 const localPnpm = join(homedir(), ".pnpm-tool/node_modules/.bin/pnpm");
 const pnpm = process.env.PNPM_BIN ?? (existsSync(localPnpm) ? localPnpm : "pnpm");
+const api = process.env.E2E_API ?? "http://localhost:4000";
+const web = process.env.E2E_WEB ?? "http://localhost:5173";
+const ci = Boolean(process.env.CI);
 export const BOOTSTRAP_INVITE_CODE = "e2e-bootstrap-invite-code-0123456789abcdef";
 
 export default defineConfig({
   testDir: "./tests",
+  forbidOnly: ci,
   outputDir: "./test-results",
   timeout: 90_000,
   workers: 1,
   reporter: [["list"]],
   globalSetup: "./global-setup.mjs",
   use: {
-    baseURL: "http://localhost:5173",
+    baseURL: web,
+    trace: "retain-on-failure",
     storageState: ".auth/leo.json",
     // The app's service worker would answer requests before page.route mocks see them (WebKit).
     serviceWorkers: "block",
@@ -37,26 +42,29 @@ export default defineConfig({
       },
     },
   ],
-  webServer: [
+  webServer: process.env.E2E_USE_EXTERNAL_SERVERS === "1" ? undefined : [
     {
       // A separate database keeps demo data away from real local data; migrate deploy creates it when missing.
-      command: "sh -c 'node ../../e2e/reset-db.mjs && ./node_modules/.bin/prisma migrate deploy && ./node_modules/.bin/tsx --env-file=.env src/server.ts'",
+      command: ci ? "node --import=tsx dist/server.js" : "sh -c 'node ../../e2e/reset-db.mjs && ./node_modules/.bin/prisma migrate deploy && ./node_modules/.bin/tsx --env-file=.env src/server.ts'",
       cwd: `${root}apps/api`,
-      url: "http://localhost:4000/health",
-      reuseExistingServer: true,
+      url: `${api}/ready`,
+      reuseExistingServer: !ci,
       timeout: 120_000,
       env: {
         BOOTSTRAP_INVITE_CODE,
         NODE_ENV: "development",
-        DATABASE_URL: "postgresql://app:app@localhost:5432/e2e",
+        DATABASE_URL: ci ? process.env.DATABASE_URL : "postgresql://app:app@localhost:5432/e2e",
+        CORS_ORIGIN: web,
         PATH: process.env.PATH ?? "",
       },
     },
     {
-      command: `${pnpm} --filter @app/web dev --port 5173 --strictPort`,
+      command: ci
+        ? `${pnpm} --filter @app/web exec vite preview --host 127.0.0.1 --port ${new URL(web).port || 5173} --strictPort`
+        : `${pnpm} --filter @app/web dev --port 5173 --strictPort`,
       cwd: root,
-      url: "http://localhost:5173",
-      reuseExistingServer: true,
+      url: web,
+      reuseExistingServer: !ci,
       timeout: 120_000,
     },
   ],

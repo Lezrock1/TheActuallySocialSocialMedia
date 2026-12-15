@@ -19,7 +19,7 @@ import type {
 import { btnSecondary, card } from "../lib/ui.js";
 
 const pageLabels: Record<PageSurface, string> = {
-  feed: "Forum",
+  feed: "Friends and News",
   snaps: "Snaps",
   messages: "Messages",
   alerts: "Alerts",

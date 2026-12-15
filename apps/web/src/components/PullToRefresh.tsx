@@ -19,6 +19,7 @@ export default function PullToRefresh({
   const armedRef = useRef(false);
   const indicatorRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<number | null>(null);
+  const resetTimerRef = useRef<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [armed, setArmed] = useState(false);
   const [appearance] = useRefreshAppearance();
@@ -45,18 +46,42 @@ export default function PullToRefresh({
     indicator.style.transition = "opacity 170ms ease-out";
     indicator.style.opacity = "0";
     indicator.style.transform = "translate3d(-50%, 0, 0) scale(.88)";
-    window.setTimeout(() => { if (indicatorRef.current === indicator) indicator.style.transition = "opacity 120ms linear"; }, 280);
+    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
+    resetTimerRef.current = window.setTimeout(() => {
+      resetTimerRef.current = null;
+      if (indicatorRef.current === indicator) indicator.style.transition = "opacity 120ms linear";
+    }, 190);
   }
 
   useEffect(() => {
     let startY: number | null = null;
     let startX: number | null = null;
+    let active = true;
+
+    function stopTracking() {
+      startY = null;
+      startX = null;
+      document.removeEventListener("touchmove", onTouchMove);
+    }
+
+    function cancelPull() {
+      if (startY === null) return;
+      stopTracking();
+      distanceRef.current = 0;
+      armedRef.current = false;
+      setArmed(false);
+      resetIndicator();
+    }
 
     function onTouchStart(event: TouchEvent) {
-      if (!enabledRef.current || refreshingRef.current || event.touches.length !== 1) return;
+      if (event.touches.length !== 1) {
+        cancelPull();
+        return;
+      }
+      if (!enabledRef.current || refreshingRef.current) return;
       if (window.scrollY > 1 || document.documentElement.scrollTop > 1) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("input, textarea, select, video, audio, [contenteditable='true']")) return;
+      if (target?.closest("input, textarea, select, video, audio, [contenteditable], [role='dialog'], [data-app-sheet], .chat-conversation, .mobile-dock")) return;
 
       let element = target instanceof HTMLElement ? target : null;
       while (element && element !== document.body) {
@@ -68,6 +93,7 @@ export default function PullToRefresh({
       }
       startY = event.touches[0].clientY;
       startX = event.touches[0].clientX;
+      document.addEventListener("touchmove", onTouchMove, { passive: false });
       if (indicatorRef.current) indicatorRef.current.style.transition = "opacity 120ms linear";
     }
 
@@ -77,12 +103,7 @@ export default function PullToRefresh({
       const pull = touch.clientY - startY;
       const horizontal = Math.abs(touch.clientX - startX);
       if (horizontal > Math.max(14, Math.abs(pull) * 0.65)) {
-        startY = null;
-        startX = null;
-        distanceRef.current = 0;
-        armedRef.current = false;
-        setArmed(false);
-        resetIndicator();
+        cancelPull();
         return;
       }
       if (pull <= 0) {
@@ -108,8 +129,8 @@ export default function PullToRefresh({
     }
 
     function onTouchEnd() {
-      startY = null;
-      startX = null;
+      if (startY === null) return;
+      stopTracking();
       if (distanceRef.current < REFRESH_THRESHOLD || refreshingRef.current) {
         distanceRef.current = 0;
         armedRef.current = false;
@@ -128,6 +149,7 @@ export default function PullToRefresh({
         indicator.style.transform = "translate3d(-50%, 0, 0) scale(1)";
       }
       void Promise.resolve().then(() => refreshRef.current()).catch(() => undefined).finally(() => {
+        if (!active) return;
         refreshingRef.current = false;
         setRefreshing(false);
         resetIndicator();
@@ -135,15 +157,19 @@ export default function PullToRefresh({
     }
 
     document.addEventListener("touchstart", onTouchStart, { passive: true });
-    document.addEventListener("touchmove", onTouchMove, { passive: false });
     document.addEventListener("touchend", onTouchEnd, { passive: true });
-    document.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    document.addEventListener("touchcancel", cancelPull, { passive: true });
     return () => {
+      active = false;
       document.removeEventListener("touchstart", onTouchStart);
-      document.removeEventListener("touchmove", onTouchMove);
       document.removeEventListener("touchend", onTouchEnd);
-      document.removeEventListener("touchcancel", onTouchEnd);
+      document.removeEventListener("touchcancel", cancelPull);
+      stopTracking();
+      refreshingRef.current = false;
+      if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
       if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
+      resetTimerRef.current = null;
+      frameRef.current = null;
     };
   }, []);
 
@@ -154,7 +180,7 @@ export default function PullToRefresh({
       aria-label={refreshing ? appearance.bird === "classic" ? "Refreshing" : "Bird flapping, refreshing" : armed ? "Release to refresh" : "Pull to refresh"}
       ref={indicatorRef}
       data-refresh-bird={appearance.bird}
-      className="refresh-bird-indicator pointer-events-none fixed left-1/2 top-[max(12px,env(safe-area-inset-top))] z-[70] flex h-10 w-10 -translate-x-1/2 items-center justify-center"
+      className="refresh-bird-indicator glass-surface pointer-events-none fixed left-1/2 top-[max(12px,env(safe-area-inset-top))] z-[70] flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full"
       style={{ color }}
     >
       <RefreshIndicatorGlyph bird={appearance.bird} color={color} animated={armed || refreshing} />

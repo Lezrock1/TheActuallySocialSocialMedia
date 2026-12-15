@@ -1,4 +1,8 @@
-import type { EncryptedSnapPayload } from "@app/shared";
+import { PQ_DEVICE_KEY_FORMAT, computeSafetyNumber } from "@app/shared";
+import type { EncryptedMessagePayload, EncryptedSnapPayload } from "@app/shared";
+import type { ContentPurpose, PostQuantumDeviceKey } from "./postQuantumEncryption.js";
+
+export type { EncryptedMessagePayload };
 
 export interface PublicEncryptionKey {
   userId: string;
@@ -6,20 +10,16 @@ export interface PublicEncryptionKey {
   publicKey: string;
 }
 
-export interface EncryptedMessagePayload {
-  version: 1;
-  iv: string;
-  ciphertext: string;
-  wrappedKeys: Record<string, string>;
-}
-
-export interface DeviceEncryptionKey {
+interface LegacyDeviceEncryptionKey {
+  format?: "rsa-oaep";
   id: string;
   userId: string;
   fingerprint: string;
   publicKey: string;
   privateKey: CryptoKey;
 }
+
+export type DeviceEncryptionKey = LegacyDeviceEncryptionKey | PostQuantumDeviceKey;
 
 const DATABASE_NAME = "intouch-encryption";
 const STORE_NAME = "device-keys";
@@ -76,7 +76,7 @@ async function storeKey(key: DeviceEncryptionKey): Promise<void> {
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, "readwrite");
-      transaction.objectStore(STORE_NAME).put(key);
+      transaction.objectStore(STORE_NAME).add(key);
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error);
@@ -86,32 +86,21 @@ async function storeKey(key: DeviceEncryptionKey): Promise<void> {
   }
 }
 
-export async function ensureDeviceEncryptionKey(userId: string): Promise<DeviceEncryptionKey> {
-  const existing = await getStoredKeys(userId);
-  if (existing.length > 0) return existing[0];
+export async function ensureDeviceEncryptionKey(userId: string): Promise<PostQuantumDeviceKey> {
+  const existing = (await getStoredKeys(userId)).find((key) => key.format === PQ_DEVICE_KEY_FORMAT);
+  if (existing) return existing;
 
-  const pair = (await crypto.subtle.generateKey(
-    {
-      name: "RSA-OAEP",
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: "SHA-256",
-    },
-    false,
-    ["encrypt", "decrypt"]
-  )) as CryptoKeyPair;
-  const publicKeyBytes = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey));
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", publicKeyBytes));
-  const fingerprint = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  const key: DeviceEncryptionKey = {
-    id: `${userId}:${fingerprint}`,
-    userId,
-    fingerprint,
-    publicKey: toBase64(publicKeyBytes),
-    privateKey: pair.privateKey,
-  };
-  await storeKey(key);
-  return key;
+  const { generatePostQuantumDeviceKey } = await import("./postQuantumEncryption.js");
+  const key = await generatePostQuantumDeviceKey(userId);
+  try {
+    await storeKey(key);
+    return key;
+  } catch (error) {
+    // Another tab may have registered the same browser while the key was generated.
+    const stored = (await getStoredKeys(userId)).find((candidate) => candidate.format === PQ_DEVICE_KEY_FORMAT);
+    if (stored) return stored;
+    throw error;
+  }
 }
 
 export async function getDeviceEncryptionKeys(userId: string): Promise<DeviceEncryptionKey[]> {
@@ -212,57 +201,59 @@ export async function deleteVerifiedPeers(userId: string): Promise<void> {
 
 async function wrapContentKey(
   rawContentKey: ArrayBuffer,
-  recipients: PublicEncryptionKey[]
+  recipients: PublicEncryptionKey[],
+  senderId: string,
+  purpose: ContentPurpose,
 ): Promise<Record<string, string>> {
-  if (recipients.length === 0) throw new Error("No recipient encryption keys are available");
+  const localKey = (await getStoredKeys(senderId)).find((key) => key.format === PQ_DEVICE_KEY_FORMAT);
+  const senderFingerprints = recipients.filter((key) => key.userId === senderId).map((key) => key.fingerprint);
+  if (!localKey || !senderFingerprints.includes(localKey.fingerprint)) {
+    throw new Error("This device's encryption key is missing. Refresh InTouch and try again.");
+  }
+  const peerIds = new Set(recipients.map((key) => key.userId).filter((id) => id !== senderId));
+  for (const peerId of peerIds) {
+    const verified = await getVerifiedSafetyNumber(senderId, peerId);
+    if (!verified) continue;
+    const current = await computeSafetyNumber(
+      { userId: senderId, fingerprints: senderFingerprints },
+      { userId: peerId, fingerprints: recipients.filter((key) => key.userId === peerId).map((key) => key.fingerprint) },
+    );
+    if (verified !== current) throw new Error("A verified security code changed. Compare the new code before sending.");
+  }
   const wrappedKeys: Record<string, string> = {};
-
+  const { sealContentKey } = await import("./postQuantumEncryption.js");
   for (const recipient of recipients) {
-    const recipientBytes = fromBase64(recipient.publicKey);
-    const recipientDigest = new Uint8Array(await crypto.subtle.digest("SHA-256", recipientBytes));
-    const actualFingerprint = Array.from(recipientDigest, (byte) =>
-      byte.toString(16).padStart(2, "0")
-    ).join("");
-    if (actualFingerprint !== recipient.fingerprint) {
-      throw new Error("A recipient public key does not match its fingerprint");
-    }
-    const publicKey = await crypto.subtle.importKey(
-      "spki",
-      recipientBytes,
-      { name: "RSA-OAEP", hash: "SHA-256" },
-      false,
-      ["encrypt"]
+    wrappedKeys[recipient.fingerprint] = await sealContentKey(
+      rawContentKey, fromBase64(recipient.publicKey), recipient.fingerprint, purpose,
     );
-    const wrappedKey = await crypto.subtle.encrypt(
-      { name: "RSA-OAEP" },
-      publicKey,
-      rawContentKey
-    );
-    wrappedKeys[recipient.fingerprint] = toBase64(new Uint8Array(wrappedKey));
   }
 
   return wrappedKeys;
 }
 
 async function unwrapContentKey(
-  wrappedKeys: Record<string, string>,
-  deviceKeys: DeviceEncryptionKey[]
+  { version, wrappedKeys }: EncryptedMessagePayload | EncryptedSnapPayload,
+  deviceKeys: DeviceEncryptionKey[],
+  purpose: ContentPurpose,
 ): Promise<CryptoKey> {
   for (const deviceKey of deviceKeys) {
     const wrappedKey = wrappedKeys[deviceKey.fingerprint];
     if (!wrappedKey) continue;
-    const rawContentKey = await crypto.subtle.decrypt(
-      { name: "RSA-OAEP" },
-      deviceKey.privateKey,
-      fromBase64(wrappedKey)
-    );
-    return crypto.subtle.importKey(
-      "raw",
-      rawContentKey,
-      { name: "AES-GCM" },
-      false,
-      ["decrypt"]
-    );
+    const envelope = fromBase64(wrappedKey);
+    let raw: ArrayBuffer;
+    if (version === 2 && deviceKey.format === PQ_DEVICE_KEY_FORMAT) {
+      const { unsealContentKey } = await import("./postQuantumEncryption.js");
+      raw = await unsealContentKey(envelope, deviceKey, purpose);
+    } else if (version === 1 && deviceKey.format !== PQ_DEVICE_KEY_FORMAT) {
+      raw = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, deviceKey.privateKey, envelope);
+    } else {
+      continue;
+    }
+    try {
+      return await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["decrypt"]);
+    } finally {
+      new Uint8Array(raw).fill(0);
+    }
   }
   throw new Error("This content was not encrypted for a key on this device");
 }
@@ -270,8 +261,9 @@ async function unwrapContentKey(
 export async function encryptSnap(
   image: File,
   text: string,
-  recipients: PublicEncryptionKey[]
-): Promise<{ encryptedImage: File; payload: EncryptedSnapPayload }> {
+  recipients: PublicEncryptionKey[],
+  senderId: string,
+): Promise<{ encryptedImage: File; payload: Extract<EncryptedSnapPayload, { version: 2 }> }> {
   if (text.length > 500) throw new Error("Snap captions must be 500 characters or fewer");
   const contentKey = await crypto.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
@@ -293,7 +285,7 @@ export async function encryptSnap(
       new TextEncoder().encode(text)
     ),
   ]);
-  const wrappedKeys = await wrapContentKey(rawContentKey, recipients);
+  const wrappedKeys = await wrapContentKey(rawContentKey, recipients, senderId, "snap").finally(() => new Uint8Array(rawContentKey).fill(0));
 
   return {
     encryptedImage: new File([encryptedImageBytes], "snap.jpg", {
@@ -301,7 +293,7 @@ export async function encryptSnap(
       lastModified: Date.now(),
     }),
     payload: {
-      version: 1,
+      version: 2,
       imageIv: toBase64(imageIv),
       textIv: toBase64(textIv),
       encryptedText: toBase64(new Uint8Array(encryptedTextBytes)),
@@ -315,7 +307,7 @@ export async function decryptSnap(
   payload: EncryptedSnapPayload,
   deviceKeys: DeviceEncryptionKey[]
 ): Promise<{ image: Blob; text: string }> {
-  const contentKey = await unwrapContentKey(payload.wrappedKeys, deviceKeys);
+  const contentKey = await unwrapContentKey(payload, deviceKeys, "snap");
   const [imageBytes, textBytes] = await Promise.all([
     crypto.subtle.decrypt(
       { name: "AES-GCM", iv: fromBase64(payload.imageIv) },
@@ -336,8 +328,9 @@ export async function decryptSnap(
 
 export async function encryptMessage(
   text: string,
-  recipients: PublicEncryptionKey[]
-): Promise<EncryptedMessagePayload> {
+  recipients: PublicEncryptionKey[],
+  senderId: string,
+): Promise<Extract<EncryptedMessagePayload, { version: 2 }>> {
   if (recipients.length === 0) throw new Error("No recipient encryption keys are available");
 
   const contentKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
@@ -348,10 +341,10 @@ export async function encryptMessage(
     contentKey,
     new TextEncoder().encode(text)
   );
-  const wrappedKeys = await wrapContentKey(rawContentKey, recipients);
+  const wrappedKeys = await wrapContentKey(rawContentKey, recipients, senderId, "message").finally(() => new Uint8Array(rawContentKey).fill(0));
 
   return {
-    version: 1,
+    version: 2,
     iv: toBase64(iv),
     ciphertext: toBase64(new Uint8Array(ciphertext)),
     wrappedKeys,
@@ -362,7 +355,7 @@ export async function decryptMessage(
   payload: EncryptedMessagePayload,
   deviceKeys: DeviceEncryptionKey[]
 ): Promise<string> {
-  const contentKey = await unwrapContentKey(payload.wrappedKeys, deviceKeys);
+  const contentKey = await unwrapContentKey(payload, deviceKeys, "message");
   const plaintext = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: fromBase64(payload.iv) },
     contentKey,

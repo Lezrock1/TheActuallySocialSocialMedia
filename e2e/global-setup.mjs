@@ -1,4 +1,5 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { mkdirSync } from "node:fs";
 import { request } from "@playwright/test";
 import { API, PASSWORD, email, seed } from "./seed.mjs";
@@ -26,7 +27,17 @@ async function saveSession(username) {
 
 export default async function globalSetup() {
   await seed();
-  resetChatData();
+  if (process.env.E2E_MODERATION === "1") {
+    const database = new URL(process.env.DATABASE_URL);
+    if (!["127.0.0.1", "localhost"].includes(database.hostname) || database.pathname !== "/intouch_ci") {
+      throw new Error("The moderation fixture requires the isolated intouch_ci database");
+    }
+    execFileSync(process.execPath, ["--import=tsx", "src/setModerator.ts", "grant", "mia"], {
+      cwd: fileURLToPath(new URL("../apps/api", import.meta.url)),
+      stdio: "inherit",
+    });
+  }
+  if (!process.env.CI && process.env.E2E_USE_EXTERNAL_SERVERS !== "1") resetChatData();
   mkdirSync(".auth", { recursive: true });
   await saveSession("leo");
   await saveSession("mia");

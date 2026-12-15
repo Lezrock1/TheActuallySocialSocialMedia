@@ -7,11 +7,14 @@ const usernameSchema = z
     .regex(/^[a-zA-Z0-9_]+$/, "only letters, numbers, underscore")
     .transform((value) => value.toLowerCase());
 
+export const COMMUNITY_RULES_VERSION = "2026-12-15";
+
 export const registerSchema = z.object({
   email: z.string().email().transform((value) => value.toLowerCase()),
   username: usernameSchema,
   password: z.string().min(8),
   inviteCode: z.string().min(32).max(128),
+  communityRulesVersion: z.literal(COMMUNITY_RULES_VERSION).optional(),
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
@@ -163,6 +166,23 @@ export interface FeedPage {
   boundaryIndex: number | null;
 }
 
+export const FEED_MODES = ["classic", "reading", "entertainment"] as const;
+export type FeedMode = typeof FEED_MODES[number];
+
+export interface SuggestionFeedback {
+  key: string;
+  vote: "more" | "less";
+}
+
+export interface FeedPreferences {
+  feedMode: FeedMode;
+  filterFeedByMode: boolean;
+  showShorts: boolean;
+  suggestionsEnabled: boolean;
+  suggestionRevision: number;
+  suggestionFeedback: SuggestionFeedback[];
+}
+
 export type FeedItem =
   | {
       type: "post";
@@ -202,7 +222,42 @@ export interface ExternalFollowSummary extends ExternalProfile {
   lastSyncedAt: string | null;
 }
 
+export const MAX_NEWS_DELIVERY_TIMES = 5;
+
+export const newsScheduleSchema = z.object({
+  minutes: z.array(z.number().int().min(0).max(1439)).max(MAX_NEWS_DELIVERY_TIMES)
+    .refine((minutes) => new Set(minutes).size === minutes.length, "Choose different delivery times"),
+  timeZone: z.string().min(1).max(64),
+  newsOnly: z.boolean(),
+});
+export type NewsScheduleInput = z.infer<typeof newsScheduleSchema>;
+
+export interface NewsSource extends NewsScheduleInput {
+  id: string;
+  handle: string;
+  displayName: string | null;
+  nextAt: string | null;
+}
+
+export interface NewsEdition {
+  id: string;
+  scheduledAt: string;
+  items: {
+    id: string;
+    source: string;
+    url: string;
+    excerpt: string | null;
+    publishedAt: string;
+  }[];
+}
+
+export interface NewsEditionPage {
+  editions: NewsEdition[];
+  nextCursor: string | null;
+}
+
 export interface ExternalFeedPost {
+  isShort?: boolean;
   repostId?: string;
   repostedBy?: PublicUser;
   repostedByMe?: boolean;
@@ -450,6 +505,7 @@ export const updateStoryMeetupSchema = storyMeetupSchema;
 export type UpdateStoryMeetupInput = z.infer<typeof updateStoryMeetupSchema>;
 
 export const createStorySchema = z.object({
+  clientRequestId: z.uuid().optional(),
   imageKey: z.string().min(1),
   audioKey: z.string().min(1).optional(),
   audioDurationMs: z.number().int().min(500).max(MAX_STORY_AUDIO_MS).optional(),
@@ -533,23 +589,44 @@ export interface PollSummary {
   isAuthor: boolean;
 }
 
-export const encryptedSnapPayloadSchema = z.object({
-  version: z.literal(1),
+export const PQ_DEVICE_KEY_FORMAT = "hpke-xwing-v1";
+export const XWING_PUBLIC_KEY_BYTES = 1216;
+export const XWING_ENCAPSULATION_BYTES = 1120;
+export const PQ_WRAPPED_KEY_BYTES = XWING_ENCAPSULATION_BYTES + 32 + 16;
+const MAX_RECIPIENT_KEYS = 510;
+const deviceFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+function wrappedKeysSchema(envelope: z.ZodType<string>, limit: number) {
+  return z.record(deviceFingerprintSchema, envelope)
+    .refine((keys) => Object.keys(keys).length > 0 && Object.keys(keys).length <= limit);
+}
+
+const hybridWrappedKeysSchema = wrappedKeysSchema(
+  z.base64().length(Math.ceil(PQ_WRAPPED_KEY_BYTES / 3) * 4).refine((value) => value.endsWith("==")),
+  MAX_RECIPIENT_KEYS,
+);
+const snapPayloadFields = {
   imageIv: z.string().length(16),
   textIv: z.string().length(16),
   encryptedText: z.string().min(24).max(3000),
-  wrappedKeys: z
-    .record(z.string().regex(/^[a-f0-9]{64}$/), z.string().min(1).max(2048))
-    .refine((keys) => Object.keys(keys).length > 0 && Object.keys(keys).length <= 512),
+};
+const postQuantumSnapPayloadSchema = z.object({
+  ...snapPayloadFields,
+  version: z.literal(2),
+  wrappedKeys: hybridWrappedKeysSchema,
 });
+export const encryptedSnapPayloadSchema = z.discriminatedUnion("version", [
+  z.object({ ...snapPayloadFields, version: z.literal(1), wrappedKeys: wrappedKeysSchema(z.string().min(1).max(2048), 512) }),
+  postQuantumSnapPayloadSchema,
+]);
 export type EncryptedSnapPayload = z.infer<typeof encryptedSnapPayloadSchema>;
 
-export const createSnapSchema = z.object({
+export const createSnapSchema = z.strictObject({
+  clientRequestId: z.uuid().optional(),
   imageKey: z.string().min(1),
-  text: z.string().max(500).optional(),
-  encryptedPayload: encryptedSnapPayloadSchema.optional(),
+  encryptedPayload: postQuantumSnapPayloadSchema,
   recipientUsernames: z.array(z.string()).min(1).max(50),
-}).refine((data) => !(data.text !== undefined && data.encryptedPayload !== undefined));
+});
 export type CreateSnapInput = z.infer<typeof createSnapSchema>;
 
 export const snapEncryptionKeysSchema = z.object({
@@ -771,24 +848,31 @@ export interface PublicUsageMetrics {
   total: UsageMetricCounts;
 }
 
-export const encryptedMessagePayloadSchema = z.object({
-  version: z.literal(1),
+const messagePayloadFields = {
   iv: z.string().min(16).max(32),
   ciphertext: z.string().min(1).max(12000),
-  wrappedKeys: z
-    .record(z.string().regex(/^[a-f0-9]{64}$/), z.string().min(1).max(2048))
-    .refine((keys) => Object.keys(keys).length > 0 && Object.keys(keys).length <= 500),
+};
+const postQuantumMessagePayloadSchema = z.object({
+  ...messagePayloadFields,
+  version: z.literal(2),
+  wrappedKeys: hybridWrappedKeysSchema,
 });
+export const encryptedMessagePayloadSchema = z.discriminatedUnion("version", [
+  z.object({ ...messagePayloadFields, version: z.literal(1), wrappedKeys: wrappedKeysSchema(z.string().min(1).max(2048), 500) }),
+  postQuantumMessagePayloadSchema,
+]);
 export type EncryptedMessagePayload = z.infer<typeof encryptedMessagePayloadSchema>;
 
-export const sendMessageSchema = z.union([
-  z.object({ text: z.string().min(1).max(4000), mediaKey: z.string().min(1).optional() }).strict(),
-  z.object({ encryptedPayload: encryptedMessagePayloadSchema, mediaKey: z.string().min(1).optional(), storyId: z.string().min(1).optional() }).strict(),
-]);
+export const sendMessageSchema = z.strictObject({
+  encryptedPayload: postQuantumMessagePayloadSchema,
+  mediaKey: z.string().min(1).optional(),
+  storyId: z.string().min(1).optional(),
+});
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 
 export const registerEncryptionKeySchema = z.object({
-  publicKey: z.string().min(300).max(1000),
+  format: z.literal(PQ_DEVICE_KEY_FORMAT),
+  publicKey: z.base64().length(Math.ceil(XWING_PUBLIC_KEY_BYTES / 3) * 4),
 });
 export type RegisterEncryptionKeyInput = z.infer<typeof registerEncryptionKeySchema>;
 
@@ -856,15 +940,40 @@ export const updateProfileSchema = z.object({
 });
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 
-export const REPORT_TARGET_TYPES = ["post", "user"] as const;
+export const REPORT_TARGET_TYPES = ["post", "user", "comment", "story"] as const;
 export type ReportTargetType = (typeof REPORT_TARGET_TYPES)[number];
 
 export const createReportSchema = z.object({
   targetType: z.enum(REPORT_TARGET_TYPES),
-  targetId: z.string(),
-  reason: z.string().min(1).max(500),
+  targetId: z.string().min(1).max(64),
+  reason: z.string().trim().min(1).max(500),
 });
 export type CreateReportInput = z.infer<typeof createReportSchema>;
 
+export const reviewReportSchema = z.object({
+  decision: z.enum(["dismissed", "removed", "warned"]),
+  reason: z.string().trim().min(1).max(500),
+});
+
+export interface ReportSummary {
+  id: string;
+  targetType: ReportTargetType;
+  decision: "dismissed" | "removed" | "warned" | null;
+  decisionReason: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface ModerationCase extends ReportSummary {
+  reason: string;
+  targetId: string;
+  reporter: { username: string };
+  subject: { username: string } | null;
+  content: { text: string | null; hasImage: boolean } | null;
+}
+
 export * from "./safetyNumber.js";
 export * from "./hashtags.js";
+export { selectSuggestions } from "./feedSuggestions.js";
+
+export * from "./quality.js";

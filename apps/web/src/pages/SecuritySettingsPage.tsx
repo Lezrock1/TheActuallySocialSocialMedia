@@ -3,14 +3,14 @@ import PageHeader from "../components/PageHeader.js";
 import { card } from "../lib/ui.js";
 
 const bestPracticeItems = [
-  "For sensitive content, use only direct messages or Snaps marked with the green 'End-to-end encrypted' hint.",
-  "If you see a red hint, that message path is not end-to-end encrypted.",
-  "Avoid group chats for highly private topics.",
+  "Use the updated app to send encrypted direct messages, group messages and Snaps.",
+  "Compare security codes with the other participants through a trusted channel.",
   "Do not enter passwords, one-time codes, or other secrets into AI tools.",
   "Use a long unique password and do not reuse it on other websites.",
 ];
 
 const protectedNowItems = [
+  "New messages and Snaps use hybrid end-to-end encryption with ML-KEM-768 and X25519. Everyone needs an updated device to receive them.",
   "Connections use HTTPS (transport encryption).",
   "Sign-in uses an httpOnly session cookie (not readable by JavaScript).",
   "Rate limits protect login, registration, uploads, AI calls, and socket events against spam and brute-force attempts.",
@@ -21,8 +21,8 @@ const protectedNowItems = [
 ];
 
 const missingItems = [
-  "Group chats are currently not end-to-end encrypted.",
-  "The API can still accept unencrypted message/Snap payloads from alternative clients (the official app sends encrypted payloads when possible).",
+  "Older content keeps the protection it had when sent. Keep your original device keys to open older encrypted content.",
+  "This encryption protects new content in transit and at rest. A compromised device key can expose content previously sent to that key.",
   "No two-factor authentication (2FA) yet.",
   "No device/session management page for revoking individual logins yet.",
   "When you send content to an AI provider, it leaves InTouch and follows that provider's policies.",

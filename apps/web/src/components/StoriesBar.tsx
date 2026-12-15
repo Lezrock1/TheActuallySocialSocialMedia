@@ -1,3 +1,5 @@
+import ReportButton from "./ReportButton.js";
+import { recordQualityRetry } from "../lib/quality.js";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -7,6 +9,7 @@ import type { FormEvent } from "react";
 import { STORY_REACTIONS } from "@app/shared";
 import type { MomentFeed, MomentPostItem, StoryGroup, StoryMeetup, StoryViewer } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
+import { useViewerDrag } from "../lib/viewerDrag.js";
 import { getTimeZone } from "../lib/theme.js";
 import { mediaPosterUrl, mediaPreviewUrl, mediaUrl, preloadMediaKeys, preloadMediaUrl } from "../lib/upload.js";
 import Avatar from "./Avatar.js";
@@ -120,7 +123,7 @@ function StoryVideo({ src, poster, paused, onReady, onWaiting, onEnd }: {
           </span>
         </>
       )}
-      {failed && <button type="button" data-viewer-controls aria-label="Retry Story video" onClick={() => { setFailed(false); ref.current?.load(); }} className="absolute z-20 rounded bg-black/70 px-4 py-2 text-sm text-white">Retry video</button>}
+      {failed && <button type="button" data-viewer-controls aria-label="Retry Story video" onClick={() => { recordQualityRetry("media"); setFailed(false); ref.current?.load(); }} className="absolute z-20 rounded bg-black/70 px-4 py-2 text-sm text-white">Retry video</button>}
       <button
         type="button"
         onClick={() => setMuted((value) => !value)}
@@ -174,7 +177,7 @@ function StoryImage({ imageKey, alt, onReady }: { imageKey: string; alt: string;
         </span>
       )}
       {failed && (
-        <button type="button" data-viewer-controls aria-label={`Retry ${alt}`} onClick={() => { setLoaded(false); setFailed(false); setAttempt((value) => value + 1); }} className="absolute inset-0 z-20 m-auto h-fit rounded bg-black/70 px-4 py-2 text-sm text-white">
+        <button type="button" data-viewer-controls aria-label={`Retry ${alt}`} onClick={() => { recordQualityRetry("media"); setLoaded(false); setFailed(false); setAttempt((value) => value + 1); }} className="absolute inset-0 z-20 m-auto h-fit rounded bg-black/70 px-4 py-2 text-sm text-white">
           Retry
         </button>
       )}
@@ -332,7 +335,7 @@ function MomentViewer({ posts, startId, previous = false, onClose }: { posts: Mo
   );
 }
 
-export default function StoriesBar() {
+export default function StoriesBar({ showShorts = true }: { showShorts?: boolean }) {
   const queryClient = useQueryClient();
   const camera = useCamera();
   const navigate = useNavigate();
@@ -354,11 +357,13 @@ export default function StoriesBar() {
   const [storyHeld, setStoryHeld] = useState(false);
   const [replyFocused, setReplyFocused] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
-  const [storyDrag, setStoryDrag] = useState(0);
+  const storyMotion = useViewerDrag();
+  const [storyClosing, setStoryClosing] = useState(false);
+  const storyCloseTimer = useRef<number | null>(null);
   const [videoDurationMs, setVideoDurationMs] = useState(7000);
   const { completed: seenStories, complete: saveCompletedView } = useStoryViews(user?.id);
   const storyOrderRef = useRef<StoryGroup[]>([]);
-  const storyGestureRef = useRef<{ x: number; y: number; startedAt: number } | null>(null);
+  const storyGestureRef = useRef<{ pointerId: number; x: number; y: number; startedAt: number; axis: "x" | "y" | null } | null>(null);
   const suppressStoryTapRef = useRef(false);
   const [loadingPolicy, setLoadingPolicy] = useState(getStoryLoadingPolicy);
 
@@ -393,10 +398,14 @@ export default function StoriesBar() {
   }, [momentSummary?.momentId, momentViewer]);
 
   const requestedStoryId = searchParams.get("story");
+  useEffect(() => () => {
+    if (storyCloseTimer.current !== null) window.clearTimeout(storyCloseTimer.current);
+  }, []);
   useEffect(() => {
     if (!requestedStoryId) return;
     const group = groups.find((candidate) => candidate.stories.some((story) => story.id === requestedStoryId));
     if (!group) return;
+    cancelStoryDismiss();
     const index = group.stories.findIndex((story) => story.id === requestedStoryId);
     storyOrderRef.current = [...groups];
     setViewing(group);
@@ -414,9 +423,11 @@ export default function StoriesBar() {
   const viewingGroupIndex = viewing
     ? groups.findIndex((group) => group.author.id === viewing.author.id)
     : -1;
+  const [reportingStory, setReportingStory] = useState(false);
   const activeStory = viewing?.stories[storyIndex];
+  useEffect(() => setReportingStory(false), [activeStory?.id]);
   const isOwnStory = !!viewing && viewing.author.id === user?.id;
-  const storyPaused = storyHeld || replyFocused || replySending || meetupBusy || !!editingMeetup || !!cancelMeetupId || viewersOpen;
+  const storyPaused = reportingStory || storyClosing || storyHeld || replyFocused || replySending || meetupBusy || !!editingMeetup || !!cancelMeetupId || viewersOpen;
   useEffect(() => { setViewersOpen(false); }, [viewing?.author.id, storyIndex]);
   const { data: viewerList, isLoading: viewersLoading } = useQuery({
     queryKey: ["story-viewers", activeStory?.id],
@@ -434,10 +445,35 @@ export default function StoriesBar() {
     advanceStory(1);
   }
 
+  function cancelStoryDismiss() {
+    if (storyCloseTimer.current !== null) window.clearTimeout(storyCloseTimer.current);
+    storyCloseTimer.current = null;
+    storyGestureRef.current = null;
+    storyMotion.resetDrag();
+    setStoryClosing(false);
+  }
+
+  function dismissStory() {
+    if (reportingStory) return;
+    if (storyCloseTimer.current !== null) return;
+    storyGestureRef.current = null;
+    setStoryHeld(false);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      cancelStoryDismiss();
+      setViewing(null);
+      return;
+    }
+    setStoryClosing(true);
+    storyCloseTimer.current = window.setTimeout(() => {
+      cancelStoryDismiss();
+      setViewing(null);
+    }, 175);
+  }
+
   useEffect(() => {
     if (!viewing) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setViewing(null);
+      if (event.key === "Escape") dismissStory();
       if ((event.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
       if (event.key === "ArrowRight") advanceStory(1);
       if (event.key === "ArrowLeft") advanceStory(-1);
@@ -485,7 +521,7 @@ export default function StoriesBar() {
   }
 
   function advanceStory(direction: -1 | 1) {
-    if (!viewing) return;
+    if (!viewing || storyCloseTimer.current !== null) return;
     setStoryReadyId(null);
     setStoryHeld(false);
     setReplyText("");
@@ -500,7 +536,7 @@ export default function StoriesBar() {
     const groupIndex = order.findIndex((group) => group.author.id === viewing.author.id);
     const nextGroup = order[groupIndex + direction];
     if (!nextGroup) {
-      setViewing(null);
+      dismissStory();
       return;
     }
     setViewing(nextGroup);
@@ -508,6 +544,7 @@ export default function StoriesBar() {
   }
 
   function openStoryGroup(group: StoryGroup) {
+    cancelStoryDismiss();
     storyOrderRef.current = [...groups];
     setStoryReadyId(null);
     setStoryHeld(false);
@@ -563,7 +600,7 @@ export default function StoriesBar() {
       if (!keys.some((key) => key.userId === viewing.author.id)) throw new Error("Your friend needs to open Messages once to enable encrypted replies.");
       const encryptedPayload = await encryptMessage(JSON.stringify({ type: "story_reply", text: message, story: {
         storyId: story.id, imageKey: story.imageKey, authorUsername: viewing.author.username, createdAt: story.createdAt,
-      } }), keys);
+      } }), keys, user.id);
       await apiFetch(`/conversations/${result.conversationId}/messages`, { method: "POST", body: JSON.stringify({ encryptedPayload, storyId: story.id }) });
       await queryClient.invalidateQueries({ queryKey: ["messages", result.conversationId] });
       await queryClient.invalidateQueries({ queryKey: ["conversations"] });
@@ -673,21 +710,20 @@ export default function StoriesBar() {
 
   return (
     <div className="min-w-0">
-      <div className="flex gap-4 overflow-x-auto pb-2">
+      <div role="region" aria-label="Stories and moments" className="friends-story-rail flex overflow-x-auto">
         <button
           type="button"
           onClick={() => setComposerOpen(true)}
           aria-label="Create a story"
-          className="flex shrink-0 flex-col items-center gap-1"
+          className="pressable flex shrink-0 flex-col items-center gap-1"
         >
-          <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-gray-300 text-xl text-gray-400 transition-colors hover:border-gray-400 hover:text-gray-600">
-            +
+          <span className="friends-story-create flex h-14 w-14 items-center justify-center rounded-full">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="h-6 w-6">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
           </span>
-          <span className="text-[11px] text-gray-500">Story</span>
+          <span className="text-[11px] font-medium text-gray-600">Add story</span>
         </button>
-        <LiveRoomsBar compact />
-        <RadioRoomsBar compact />
-        <ExternalStoryChips />
         {storiesLoading && [0, 1, 2, 3].map((index) => (
           <span key={index} aria-hidden="true" className="flex shrink-0 flex-col items-center gap-1">
             <span className="skeleton skeleton-round block h-14 w-14" />
@@ -715,14 +751,14 @@ export default function StoriesBar() {
                 </span>
               </span>
             ) : (
-              <span className={`flex h-14 w-14 items-center justify-center rounded-full border-2 text-cyan-700 ${momentStarted ? "border-cyan-300 bg-cyan-50" : "border-cyan-200 border-dashed bg-cyan-50/70"}`}>
+              <span className={`flex h-14 w-14 items-center justify-center rounded-full border ${momentStarted ? "border-cyan-300 bg-cyan-50 text-cyan-700" : "border-gray-200 text-gray-500"}`}>
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="12" cy="12" r="8.5" />
                   <path d="M12 7.5V12l3 2" />
                 </svg>
               </span>
             )}
-            <span className="max-w-[68px] truncate text-[11px] font-semibold text-cyan-700">Moment</span>
+            <span className={`max-w-[68px] truncate text-[11px] font-medium ${momentStarted || myMoment ? "text-cyan-700" : "text-gray-500"}`}>Moment</span>
             {!myMoment && momentFeed?.locked && momentFeed.friendPostCount > 0 && (
               <span className="absolute -right-1 top-0 rounded-full bg-cyan-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {momentFeed.friendPostCount}
@@ -736,7 +772,7 @@ export default function StoriesBar() {
             aria-label={`Stories from @${group.author.username}${group.stories.some((story) => !isSeen(story)) ? " · Unseen stories" : " · All seen"}`}
             data-unseen-count={group.stories.filter((story) => !isSeen(story)).length}
             onClick={() => openStoryGroup(group)}
-            className="flex shrink-0 flex-col items-center gap-1"
+            className="pressable flex shrink-0 flex-col items-center gap-1"
           >
             <span className={`rounded-full p-0.5 ${group.stories.every(isSeen) ? "bg-gray-300" : "bg-emerald-600"}`}>
               <span className="block overflow-hidden rounded-full">
@@ -746,21 +782,21 @@ export default function StoriesBar() {
             <span className="max-w-[60px] truncate text-[11px] text-gray-600">@{group.author.username}</span>
           </button>
         ))}
+        <LiveRoomsBar compact />
+        <RadioRoomsBar compact />
+        <ExternalStoryChips showShorts={showShorts} />
       </div>
       {viewing && activeStory && createPortal(
         <div
-          className="story-viewer-enter fixed inset-0 z-[60] flex items-center justify-center bg-black sm:px-3"
+          ref={storyMotion.surfaceRef}
+          className={`media-viewer-surface fixed inset-0 z-[60] flex items-center justify-center sm:px-3 ${storyClosing ? "story-viewer-exit" : "story-viewer-enter"}`}
           role="dialog"
           aria-modal="true"
           aria-label={`Stories from @${viewing.author.username}`}
-          style={storyDrag > 0 ? { backgroundColor: `rgba(0,0,0,${Math.max(0.3, 1 - storyDrag / 500)})` } : undefined}
-          onClick={() => setViewing(null)}
+          onClick={dismissStory}
         >
           <div
-            className="flex h-[100dvh] w-full max-w-md flex-col overflow-hidden bg-black sm:h-[min(100dvh,900px)] sm:rounded-lg"
-            style={storyDrag > 0
-              ? { transform: `translateY(${storyDrag}px) scale(${Math.max(0.88, 1 - storyDrag / 1400)})`, transition: "none" }
-              : { transition: "transform 240ms cubic-bezier(0.22, 0.8, 0.25, 1)" }}
+            className="media-viewer-panel flex h-[100dvh] w-full max-w-md flex-col overflow-hidden bg-black sm:h-[min(100dvh,900px)] sm:rounded-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex shrink-0 gap-1 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]" aria-label={`Story ${storyIndex + 1} of ${viewing.stories.length}`}>
@@ -782,46 +818,64 @@ export default function StoriesBar() {
                 <span className="truncate">@{viewing.author.username}</span>
                 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-3.5 w-3.5 shrink-0 text-white/55" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>
               </Link>
+              {!isOwnStory && (
+                <ReportButton type="story" id={activeStory.id} key={activeStory.id}
+                  className="ml-auto min-h-11 shrink-0 rounded-full px-3 text-xs hover:bg-white/10"
+                  onOpenChange={setReportingStory} />
+              )}
               <button
                 type="button"
-                onClick={() => setViewing(null)}
+                onClick={dismissStory}
                 aria-label="Close stories"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-xl text-white/80 hover:bg-white/10 hover:text-white"
+                className="glass-media-control pressable flex h-11 w-11 items-center justify-center rounded-full text-xl"
               >
                 ×
               </button>
             </div>
             <div className="relative flex min-h-0 w-full flex-1 touch-none items-center justify-center overflow-hidden bg-black"
               onPointerDown={(event) => {
-                if ((event.target as HTMLElement).closest("[data-viewer-controls]")) return;
+                if (storyClosing || event.button !== 0 || storyGestureRef.current || (event.target as HTMLElement).closest("[data-viewer-controls]")) return;
                 suppressStoryTapRef.current = false;
-                storyGestureRef.current = { x: event.clientX, y: event.clientY, startedAt: performance.now() };
+                storyGestureRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startedAt: performance.now(), axis: null };
                 setStoryHeld(true);
               }}
               onPointerMove={(event) => {
                 const gesture = storyGestureRef.current;
-                if (!gesture) return;
+                if (!gesture || gesture.pointerId !== event.pointerId) return;
                 const deltaX = event.clientX - gesture.x;
                 const deltaY = event.clientY - gesture.y;
-                if (deltaY > 12 && deltaY > Math.abs(deltaX)) setStoryDrag(deltaY);
+                if (!gesture.axis && Math.max(Math.abs(deltaX), Math.abs(deltaY)) >= 12) {
+                  gesture.axis = Math.abs(deltaX) > Math.abs(deltaY) ? "x" : "y";
+                  if (event.isTrusted) event.currentTarget.setPointerCapture(event.pointerId);
+                }
+                if (gesture.axis === "y") storyMotion.updateDrag(0, Math.max(0, deltaY));
               }}
               onPointerUp={(event) => {
                 const gesture = storyGestureRef.current;
+                if (!gesture || gesture.pointerId !== event.pointerId) return;
                 storyGestureRef.current = null;
                 setStoryHeld(false);
-                setStoryDrag(0);
-                if (!gesture) return;
                 const deltaX = event.clientX - gesture.x;
                 const deltaY = event.clientY - gesture.y;
-                if (Math.abs(deltaX) > 60 && Math.abs(deltaX) > Math.abs(deltaY)) {
+                const axis = gesture.axis ?? (Math.abs(deltaX) > Math.abs(deltaY) ? "x" : "y");
+                if (axis === "y" && deltaY > 80) {
+                  suppressStoryTapRef.current = true;
+                  dismissStory();
+                  return;
+                }
+                storyMotion.resetDrag();
+                if (axis === "x" && Math.abs(deltaX) > 60) {
                   suppressStoryTapRef.current = true;
                   advanceStory(deltaX < 0 ? 1 : -1);
-                } else if (deltaY > 80) {
-                  suppressStoryTapRef.current = true;
-                  setViewing(null);
-                } else if (performance.now() - gesture.startedAt > 220) suppressStoryTapRef.current = true;
+                } else if (gesture.axis || performance.now() - gesture.startedAt > 220) suppressStoryTapRef.current = true;
               }}
-              onPointerCancel={() => { storyGestureRef.current = null; setStoryHeld(false); setStoryDrag(0); suppressStoryTapRef.current = true; }}>
+              onPointerCancel={(event) => {
+                if (storyGestureRef.current?.pointerId !== event.pointerId) return;
+                storyGestureRef.current = null;
+                setStoryHeld(false);
+                storyMotion.resetDrag();
+                suppressStoryTapRef.current = true;
+              }}>
               {viewing.stories[storyIndex].videoKey ? (
                 <StoryVideo
                   key={viewing.stories[storyIndex].id}

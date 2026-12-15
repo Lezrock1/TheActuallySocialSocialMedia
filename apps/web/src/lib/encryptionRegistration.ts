@@ -12,7 +12,7 @@ export function registerDeviceEncryptionKey(userId: string): Promise<DeviceEncry
     const key = await ensureDeviceEncryptionKey(userId);
     const registered = await apiFetch<{ fingerprint: string }>(
       "/users/me/encryption-keys",
-      { method: "POST", body: JSON.stringify({ publicKey: key.publicKey }) }
+      { method: "POST", body: JSON.stringify({ format: key.format, publicKey: key.publicKey }) }
     );
     if (registered.fingerprint !== key.fingerprint) {
       throw new Error("The registered encryption key does not match this device");

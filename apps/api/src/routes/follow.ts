@@ -23,34 +23,25 @@ export async function followRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(403).send({ error: "Not available" });
       }
 
-      const existingFollow = await prisma.follow.findUnique({
-        where: {
-          followerId_followeeId: {
-            followerId: request.userId!,
-            followeeId: target.id,
-          },
-        },
+      const followerId = request.userId!;
+      const followeeId = target.id;
+      const created = await prisma.follow.createMany({ data: { followerId, followeeId }, skipDuplicates: true });
+      if (created.count === 0) return reply.code(204).send();
+
+      const follow = await prisma.follow.findUnique({
+        where: { followerId_followeeId: { followerId, followeeId } },
+        select: { id: true },
       });
-      const follow = await prisma.follow.upsert({
-        where: {
-          followerId_followeeId: {
-            followerId: request.userId!,
-            followeeId: target.id,
-          },
-        },
-        create: { followerId: request.userId!, followeeId: target.id },
-        update: {},
-      });
-      if (!existingFollow) {
+      if (follow) {
         try {
           await createUserNotification({
-            recipientId: target.id,
-            actorId: request.userId!,
+            recipientId: followeeId,
+            actorId: followerId,
             type: "follow",
             dedupeKey: `follow:${follow.id}`,
           });
-        } catch (error) {
-          request.log.error(error, "Follow notification creation failed");
+        } catch {
+          request.log.error({ route: "/users/:username/follow" }, "Follow notification creation failed");
         }
       }
       return reply.code(204).send();

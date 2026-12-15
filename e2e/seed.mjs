@@ -40,7 +40,7 @@ export async function login(username) {
 async function register(username, inviteCode) {
   const response = await call("/auth/register", {
     method: "POST",
-    body: { email: email(username), username, password: PASSWORD, inviteCode },
+    body: { email: email(username), username, password: PASSWORD, inviteCode, communityRulesVersion: "2026-12-15" },
   });
   const cookie = authCookie(response);
   if (!cookie) throw new Error(`Could not register ${username}`);

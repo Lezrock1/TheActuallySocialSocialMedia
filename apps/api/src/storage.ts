@@ -28,6 +28,10 @@ export async function ensureBucket(): Promise<void> {
   }
 }
 
+export async function checkMediaStorage(signal: AbortSignal): Promise<void> {
+  await s3.send(new HeadBucketCommand({ Bucket: env.s3Bucket }), { abortSignal: signal });
+}
+
 export function generateMediaKey(originalName: string): string {
   const ext = originalName.includes(".") ? originalName.split(".").pop() : "";
   return `${randomUUID()}${ext ? `.${ext}` : ""}`;

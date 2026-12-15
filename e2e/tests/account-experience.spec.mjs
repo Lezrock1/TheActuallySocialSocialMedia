@@ -407,7 +407,7 @@ test("Appearance keeps theme stable through color changes, navigation and repeat
       expect(contrast(colors.text, colors.surface)).toBeGreaterThanOrEqual(4.5);
     }
     await page.screenshot({ path: `screenshots/${info.project.name}/appearance-${theme}.png`, fullPage: true, animations: "disabled" });
-    await page.getByRole("link", { name: "Forum", exact: true }).click();
+    await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Friends", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.goto("/settings/appearance");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -763,10 +763,10 @@ test("invites last thirty days and consumed links are not falsely reported as ex
     await database.invitation.update({ where: { tokenHash }, data: { createdAt: new Date(Date.now() - 2 * 86_400_000) } });
     for (let index = 0; index < 5; index++) {
       const username = `invite${Date.now()}${index}`; usernames.push(username);
-      const registration = await context.request.post(`${API}/auth/register`, { data: { username, email: `${username}@example.com`, password: "Passw0rd!e2e", inviteCode: invitation.code } });
+      const registration = await context.request.post(`${API}/auth/register`, { data: { username, email: `${username}@example.com`, password: "Passw0rd!e2e", inviteCode: invitation.code, communityRulesVersion: "2026-12-15" } });
       expect(registration.status()).toBe(201);
     }
-    const used = await context.request.post(`${API}/auth/register`, { data: { username: `extra${Date.now()}`, email: `extra${Date.now()}@example.com`, password: "Passw0rd!e2e", inviteCode: invitation.code } });
+    const used = await context.request.post(`${API}/auth/register`, { data: { username: `extra${Date.now()}`, email: `extra${Date.now()}@example.com`, password: "Passw0rd!e2e", inviteCode: invitation.code, communityRulesVersion: "2026-12-15" } });
     expect(used.status()).toBe(400);
     expect((await used.json()).error).toContain("already been used 5 times");
   } finally {

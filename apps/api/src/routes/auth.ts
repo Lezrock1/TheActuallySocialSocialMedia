@@ -1,7 +1,9 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { createHash, randomBytes } from "node:crypto";
 import argon2, { verifyAgainstDummy } from "../auth/passwords.js";
 import {
+  COMMUNITY_RULES_VERSION,
   changePasswordSchema,
   checkUsernameSchema,
   confirmPasswordResetSchema,
@@ -46,7 +48,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const { email, username, password, inviteCode } = parsed.data;
+    const { email, username, password, inviteCode, communityRulesVersion } = parsed.data;
+    if (env.communityRulesRequired && communityRulesVersion !== COMMUNITY_RULES_VERSION) {
+      return reply.code(400).send({ error: "Accept the community rules to create an account." });
+    }
     const usernameCanonical = username.toLowerCase();
 
     // Cheap invitation check first, so callers without a valid invitation
@@ -83,7 +88,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         if (claim !== 1) {
           throw new InvalidInvitationError();
         }
-        return tx.user.create({ data: { email, username, usernameCanonical, passwordHash } });
+        return tx.user.create({ data: {
+          email, username, usernameCanonical, passwordHash,
+          ...(communityRulesVersion ? { communityRulesVersion, communityRulesAcceptedAt: new Date() } : {}),
+        } });
       });
     } catch (error) {
       if (error instanceof InvalidInvitationError) {
@@ -104,6 +112,26 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const token = signAuthToken({ userId: user.id, authVersion: user.authVersion });
     reply.setCookie(AUTH_COOKIE_NAME, token, COOKIE_OPTIONS);
     return reply.code(201).send({ user: toPublicUser(user) });
+  });
+
+  app.get("/auth/community-rules", { preHandler: requireAuth }, async (request, reply) => {
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { id: request.userId! }, select: { communityRulesVersion: true },
+    });
+    return reply.header("Cache-Control", "no-store").send({
+      required: env.communityRulesRequired && user.communityRulesVersion !== COMMUNITY_RULES_VERSION,
+      version: COMMUNITY_RULES_VERSION,
+    });
+  });
+
+  app.post("/auth/community-rules", { preHandler: requireAuth }, async (request, reply) => {
+    const parsed = z.object({ version: z.literal(COMMUNITY_RULES_VERSION) }).safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Review and accept the current community rules." });
+    await prisma.user.updateMany({
+      where: { id: request.userId!, OR: [{ communityRulesVersion: null }, { communityRulesVersion: { not: parsed.data.version } }] },
+      data: { communityRulesVersion: parsed.data.version, communityRulesAcceptedAt: new Date() },
+    });
+    return reply.code(204).send();
   });
 
   app.post("/auth/login", async (request, reply) => {

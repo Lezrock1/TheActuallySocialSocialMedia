@@ -8,7 +8,10 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 
 ## Features
 
-- Chronological feed of posts and follow activity (no ranking algorithm) with a "you're all caught up" marker
+- Friends lists posts from followed sources in publication order and marks when you're caught up
+- Feed settings offers Classic, Reading and Entertainment looks, optional content filters and a Shorts switch. The choices belong to the account and appear in its data export.
+- For You is an optional set of up to six posts from followed sources. Explicit feedback about a topic or creator changes future suggestions.
+- News collects original posts from followed Bluesky accounts at up to five local times per source. Each source can appear only in News, with optional Web Push for new editions.
 - Text/image posts, reply threads, nested comments, comment likes
 - Personal notifications for follows, comments, replies, likes, mentions, messages, and Snaps
 - Stories (24h) and snaps (view-once) with "close friends" visibility
@@ -20,7 +23,7 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 
 ## Status
 
-Core MVP features are implemented and manually tested (see above). There are **no automated tests** — `vitest` is set up as a devDependency in `apps/api`, but no test files exist yet. There is **no CI pipeline**.
+The core features have Vitest API tests and Playwright coverage. GitHub Actions applies the Prisma migrations to a fresh PostgreSQL service, checks TypeScript, runs API tests, and builds the workspace.
 
 See [Open Items](#open-items) for known limitations and next steps.
 
@@ -41,7 +44,27 @@ code/
 └── pnpm-workspace.yaml
 ```
 
-Core principle: the feed is strictly `ORDER BY created_at DESC` — there is no ranking field in the schema. No ad entities, no re-engagement notifications.
+Friends is ordered by publication time. For You draws from up to 48 available feed items, gives explicit positive feedback a bounded freshness boost and removes topics or sources with negative feedback. It limits repeats from an author and ignores watch time, clicks, chat contents and global popularity. Disabling suggestions hides them and pauses feedback. Resetting suggestions clears stored feedback. Measure whether people find a worthwhile post or return for a useful edition when evaluating future ranking changes.
+
+Feed views use the same account, follows and visibility rules. Alternate clients can read and write /feed/preferences and read the chronological /feed?view=friends. The export includes native and external follows and feed settings. Federated identity, account migration between servers and importing those archives are future work. [Nostr protocol](https://nostrcg.github.io/devguide/protocol/overview/) · [Mastodon account migration](https://docs.joinmastodon.org/user/moving/)
+
+Dependabot raises npm security PRs after repository alerts and security updates are enabled. The `Checks / check` job verifies migrations, types, tests and the production build. Playwright runs the critical flows in WebKit and Chromium against isolated PostgreSQL and S3 storage. Configure that job as a required status check in the default branch's GitHub ruleset to enforce passing checks before merges. Daily, manual and Dependabot runs also audit the npm lockfile.
+
+The `InTouch service health` workflow checks public API readiness and the web page's entry bundle on a 15-minute schedule. It uses the production URLs by default. Override them for a self-hosted deployment with the GitHub variables `INTOUCH_READINESS_URL` and `INTOUCH_WEB_URL`.
+
+The web client records Core Web Vitals (LCP, INP and CLS), media load durations and retries, API and upload outcomes, and counts of browser exceptions. Vitals use the entry route for the document visit. Request metrics use the route where the request started. Events contain a category for each route, a build SHA, a duration or count, and a fixed outcome. The collector stores daily aggregates for up to 30 days. It discards extra fields and the browser sends events without cookies. Browser support and network availability determine which measurements arrive.
+
+Set `QUALITY_METRICS_TOKEN` in the API environment to read the aggregates. For example, send a bearer token in the `Authorization` header of `GET /system/quality?release=<build-sha>&days=7`. The report shows outcome counts, failure rates, average durations and approximate p75 upper bounds by route. Durations use milliseconds and CLS is unitless. The deployment script tags the web build with the Git commit SHA. When building manually, set `INTOUCH_RELEASE` to the full or abbreviated commit SHA before running Compose.
+
+The maintenance workflow can merge a signed Dependabot security patch after **Checks** succeeds for the same commit, when the PR only updates `pnpm-lock.yaml` and includes a GitHub advisory. It requires a protected default branch with **Checks** required, GitHub Auto-merge enabled and a repository that permits squash merges. Package manifest changes, larger updates and application vulnerabilities remain in the regular review process. Repository automation and production deployment are separate.
+
+## Post-quantum messaging rollout
+
+New direct messages, group messages and Snaps use AES-256-GCM for content. Each recipient device receives a separately wrapped content key through [HPKE](https://www.rfc-editor.org/rfc/rfc9180.html) with the [X-Wing draft](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/), which combines X25519 and [ML-KEM-768](https://www.nist.gov/publications/module-lattice-based-key-encapsulation-mechanism-standard). Messages and Snaps have separate key-wrapping contexts. Device secrets stay in the browser's IndexedDB and are protected there by a non-exportable Web Crypto key.
+
+Apply the Prisma migration and release the web and API together. Participants register a new device key when they open the updated app. The API requires new encrypted sends to cover the current device keys of every participant. Old clients need to refresh before sending. Previously delivered RSA ciphertext still opens on a device with its original key. Any unsent Snap left in the pre-upgrade queue needs to be composed again.
+
+Compare new security codes through a trusted channel. If a previously verified code changes, the client pauses sending to that contact until it is verified again. HPKE protects new content against passive collection for later decryption, subject to the security of the hybrid scheme. This version uses long-lived recipient keys and relies on verified key distribution and the application server for sender identity. Forward secrecy after device-key compromise, post-compromise recovery and cryptographic sender authentication require a reviewed session protocol. Call signalling and routing metadata remain server-readable.
 
 **Storage note:** `minio/minio` is no longer pullable anonymously from Docker Hub/Quay (MinIO restricted distribution after their AGPL re-licensing). [SeaweedFS](https://github.com/seaweedfs/seaweedfs) is used locally instead as an S3-compatible object store (`docker-compose.yml`, service `storage`, port 8333).
 
@@ -140,7 +163,24 @@ The repository includes a single-server Docker Compose deployment for a small in
 
 5. Before inviting friends, configure automated off-server backups for both PostgreSQL and uploaded media, test restoring them, and monitor disk space and container health. Docker volumes survive container replacement but are not backups. Deploy pushed `main` updates with `./scripts/deploy-production.sh`; it announces the update to connected users, rebuilds API/Web, waits for health checks, and announces completion. The first rollout of this announcement feature necessarily bootstraps without a notice. Take a database backup before releases that change Prisma migrations.
 
-The frontend is built with `PUBLIC_API_URL` (default `https://api.intouchsocial.com`) and the API allows `CORS_ORIGIN` (default `https://intouchsocial.com`). If you use different hostnames, update both values and the site names in `Caddyfile`, then rebuild. The example deployment is a single VPS; it does not provide redundancy, automated off-site backups, or an admin/moderation UI.
+The frontend is built with `PUBLIC_API_URL` (default `https://api.intouchsocial.com`) and the API allows `CORS_ORIGIN` (default `https://intouchsocial.com`). If you use different hostnames, update both values and the site names in `Caddyfile`, then rebuild. The example deployment is a single VPS; it does not provide redundancy, or automated off-site backups.
+
+## Closed beta release
+
+The current web deployment uses invitation-only registration. New participants accept the community rules before sharing. Leave public registration closed until the operator has reviewed a test report through to its outcome and verified access and support channels.
+
+Set the public operator and contact values in the production environment file with the `LEGAL_*` keys from the example. The web routes are `/imprint`, `/privacy`, `/community` and `/delete-account`. Keep the site's operator details current and confirm the privacy notice covers your actual hosting, backup retention and service providers.
+
+Grant the moderation role to an existing account from the production server with:
+
+```bash
+docker compose --env-file .env.production -f compose.production.yaml exec -T api \
+  node --import=tsx dist/setModerator.js grant <username>
+```
+
+Open the queue as a moderator and process a synthetic post reported from a separate account. Verify that only authorized moderators can decide it, and that both the author and reporter can see the decision. GitHub CI runs this exercise in both mobile browser profiles and checks the denial of moderation access to ordinary users. Have a designated operator monitor the queue and respond to reports and appeals via the published support address.
+
+InTouch Social is the intended store listing name and InTouch is the in-app short name. Check both versions for similarity in the launch markets before filing or submitting the store listings. The repository currently ships a PWA. TestFlight requires a signed iOS build and an App Store Connect team. Play testing requires a signed Android App Bundle and Play Console access. Prepare automated filtering for publicly shared content, native permissions and privacy declarations, review credentials, age rating and encryption disclosures before submitting builds for review. Keep working account deletion available on the public website for Play Console.
 
 ## Web Push Notifications
 
@@ -164,7 +204,7 @@ pnpm --filter @app/web typecheck
 pnpm build
 ```
 
-There are currently **no automated tests** (`pnpm --filter @app/api test` invokes `vitest run`, but finds no test files and may exit with a corresponding message). Contributions that add tests are welcome.
+Run API tests with `pnpm test`. Browser tests live in `e2e/` and use a separate local test database.
 
 ## External Services & Costs
 
@@ -213,28 +253,25 @@ Contributing guidelines to follow. The project is deliberately open to suggestio
 Known limitations and next steps before this project should be run in production or made public:
 
 **Security & Privacy**
-- End-to-end encryption applies to new text messages in direct/group chats and to new Snap images/captions. Legacy messages and Snaps remain plaintext; Snap routing/view metadata, profiles, posts, comments, stories, notifications, and AI prompts are not end-to-end encrypted.
+- Direct and group messages and Snap media/captions use the versioned encryption described in [Post-quantum messaging rollout](#post-quantum-messaging-rollout). Historic unencrypted content and social feed content are server-readable.
 - Device private keys are browser-local with no recovery or history transfer. Public keys are distributed by the server; users must compare fingerprints through another trusted channel to detect key substitution. E2EE does not protect against compromised devices, malicious served client code, or unverified keys.
 - `/media/:key` now requires authentication and checks access against upload ownership and the referenced post/story/snap visibility; responses are marked private/no-store. Keep the S3 service itself private in production.
 - Uploaded files that are never attached to a post, story, snap, or avatar do not yet have an orphan cleanup policy.
 - Invite creation is capped at 100 active links per account, but there is no general API rate limiter yet; monitor invite abuse and add rate limits before a wider launch.
 
 **Moderation**
-- There is no admin interface to review reported content (the `Report` model is populated but never evaluated anywhere).
+- Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the closed-beta release notes below.
 - No automated action on repeated reports (e.g. shadow-ban, temporary suspension).
 
 **Infrastructure**
 - The cleanup job for expired story/snap media currently runs as a simple `setInterval` in the API process — for multi-instance deployments this should become a dedicated, coordinated worker/cron job.
 - SeaweedFS runs without auth in the dev setup; Docker Compose binds its port and Postgres to loopback. Production needs private storage networking and real credentials.
 - Postgres still uses the development-only `app`/`app` credentials. Do not expose this dev configuration to an untrusted network.
-- No CI pipeline (lint/typecheck/test only run locally, manually).
 
 **Product/Legal**
 - Project code is marked AGPL-3.0-only; `LICENSE` uses an SPDX identifier and links to the full canonical text rather than embedding it. Consider including the complete text for easier offline review and license detection.
 - No age verification or minor-safety measures.
-- No self-service data export/account deletion (GDPR right-of-access/right-to-erasure currently only possible manually via the database).
 
 **Other**
 - Reply threads currently show only one level (direct replies), not a full nested reply tree.
 - No retry/backoff on failed AI provider requests (single attempt, the error is surfaced directly to the user).
-- No automated tests, no CI.

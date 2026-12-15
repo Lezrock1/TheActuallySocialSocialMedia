@@ -96,10 +96,12 @@ test("repost comments work for reposter and followers, notify and disappear when
     await page.goto("/");
     const card = page.locator("article").filter({ hasText: `Comment thread ${stamp}` }).first();
     await expect(card).toBeVisible();
-    await expect(card.getByRole("textbox", { name: "Write a comment", exact: true })).toBeVisible();
-    await card.getByRole("textbox", { name: "Write a comment", exact: true }).fill("First comment by Mia");
-    await card.getByRole("button", { name: "Post", exact: true }).click();
-    await expect(card.locator("p").filter({ hasText: "First comment by Mia" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Write a comment", exact: true })).toHaveCount(0);
+    await card.getByRole("button", { name: /^Comments/ }).click();
+    const discussion = page.getByRole("dialog", { name: "Comments", exact: true });
+    await discussion.getByRole("textbox", { name: "Write a comment", exact: true }).fill("First comment by Mia");
+    await discussion.getByRole("button", { name: "Post", exact: true }).click();
+    await expect(discussion.locator("p").filter({ hasText: "First comment by Mia" })).toBeVisible();
     await expect.poll(async () => (await database.comment.findFirst({ where: { repostId: repost.id, text: "First comment by Mia" } }))).not.toBeNull();
     const created = await database.comment.findFirst({ where: { repostId: repost.id, text: "First comment by Mia" } });
     expect(created.repostId).toBe(repost.id);
@@ -108,7 +110,8 @@ test("repost comments work for reposter and followers, notify and disappear when
     });
     expect(reply.status()).toBe(201);
     await page.reload();
-    const replyRow = card.locator(".comment-enter").filter({ hasText: "Reply by Mia" }).last();
+    await card.getByRole("button", { name: /^Comments/ }).click();
+    const replyRow = discussion.locator(".comment-enter").filter({ hasText: "Reply by Mia" }).last();
     await expect(replyRow).toBeVisible();
     await replyRow.getByRole("button", { name: "React with an emoji", exact: true }).click();
     await replyRow.getByRole("button", { name: "React with ❤️", exact: true }).click();
@@ -193,7 +196,7 @@ test("authors see who viewed their story and nobody else can", async ({ page, co
   }
 });
 
-test("browser Back returns to the same place in the Forum", async ({ page }, info) => {
+test("browser Back returns to the same place in Friends", async ({ page }, info) => {
   test.skip(info.project.name !== "android", "Mocked cross-origin /feed responses are not applied in the WebKit project");
   const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
   const now = Date.now();
@@ -235,13 +238,12 @@ test("Story viewer follows a downward swipe and closes past the threshold", asyn
     const dialog = page.getByRole("dialog", { name: "Stories from @leo" });
     const next = dialog.getByRole("button", { name: "Next story", exact: true });
     await expect(next).toBeAttached();
-    const card = dialog.locator("> div");
     await next.dispatchEvent("pointerdown", { clientX: 200, clientY: 200 });
     await next.dispatchEvent("pointermove", { clientX: 202, clientY: 260 });
-    await expect.poll(() => card.evaluate((element) => element.style.transform)).toContain("translateY(60px)");
+    await expect.poll(() => dialog.evaluate((element) => element.style.getPropertyValue("--viewer-y"))).toBe("60px");
     await next.dispatchEvent("pointermove", { clientX: 202, clientY: 200 });
     await next.dispatchEvent("pointerup", { clientX: 202, clientY: 200 });
-    await expect.poll(() => card.evaluate((element) => element.style.transform)).toBe("");
+    await expect.poll(() => dialog.evaluate((element) => element.style.getPropertyValue("--viewer-y"))).toBe("");
     await next.dispatchEvent("pointerdown", { clientX: 200, clientY: 200 });
     await next.dispatchEvent("pointermove", { clientX: 202, clientY: 330 });
     await next.dispatchEvent("pointerup", { clientX: 202, clientY: 330 });
@@ -453,6 +455,12 @@ for (const platform of ["bluesky", "mastodon", "youtube"]) {
       await page.screenshot({ path: `screenshots/${info.project.name}/repost-${platform}.png`, animations: "disabled" });
       await card.getByRole("button", { name: "Undo repost", exact: true }).click();
       await expect.poll(async () => (await feed()).some((item) => item.external?.externalId === stamp)).toBe(false);
+      await expect(page.getByRole("switch", { name: "Bluesky", exact: true })).toHaveCount(0);
+      await page.getByRole("button", { name: "Feed settings", exact: true }).click();
+      const sources = page.getByRole("dialog", { name: "Feed settings", exact: true });
+      await sources.getByText("Platforms in Friends", { exact: true }).click();
+      await expect(sources.getByText("Always on", { exact: true })).toBeVisible();
+      await sources.getByRole("button", { name: "Close", exact: true }).click();
       await page.goto("/settings/appearance");
       await expect(page.getByText("Always on", { exact: true })).toBeVisible();
       const toggle = page.getByRole("switch", { name: "Bluesky", exact: true });
@@ -461,7 +469,7 @@ for (const platform of ["bluesky", "mastodon", "youtube"]) {
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       await page.reload();
       await expect(toggle).toHaveAttribute("aria-checked", "false");
-      await page.getByRole("region", { name: "Forum sources", exact: true }).scrollIntoViewIfNeeded();
+      await page.getByRole("region", { name: "Friends sources", exact: true }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `screenshots/${info.project.name}/feed-sources-${platform}.png`, animations: "disabled" });
     } finally {
       if (block) await database.blockedUser.deleteMany({ where: { id: block.id } });
@@ -515,6 +523,56 @@ test("a repost-only first page paginates beyond twenty posts", async ({ context,
     if (!originalFollow) await database.follow.deleteMany({ where: { followerId: mia.id, followeeId: leo.id } });
     await recipient.request.patch(`${API}/external/preferences`, { data: originalPreferences });
     await recipient.close();
+  }
+});
+
+test("Friends stays in publication order across native posts, reposts and Bluesky posts", async ({ page, context }) => {
+  const leo = await database.user.findUniqueOrThrow({ where: { username: "leo" } });
+  const mia = await database.user.findUniqueOrThrow({ where: { username: "mia" } });
+  const originalPreferences = await (await context.request.get(`${API}/external/preferences`)).json();
+  const stamp = `friends-order-${Date.now()}`;
+  const newestTime = new Date(Date.now() + 60_000);
+  const olderTime = new Date(newestTime.getTime() - 10_000);
+  const source = await database.externalFollow.create({ data: {
+    userId: leo.id, platform: "bluesky", externalId: stamp, handle: stamp,
+    profileUrl: "https://example.test", lastSyncedAt: new Date(),
+  } });
+  try {
+    await context.request.patch(`${API}/external/preferences`, { data: { hiddenPlatforms: [] } });
+    const newest = await database.post.create({ data: { authorId: leo.id, text: `${stamp} newest`, createdAt: newestTime } });
+    const older = await database.post.create({ data: { authorId: leo.id, text: `${stamp} older`, createdAt: olderTime } });
+    await database.comment.create({ data: {
+      authorId: mia.id, postId: older.id, text: "Fresh reply", createdAt: new Date(newestTime.getTime() + 1000),
+    } });
+    const external = await database.externalPost.create({ data: {
+      followId: source.id, platform: "bluesky", externalId: stamp, url: `https://example.test/${stamp}`, publishedAt: newestTime,
+    } });
+    const repost = await database.externalRepost.create({ data: {
+      userId: leo.id, platform: "bluesky", externalId: `${stamp}-repost`, authorHandle: "another-source",
+      profileUrl: "https://example.test", url: `https://example.test/${stamp}-repost`, createdAt: newestTime, publishedAt: olderTime,
+    } });
+
+    const browserFeed = page.waitForRequest((request) => new URL(request.url()).pathname === "/feed");
+    await page.goto("/");
+    expect(new URL((await browserFeed).url()).searchParams.get("view")).toBe("friends");
+    await expect(page.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
+    const seen = [];
+    let cursor = null;
+    for (let index = 0; index < 4; index += 1) {
+      const params = new URLSearchParams({ view: "friends", limit: "1" });
+      if (cursor) params.set("cursor", cursor);
+      const response = await context.request.get(`${API}/feed?${params}`);
+      expect(response.ok()).toBe(true);
+      const result = await response.json();
+      seen.push(result.items[0]?.id);
+      cursor = result.nextCursor;
+    }
+    expect(seen).toEqual([newest.id, `repost:${repost.id}`, `external:${external.id}`, older.id]);
+  } finally {
+    await database.externalFollow.delete({ where: { id: source.id } });
+    await database.externalRepost.deleteMany({ where: { userId: leo.id, externalId: `${stamp}-repost` } });
+    await database.post.deleteMany({ where: { authorId: leo.id, text: { startsWith: stamp } } });
+    await context.request.patch(`${API}/external/preferences`, { data: originalPreferences });
   }
 });
 
@@ -608,11 +666,13 @@ test("mobile navigation stays at viewport bottom, outside transformed content, a
   expect(Math.abs(box.x)).toBeLessThan(2);
   expect(Math.abs(box.width - page.viewportSize().width)).toBeLessThan(2);
   const surface = await nav.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { bottomPadding: parseFloat(style.paddingBottom), background: style.backgroundColor };
+    const surface = element.querySelector(".mobile-dock-surface");
+    const dock = surface.getBoundingClientRect();
+    return { inset: dock.x, bottomPadding: parseFloat(getComputedStyle(element).paddingBottom), width: dock.width };
   });
-  expect(surface.bottomPadding).toBeGreaterThanOrEqual(20);
-  expect(surface.background).toMatch(/^rgb\(/);
+  expect(surface.bottomPadding).toBeGreaterThanOrEqual(12);
+  expect(surface.inset).toBeGreaterThanOrEqual(11);
+  expect(surface.width).toBeLessThan(page.viewportSize().width);
   const field = page.getByRole("textbox").first();
   await field.focus();
   await page.evaluate(() => {
@@ -630,6 +690,42 @@ test("mobile navigation stays at viewport bottom, outside transformed content, a
   box = await nav.boundingBox();
   expect(Math.abs(page.viewportSize().height - box.y - box.height)).toBeLessThan(2);
   await page.screenshot({ path: `screenshots/${info.project.name}/navigation-fixed.png` });
+});
+
+test("horizontal feed swipes change tabs without taking over vertical or edge gestures", async ({ page }) => {
+  await page.goto("/");
+  const source = page.getByRole("heading", { name: "Friends", exact: true });
+  const friendsFeed = page.locator("[data-feed-mode]");
+  await expect(source).toBeVisible();
+  async function swipe(surface, x, y, endX, endY) {
+    await surface.evaluate((target, points) => {
+      const start = new Event("touchstart", { bubbles: true });
+      const end = new Event("touchend", { bubbles: true });
+      Object.defineProperty(start, "touches", { value: [{ clientX: points.x, clientY: points.y }] });
+      Object.defineProperties(end, {
+        touches: { value: [] },
+        changedTouches: { value: [{ clientX: points.endX, clientY: points.endY }] },
+      });
+      target.dispatchEvent(start);
+      target.dispatchEvent(end);
+    }, { x, y, endX, endY });
+  }
+  await swipe(friendsFeed, 18, 180, 218, 183);
+  await swipe(friendsFeed, 260, 340, 255, 170);
+  await expect(source).toBeVisible();
+  await page.evaluate(() => {
+    document.body.style.minHeight = "2400px";
+    window.scrollTo({ top: 650, behavior: "instant" });
+  });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(500);
+  const savedScroll = await page.evaluate(() => scrollY);
+  await swipe(friendsFeed, 265, 222, 125, 225);
+  const news = page.getByRole("heading", { name: "News", exact: true });
+  await expect(news).toBeVisible();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeLessThan(5);
+  await swipe(page.locator("main").filter({ has: news }), 105, 220, 245, 220);
+  await expect(source).toBeVisible();
+  await expect.poll(() => page.evaluate((expected) => Math.abs(scrollY - expected), savedScroll)).toBeLessThan(150);
 });
 
 test("caught-up section stays hidden when every post was already seen", async ({ page }) => {

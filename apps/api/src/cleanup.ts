@@ -17,6 +17,8 @@ export async function cleanupExpiredMedia(): Promise<void> {
     },
   });
 
+  await prisma.qualityMetricBucket.deleteMany({ where: { day: { lt: metricRetentionCutoff } } });
+
   const expiredStories = await prisma.story.findMany({
     where: { expiresAt: { lte: now } },
   });

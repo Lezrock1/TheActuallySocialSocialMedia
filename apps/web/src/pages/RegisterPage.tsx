@@ -1,4 +1,5 @@
-import { useState } from "react";
+import LegalLinks from "../components/LegalLinks.js";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { useAuth, ApiError } from "../auth/AuthContext.js";
@@ -14,18 +15,26 @@ export default function RegisterPage() {
   const [inviteCode, setInviteCode] = useState(
     () => new URLSearchParams(location.hash.slice(1)).get("invite") ?? new URLSearchParams(location.search).get("invite") ?? ""
   );
+  const submitting = useRef(false);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    setPending(true);
     setError(null);
     try {
       await register(email, username, password, inviteCode);
       navigate("/");
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : "Registration failed"
+        err instanceof ApiError ? err.message : "Could not create your account. Try again."
       );
+    } finally {
+      submitting.current = false;
+      setPending(false);
     }
   }
 
@@ -38,7 +47,7 @@ export default function RegisterPage() {
             Server connection issue detected. You can still try signing up, or retry shortly.
           </p>
         )}
-        <form onSubmit={onSubmit} className="flex flex-col gap-3">
+        <form onSubmit={onSubmit} aria-busy={pending} className="flex flex-col gap-3">
           <input
             type="email"
             placeholder="Email"
@@ -72,9 +81,13 @@ export default function RegisterPage() {
             autoComplete="off"
             required
           />
-          {error && <p className="text-sm text-red-600">{error}</p>}
-          <button type="submit" className={btnPrimary}>
-            Create account
+          <label className="flex items-start gap-2 text-sm text-gray-700">
+            <input type="checkbox" required className="mt-1 h-4 w-4 shrink-0" />
+            <span>I accept the <Link className="underline" to="/community" target="_blank" rel="noopener">community rules</Link>.</span>
+          </label>
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+          <button type="submit" disabled={pending} className={btnPrimary}>
+            {pending ? "Creating account…" : error ? "Try again" : "Create account"}
           </button>
         </form>
         <p className="mt-4 text-sm text-gray-500">
@@ -83,6 +96,7 @@ export default function RegisterPage() {
             Log in
           </Link>
         </p>
+        <LegalLinks />
       </div>
     </div>
   );

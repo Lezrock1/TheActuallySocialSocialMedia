@@ -150,6 +150,13 @@ export async function storyRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     const input = parsed.data;
+    const authorId = request.userId!;
+    const requestKey = input.clientRequestId
+      ? { authorId_clientRequestId: { authorId, clientRequestId: input.clientRequestId } }
+      : null;
+    const findPrevious = () => requestKey && prisma.story.findUnique({ where: requestKey, include: storyInclude });
+    const previous = await findPrevious();
+    if (previous) return reply.send({ story: toStoryDto(previous, authorId) });
     if (!(await ownsMedia(request.userId!, input.imageKey))) {
       return reply.code(403).send({ error: "You can only attach your own uploads" });
     }
@@ -176,9 +183,10 @@ export async function storyRoutes(app: FastifyInstance): Promise<void> {
       }
     }
 
-    const story = await prisma.story.create({
+    const result = await prisma.story.create({
       data: {
-        authorId: request.userId!,
+        authorId,
+        clientRequestId: input.clientRequestId,
         imageKey: input.imageKey,
         audioKey: input.audioKey,
         audioDurationMs: input.audioKey ? input.audioDurationMs : null,
@@ -201,9 +209,14 @@ export async function storyRoutes(app: FastifyInstance): Promise<void> {
           : {}),
       },
       include: storyInclude,
+    }).then((story) => ({ story, created: true })).catch(async (error: unknown) => {
+      if (!(error && typeof error === "object" && "code" in error && error.code === "P2002")) throw error;
+      const story = await findPrevious();
+      if (!story) throw error;
+      return { story, created: false };
     });
-    await notifyStoryAudience(story);
-    return reply.code(201).send({ story: toStoryDto(story, request.userId!) });
+    if (result.created) await notifyStoryAudience(result.story);
+    return reply.code(result.created ? 201 : 200).send({ story: toStoryDto(result.story, authorId) });
   });
 
   // Active stories from the user and accounts they follow, grouped by author.

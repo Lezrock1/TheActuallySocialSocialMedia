@@ -19,6 +19,8 @@ function validateProductionSecret(name: string, value: string): void {
 
 const jwtSecret = required("JWT_SECRET");
 const aiKeyEncryptionSecret = required("AI_KEY_ENCRYPTION_SECRET");
+const qualityMetricsToken = process.env.QUALITY_METRICS_TOKEN || undefined;
+if (qualityMetricsToken) validateProductionSecret("QUALITY_METRICS_TOKEN", qualityMetricsToken);
 const bootstrapInviteCode = process.env.BOOTSTRAP_INVITE_CODE;
 const webPushPublicKey = process.env.WEB_PUSH_PUBLIC_KEY;
 const webPushPrivateKey = process.env.WEB_PUSH_PRIVATE_KEY;
@@ -35,6 +37,7 @@ export const env = {
   port: Number(process.env.PORT ?? 4000),
   databaseUrl: required("DATABASE_URL"),
   jwtSecret,
+  qualityMetricsToken,
   bootstrapInviteCode,
   openRouterApiKey: process.env.OPENROUTER_API_KEY,
   // Shared default provider for everyone; needs both values.
@@ -49,6 +52,7 @@ export const env = {
   aiKeyEncryptionSecret,
   corsOrigin: process.env.CORS_ORIGIN ?? "http://localhost:5173",
   nodeEnv,
+  communityRulesRequired: process.env.COMMUNITY_RULES_REQUIRED === "true",
   // Local Ollama etc.; ignored in production so private networks stay unreachable.
   allowPrivateAiUrls: nodeEnv !== "production" && process.env.ALLOW_PRIVATE_AI_URLS === "true",
   s3Endpoint: process.env.S3_ENDPOINT ?? "http://localhost:8333",

@@ -1,3 +1,4 @@
+import { env } from "../env.js";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -124,6 +125,7 @@ export async function mediaRoutes(app: FastifyInstance): Promise<void> {
     "/media/:key",
     { preHandler: requireAuth },
     async (request, reply) => {
+      reply.header("Timing-Allow-Origin", env.corsOrigin);
       const key = request.params.key;
       const access = await canReadMedia(request.userId!, key);
       if (!access.allowed) {
