@@ -91,7 +91,7 @@ html[data-theme="dark"] {
 .app-layout[data-layout="dashboard"] { --app-content-width: 56rem; }
 .app-content {
   width: 100%;
-  max-width: var(--app-content-width);
+  max-width: var(--app-content-width, 42rem);
   margin-inline: auto;
   padding-inline: 1rem;
 }
@@ -101,8 +101,13 @@ html[data-theme="dark"] {
 @media (min-width: 640px) {
   .app-page, .app-community-rules { padding-block-start: 2rem; }
 }
+.chat-columns { display: grid; gap: 1rem; }
 @media (min-width: 1024px) {
   .app-layout[data-layout="chat"] { --app-content-width: 80rem; }
+  .chat-columns {
+    grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+    align-items: start;
+  }
 }
 
 .community-rules-card {

@@ -1517,7 +1517,7 @@ export default function DMsPage() {
       <NavBar />
       {encryptionError && <p role="alert" className="mb-3 text-xs text-red-600">{encryptionError}</p>}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(300px,380px)_minmax(0,1fr)] lg:items-start">
+      <div className="chat-columns">
         <div className={`w-full min-w-0 ${activeId ? "hidden lg:block" : ""}`}>
           <div role="tablist" aria-label="Messages view" className="mb-3 inline-flex max-w-full gap-1 border-b border-gray-200 pb-2">
             <button
