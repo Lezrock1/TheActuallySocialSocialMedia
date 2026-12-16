@@ -114,6 +114,7 @@ test.describe("Drafts", () => {
   test.use({ storageState: ".auth/ivy.json" });
 
   test("post editor restores a dismissed draft, recovers from failure and accepts one retry", async ({ page, context, browserName }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
     const caption = `Morning walk ${browserName} ${Date.now()}`;
     let submissions = 0;
     let uploaded = 0;
@@ -163,6 +164,14 @@ test.describe("Drafts", () => {
       await expect(post).toHaveCount(1);
       expect(submissions).toBe(2);
       expect(uploaded).toBe(1);
+      // A one-line photo post should leave its controls above the floating navigation.
+      const actions = post.locator(".feed-card-action");
+      const dock = page.locator(".mobile-dock-surface");
+      await expect.poll(async () => {
+        const top = (await dock.boundingBox())?.y ?? 0;
+        const buttons = await actions.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
+        return buttons.length >= 2 && buttons.every(({ bottom, height, width }) => bottom <= top && height >= 44 && width >= 44);
+      }).toBe(true);
       await post.getByRole("button", { name: "Post options" }).click();
       const options = page.getByRole("dialog", { name: "Post options" });
       await expect(options.getByRole("link", { name: "Open post" })).toHaveAttribute("href", `/post/${postId}`);
