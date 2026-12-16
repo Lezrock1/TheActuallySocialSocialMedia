@@ -822,7 +822,7 @@ html[data-theme="dark"] textarea.friends-compose-input::placeholder { color: var
 }
 :is(.mobile-dock-surface, .dock-link, .app-page)[data-section="snaps"] {
   --section-color: #8f6b00;
-  --section-tint: #f9f0cf;
+  --section-tint: #fff8df;
   --section-badge: #fffc00;
   --section-badge-text: #272300;
 }
@@ -856,8 +856,9 @@ html[data-theme="dark"] :is(.mobile-dock-surface, .dock-link, .app-page)[data-se
   position: absolute;
   inset: 0 4px;
   border-radius: 2rem;
-  background-color: currentColor;
-  opacity: 0.1;
+  /* Keep the label contrast stable when an image passes beneath the glass. */
+  background-color: var(--section-tint, var(--glass-accent-fill));
+  transition: background-color var(--motion-quick);
 }
 .mobile-dock-indicator[data-visible="false"] { opacity: 0; }
 .dock-link, .dock-camera {
