@@ -1,6 +1,9 @@
+import { useSystemClose } from "../lib/useSystemClose.js";
+import { fitOverlayToKeyboard } from "../lib/overlayViewport.js";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useConversationDrafts, type ChatImageDraft, type ReplyTarget } from "../components/chat/useConversationDrafts.js";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { MAX_LIVE_ROOM_PARTICIPANTS } from "@app/shared";
@@ -115,27 +118,9 @@ interface PendingMessage {
   mediaKey?: string | null;
 }
 
-interface ReplyTarget {
-  id: string;
-  senderUsername: string;
-  text: string;
-}
-
 interface ForwardDraft {
   senderUsername: string;
   parsed: ParsedMessage;
-}
-
-interface SnapReplyDraftContext {
-  snapId: string;
-  authorUsername: string;
-  createdAt: string;
-  image: Blob;
-}
-
-interface ChatImageDraft {
-  blob: Blob;
-  filename: string;
 }
 
 function LocalBlobImage({ blob, alt, className }: { blob: Blob | null; alt: string; className: string }) {
@@ -276,6 +261,19 @@ function conversationDisplayName(conversation: ConversationSummary, userId?: str
   return conversation.members.filter((member) => member.id !== userId).map((member) => `@${member.username}`).join(", ") || "Group chat";
 }
 
+function scrollChatToEnd(container: HTMLElement) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  container.scrollTo({ top: container.scrollHeight, behavior: reduced ? "instant" : "smooth" });
+}
+
+function PhotoIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" width="21" height="21" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="3" width="18" height="18" rx="4" /><circle cx="9" cy="9" r="1.5" /><path d="m3 17 4-4a2 2 0 0 1 3 0l2 2 3-3a2 2 0 0 1 3 0l3 3" />
+    </svg>
+  );
+}
+
 export default function DMsPage() {
   const { user } = useAuth();
   const conversationBackgroundStyle = useConversationBackground();
@@ -312,7 +310,14 @@ export default function DMsPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeId, setActiveId] = useState<string | null>(() => searchParams.get("conversation"));
+  const activeId = searchParams.get("conversation") || null;
+  const drafts = useConversationDrafts(activeId);
+  const { messageText, imageDraft, imageBusy, storyReplyContext, snapReplyContext,
+    replyTarget, messageError, voiceBusy, failedVoice, otherDrafts } = drafts.current;
+  const setMessageError = (messageError: string | null) => drafts.update({ messageError });
+  const setReplyTarget = (replyTarget: ReplyTarget | null) => drafts.update({ replyTarget });
+  const listScroll = useRef<number | null>(null);
+  const closeTimer = useRef<number | null>(null);
   const [chatSearch, setChatSearch] = useState("");
   const [chatFilter, setChatFilter] = useState<"all" | "unread" | "groups" | "pinned">("all");
   const [pinnedChatIds, setPinnedChatIds] = useState<string[]>(() => {
@@ -332,12 +337,7 @@ export default function DMsPage() {
   const [startingConversation, setStartingConversation] = useState(false);
   const [chatStartError, setChatStartError] = useState<string | null>(null);
   const [groupStartError, setGroupStartError] = useState(false);
-  const [messageText, setMessageText] = useState("");
-  const [imageDraft, setImageDraft] = useState<ChatImageDraft | null>(null);
-  const [imageBusy, setImageBusy] = useState(false);
   const [selfieReplyTarget, setSelfieReplyTarget] = useState<ReplyTarget | null>(null);
-  const [storyReplyContext, setStoryReplyContext] = useState<StoryReplyContext | null>(null);
-  const [snapReplyContext, setSnapReplyContext] = useState<SnapReplyDraftContext | null>(null);
   const [messageView, setMessageView] = useState<"chats" | "create_group" | "live_rooms">(() =>
     searchParams.get("view") === "live_rooms" ? "live_rooms" : "chats"
   );
@@ -345,20 +345,20 @@ export default function DMsPage() {
   const [groupName, setGroupName] = useState("");
   const [deviceKeyReady, setDeviceKeyReady] = useState(false);
   const [encryptionError, setEncryptionError] = useState<string | null>(null);
-  const [messageError, setMessageError] = useState<string | null>(null);
-  const [decryptedMessages, setDecryptedMessages] = useState<Record<string, string>>({});
-  const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [decryptedMessages, setDecryptedMessages] = useState<ReadonlyMap<EncryptedMessagePayload, string>>(() => new Map());
+  const conversationRef = useRef<HTMLElement>(null);
+  const stackRef = useRef<HTMLDivElement>(null);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [meetupOpen, setMeetupOpen] = useState(false);
   const [editingMeetup, setEditingMeetup] = useState<MeetupContent | null>(null);
   const [cancelMeetupId, setCancelMeetupId] = useState<string | null>(null);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [safetyVersion, setSafetyVersion] = useState(0);
-  const [voiceBusy, setVoiceBusy] = useState(false);
   const [rsvpBusy, setRsvpBusy] = useState<string | null>(null);
   const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([]);
-  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
   const [initialUnreadCount, setInitialUnreadCount] = useState(0);
   const [actionMessageId, setActionMessageId] = useState<string | null>(null);
+  useSystemClose(!!actionMessageId, () => setActionMessageId(null));
   const [forwardDraft, setForwardDraft] = useState<ForwardDraft | null>(null);
   const [forwardTargetId, setForwardTargetId] = useState<string | null>(null);
   const [forwardSearch, setForwardSearch] = useState("");
@@ -383,15 +383,32 @@ export default function DMsPage() {
   const recorder = useAudioRecorder({ maxMs: MAX_VOICE_MESSAGE_MS, onFinished: (recording) => void sendVoice(recording) });
 
   useEffect(() => {
-    if (searchParams.get("view") !== "live_rooms") return;
-    setActiveId(null);
-    setMessageView("live_rooms");
-  }, [searchParams]);
+    if (activeId) setMessageView("chats");
+    else if (searchParams.get("view") === "live_rooms") setMessageView("live_rooms");
+  }, [activeId, searchParams]);
 
-  useEffect(() => {
-    const conversationId = searchParams.get("conversation");
-    if (conversationId) { setActiveId(conversationId); setMessageView("chats"); }
-  }, [searchParams]);
+  useLayoutEffect(() => {
+    setChatClosing(false);
+    setActionMessageId(null);
+    setSelfieReplyTarget(null);
+    setSecurityOpen(false);
+    setToolsOpen(false);
+    setForwardDraft(null);
+    setMeetupOpen(false);
+    setEditingMeetup(null);
+    setCancelMeetupId(null);
+    setNewBelowCount(0);
+    setShowJumpToLatest(false);
+    prependScrollAnchorRef.current = null;
+    topAutoLoadReadyRef.current = true;
+    sendKeepFocusRef.current = false;
+    return () => {
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+      releaseSwipe();
+      recorder.cancel();
+    };
+  }, [activeId, recorder.cancel]);
 
   useEffect(() => {
     localStorage.setItem(PINNED_CHATS_KEY, JSON.stringify(pinnedChatIds.slice(0, 30)));
@@ -401,58 +418,28 @@ export default function DMsPage() {
     const state = location.state as {
       draftMessage?: unknown;
       storyReply?: Partial<StoryReplyContext>;
-      snapReply?: Partial<SnapReplyDraftContext>;
     } | null;
-    if (typeof state?.draftMessage !== "string" || !state.draftMessage) return;
-    setMessageText(state.draftMessage);
+    if (!activeId || typeof state?.draftMessage !== "string" || !state.draftMessage) return;
+    drafts.update({ messageText: state.draftMessage });
     if (
       typeof state.storyReply?.storyId === "string" &&
       typeof state.storyReply.imageKey === "string" &&
       typeof state.storyReply.authorUsername === "string" &&
       typeof state.storyReply.createdAt === "string"
     ) {
-      setStoryReplyContext({
+      drafts.update({ storyReplyContext: {
         storyId: state.storyReply.storyId,
         imageKey: state.storyReply.imageKey,
         authorUsername: state.storyReply.authorUsername,
         createdAt: state.storyReply.createdAt,
-      });
-    }
-    if (
-      typeof state.snapReply?.snapId === "string" &&
-      typeof state.snapReply.authorUsername === "string" &&
-      typeof state.snapReply.createdAt === "string" &&
-      state.snapReply.image instanceof Blob
-    ) {
-      setSnapReplyContext({
-        snapId: state.snapReply.snapId,
-        authorUsername: state.snapReply.authorUsername,
-        createdAt: state.snapReply.createdAt,
-        image: state.snapReply.image,
-      });
+      } });
     }
     navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
-  }, [location.key, location.pathname, location.search, location.state, navigate]);
+  }, [activeId, location.key, location.pathname, location.search, location.state, navigate]);
 
-  useEffect(() => {
-    const viewport = window.visualViewport;
-    if (!viewport) return;
-
-    const updateOffset = () => {
-      const offset = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
-      setKeyboardOffset(offset);
-    };
-
-    updateOffset();
-    viewport.addEventListener("resize", updateOffset);
-    viewport.addEventListener("scroll", updateOffset);
-    window.addEventListener("orientationchange", updateOffset);
-    return () => {
-      viewport.removeEventListener("resize", updateOffset);
-      viewport.removeEventListener("scroll", updateOffset);
-      window.removeEventListener("orientationchange", updateOffset);
-    };
-  }, []);
+  useLayoutEffect(() => {
+    if (activeId) return fitOverlayToKeyboard(conversationRef.current, matchMedia("(max-width: 1023px)"));
+  }, [activeId]);
 
   const { data: conversations = [], isLoading: conversationsLoading, isError: conversationsFailed, refetch: retryConversations } = useQuery({
     queryKey: ["conversations"],
@@ -525,8 +512,8 @@ export default function DMsPage() {
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled: !!activeId,
   });
-  const messagePages = messagesQuery.data?.pages ?? [];
-  const messages = [...messagePages].reverse().flatMap((page) => page.messages);
+  const messages = useMemo(() =>
+    [...(messagesQuery.data?.pages ?? [])].reverse().flatMap((page) => page.messages), [messagesQuery.data]);
   const messagesLoaded = messagesQuery.isSuccess;
   const messagesFetching = messagesQuery.isFetching;
   const newestMessageId = messages[messages.length - 1]?.id ?? null;
@@ -567,7 +554,6 @@ export default function DMsPage() {
       wasAtBottomRef.current = true;
       scrolledConversationRef.current = activeId;
       lastVisibleMessageIdRef.current = newestMessageId;
-      pinToBottomFor(700);
       return;
     }
 
@@ -583,7 +569,7 @@ export default function DMsPage() {
 
     if (newestMessageId && newestMessageId !== lastVisibleMessageIdRef.current) {
       if (wasAtBottomRef.current) {
-        container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+        scrollChatToEnd(container);
       }
       lastVisibleMessageIdRef.current = newestMessageId;
     } else if (wasAtBottomRef.current) {
@@ -598,28 +584,39 @@ export default function DMsPage() {
     const target = messageRefs.current[unreadAnchorMessageId];
     if (!target) return;
     unreadAnchoredConversationRef.current = activeId;
-    target.scrollIntoView({ block: "start", behavior: "smooth" });
+    const container = messageScrollRef.current;
+    const top = container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top;
+    container.scrollTo({ top, behavior: "instant" });
+    wasAtBottomRef.current = container.scrollHeight - container.clientHeight - container.scrollTop <= 120;
   }, [activeId, initialUnreadCount, messagesLoaded, unreadAnchorMessageId]);
 
-  // Late layout changes (decryption, thumbnails) keep the view on the newest message until the user scrolls.
-  function pinToBottomFor(durationMs: number) {
-    const end = performance.now() + durationMs;
-    const tick = () => {
-      const container = messageScrollRef.current;
-      if (!container || !wasAtBottomRef.current) return;
-      container.scrollTop = container.scrollHeight;
-      if (performance.now() < end) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  }
+  // React only to changes in the message stack or viewport. Never pull a reader
+  // back to the bottom just because they focused the composer.
+  useLayoutEffect(() => {
+    const container = messageScrollRef.current;
+    const stack = stackRef.current;
+    if (!activeId || !container || !stack) return;
+    const observer = new ResizeObserver(() => {
+      if (wasAtBottomRef.current && container.scrollHeight > container.clientHeight) {
+        container.scrollTop = container.scrollHeight;
+      }
+    });
+    observer.observe(container);
+    observer.observe(stack);
+    return () => observer.disconnect();
+  }, [activeId]);
 
   function trackMessageScroll() {
     const container = messageScrollRef.current;
     if (!container) return;
     const distance = container.scrollHeight - (container.scrollTop + container.clientHeight);
     wasAtBottomRef.current = distance <= 120;
-    setShowJumpToLatest(distance > 320);
-    if (distance <= 120) setNewBelowCount(0);
+    // Keep the control stationary until the last bubble has actually arrived.
+    if (distance > 320) setShowJumpToLatest(true);
+    if (distance <= 1) {
+      setShowJumpToLatest(false);
+      setNewBelowCount(0);
+    }
     if (container.scrollTop > 140) topAutoLoadReadyRef.current = true;
     if (container.scrollTop < 60 && topAutoLoadReadyRef.current) {
       topAutoLoadReadyRef.current = false;
@@ -628,8 +625,8 @@ export default function DMsPage() {
   }
 
   function jumpToLatest() {
-    messageScrollRef.current?.scrollTo({ top: messageScrollRef.current.scrollHeight, behavior: "smooth" });
-    setNewBelowCount(0);
+    const container = messageScrollRef.current;
+    if (container) scrollChatToEnd(container);
   }
 
   function setTypingState(conversationId: string, userId: string, typing: boolean) {
@@ -678,19 +675,28 @@ export default function DMsPage() {
     }, 4000);
   }
 
+  function openConversation(id: string) {
+    if (!activeId) listScroll.current = window.scrollY;
+    setSearchParams({ conversation: id }, {
+      replace: !!activeId,
+      state: { fromChatList: !activeId || !!location.state?.fromChatList },
+    });
+  }
+
   function closeChat() {
-    if (chatClosing) return;
+    if (chatClosing || closeTimer.current !== null) return;
+    composerInputRef.current?.blur();
     const finishClosing = () => {
-      setActiveId(null);
-      setSearchParams({});
-      setChatClosing(false);
+      closeTimer.current = null;
+      if (location.state?.fromChatList && history.state?.idx > 0) navigate(-1);
+      else setSearchParams({}, { replace: true });
     };
     if (matchMedia("(min-width: 1024px), (prefers-reduced-motion: reduce)").matches) {
       finishClosing();
       return;
     }
     setChatClosing(true);
-    window.setTimeout(finishClosing, 170);
+    closeTimer.current = window.setTimeout(finishClosing, 170);
   }
 
   // Leaving a chat must not leave the other side staring at "typing…".
@@ -709,8 +715,12 @@ export default function DMsPage() {
   }, [activeId, messagesLoaded]);
 
   useLayoutEffect(() => {
-    if (activeId || !openedChatButtonRef.current) return;
-    openedChatButtonRef.current.focus({ preventScroll: true });
+    if (activeId) return;
+    if (listScroll.current !== null) {
+      window.scrollTo({ top: listScroll.current, behavior: "instant" });
+      listScroll.current = null;
+    }
+    openedChatButtonRef.current?.focus({ preventScroll: true });
     openedChatButtonRef.current = null;
   }, [activeId]);
 
@@ -738,7 +748,7 @@ export default function DMsPage() {
     const container = messageScrollRef.current;
     if (!container || activePendingCount === 0) return;
     wasAtBottomRef.current = true;
-    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    scrollChatToEnd(container);
     setNewBelowCount(0);
   }, [activePendingCount]);
 
@@ -760,9 +770,12 @@ export default function DMsPage() {
     };
   }, [activeId]);
 
-  useEffect(() => {
-    if (!messageText && composerInputRef.current) composerInputRef.current.style.height = "";
-  }, [messageText]);
+  useLayoutEffect(() => {
+    const input = composerInputRef.current;
+    if (!input) return;
+    input.style.height = "";
+    if (messageText) input.style.height = `${input.scrollHeight + 2}px`;
+  }, [activeId, messageText, recorder.recording]);
 
   useEffect(() => {
     if (!activeId) {
@@ -818,12 +831,14 @@ export default function DMsPage() {
   const allMembersHaveKeys = !!activeConversation &&
     activeConversation.members.length > 0 &&
     activeConversation.members.every((member) => membersWithKeys.has(member.id));
-  const parsedMessages = messages.map((message) => ({
-    message,
-    parsed: parseMessageContent(message.isEncrypted ? decryptedMessages[message.id] ?? "" : message.text ?? ""),
-    decrypting: message.isEncrypted && decryptedMessages[message.id] === undefined,
-  }));
-  const visibleParsedMessages = parsedMessages.filter(({ message }) => !hiddenMessageIds.has(message.id));
+  const parsedMessages = useMemo(() => messages.map((message) => {
+    const text = !message.isEncrypted ? message.text : message.encryptedPayload
+      ? decryptedMessages.get(message.encryptedPayload)
+      : "Unable to decrypt on this device.";
+    return { message, parsed: parseMessageContent(text ?? ""), decrypting: message.isEncrypted && text === undefined };
+  }), [messages, decryptedMessages]);
+  const visibleParsedMessages = useMemo(() =>
+    parsedMessages.filter(({ message }) => !hiddenMessageIds.has(message.id)), [parsedMessages, hiddenMessageIds]);
   const visiblePendingMessages = pendingMessages
     .filter((pending) => pending.conversationId === activeId)
     .map((pending) => ({
@@ -847,12 +862,12 @@ export default function DMsPage() {
       .slice(-3)
       .reverse();
   }, [visibleParsedMessages]);
-  const attendance = computeMeetupAttendance(
+  const attendance = useMemo(() => computeMeetupAttendance(
     parsedMessages.map(({ message, parsed }) => ({ senderId: message.senderId, parsed }))
-  );
-  const meetupStates = computeMeetupStates(
+  ), [parsedMessages]);
+  const meetupStates = useMemo(() => computeMeetupStates(
     parsedMessages.map(({ message, parsed }) => ({ id: message.id, senderId: message.senderId, parsed }))
-  );
+  ), [parsedMessages]);
   const [reminderVersion, setReminderVersion] = useState(0);
   useEffect(() => {
     if (!user || !activeId || !messagesLoaded) return;
@@ -964,30 +979,33 @@ export default function DMsPage() {
     };
   }, [user]);
 
+  // React Query preserves unchanged payload objects. Only decrypt new or
+  // replaced messages, and retain results for the current conversation alone.
   useEffect(() => {
-    if (!user || messages.length === 0) return;
+    const payloads = new Set(messages.flatMap((message) =>
+      message.isEncrypted && message.encryptedPayload ? [message.encryptedPayload] : []));
+    const missing = [...payloads].filter((payload) => !decryptedMessages.has(payload));
+    if (!user || (!missing.length && payloads.size === decryptedMessages.size)) return;
+    const next = new Map([...decryptedMessages].filter(([payload]) => payloads.has(payload)));
+    if (!missing.length) {
+      setDecryptedMessages(next);
+      return;
+    }
     let cancelled = false;
     void (async () => {
-      const localKeys = await getDeviceEncryptionKeys(user.id);
-      const decrypted = await Promise.all(messages.map(async (message) => {
-        if (!message.isEncrypted || !message.encryptedPayload) return null;
+      const keys = await getDeviceEncryptionKeys(user.id).catch(() => []);
+      if (cancelled) return;
+      await Promise.all(missing.map(async (payload) => {
         try {
-          return [message.id, await decryptMessage(message.encryptedPayload, localKeys)] as const;
+          next.set(payload, await decryptMessage(payload, keys));
         } catch {
-          return [message.id, "Unable to decrypt on this device."] as const;
+          next.set(payload, "Unable to decrypt on this device.");
         }
       }));
-      if (!cancelled) {
-        setDecryptedMessages((current) => ({
-          ...current,
-          ...Object.fromEntries(decrypted.filter((item): item is NonNullable<typeof item> => item !== null)),
-        }));
-      }
+      if (!cancelled) setDecryptedMessages(next);
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [messages, user]);
+    return () => { cancelled = true; };
+  }, [messages, user, decryptedMessages]);
 
   function loadOlderMessages() {
     if (!messagesQuery.hasNextPage || messagesQuery.isFetchingNextPage || !messageScrollRef.current) return;
@@ -1012,7 +1030,7 @@ export default function DMsPage() {
       });
       setFriendSearch("");
       setFriendPickerOpen(false);
-      setActiveId(res.conversationId);
+      openConversation(res.conversationId);
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
     } catch {
       setChatStartError(username);
@@ -1037,7 +1055,7 @@ export default function DMsPage() {
       setFriendSearch("");
       setFriendPickerOpen(false);
       setMessageView("chats");
-      setActiveId(res.conversationId);
+      openConversation(res.conversationId);
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
     } catch {
       setGroupStartError(true);
@@ -1191,10 +1209,7 @@ export default function DMsPage() {
       createdAt: new Date().toISOString(),
     }]);
     // Clear right away so the next message can be typed while this one is still being sent.
-    setMessageText("");
-    setStoryReplyContext(null);
-    setSnapReplyContext(null);
-    setReplyTarget(null);
+    drafts.clear();
     if (keepKeyboard) composerInputRef.current?.focus({ preventScroll: true });
     try {
       let snapReply: SnapReplyContext | null = null;
@@ -1224,11 +1239,7 @@ export default function DMsPage() {
       setPendingMessages((current) => current.filter((message) => message.id !== pendingId));
     } catch (error) {
       setPendingMessages((current) => current.filter((message) => message.id !== pendingId));
-      setMessageText((current) => current || draft);
-      setStoryReplyContext(replyContext);
-      setSnapReplyContext(snapContext);
-      setReplyTarget(activeReplyTarget);
-      setMessageError(error instanceof Error ? error.message : "Could not encrypt this message");
+      drafts.recover(drafts.current, error instanceof Error ? error.message : "Could not encrypt this message");
     }
   }
 
@@ -1244,7 +1255,7 @@ export default function DMsPage() {
     }
     setMessageError(null);
     stopTyping();
-    setImageBusy(true);
+    drafts.update({ imageBusy: true });
     const conversationId = activeId;
     const pendingId = `pending-${crypto.randomUUID()}`;
     const draft: ChatImageDraft = { blob, filename: blob instanceof File ? blob.name : "selfie.jpg" };
@@ -1255,9 +1266,7 @@ export default function DMsPage() {
       text: "Photo",
       createdAt: new Date().toISOString(),
     }]);
-    setImageDraft(null);
-    setMessageText("");
-    setReplyTarget(null);
+    if (imageDraft?.blob === blob) drafts.clear();
     try {
       const sourceFile = new File([blob], draft.filename, { type: blob.type || "image/jpeg" });
       const prepared = await resizeImageForUpload(sourceFile, 1600);
@@ -1275,12 +1284,12 @@ export default function DMsPage() {
       setPendingMessages((current) => current.filter((message) => message.id !== pendingId));
     } catch (error) {
       setPendingMessages((current) => current.filter((message) => message.id !== pendingId));
-      setImageDraft(draft);
-      setMessageText(caption);
-      setReplyTarget(target);
-      setMessageError(error instanceof Error ? error.message : "Could not encrypt this photo.");
+      drafts.recover({
+        imageDraft: draft, messageText: caption, replyTarget: target,
+        storyReplyContext: null, snapReplyContext: null,
+      }, error instanceof Error ? error.message : "Could not encrypt this photo.");
     } finally {
-      setImageBusy(false);
+      drafts.update({ imageBusy: false });
     }
   }
 
@@ -1297,13 +1306,16 @@ export default function DMsPage() {
       return;
     }
     setMessageError(null);
-    setImageDraft({ blob: file, filename: file.name });
+    drafts.update({ imageDraft: { blob: file, filename: file.name } });
   }
 
   async function sendVoice(recording: AudioRecording) {
-    if (recording.durationMs < 700) return;
-    setMessageError(null);
-    setVoiceBusy(true);
+    if (voiceBusy) return;
+    if (recording.durationMs < 700) {
+      setMessageError("Record for at least a second, then tap send.");
+      return;
+    }
+    drafts.update({ voiceBusy: true, messageError: null });
     try {
       const [encrypted, peaks] = await Promise.all([encryptAudioBlob(recording.blob), computePeaks(recording.blob)]);
       const mediaKey = await uploadMedia(encrypted.file, { resize: false });
@@ -1314,10 +1326,14 @@ export default function DMsPage() {
         durationMs: recording.durationMs,
         peaks,
       }), mediaKey);
+      drafts.update({ failedVoice: null });
     } catch (error) {
-      setMessageError(error instanceof Error ? error.message : "Could not send the voice message.");
+      drafts.update({
+        failedVoice: recording,
+        messageError: error instanceof Error ? error.message : "Could not send the voice message.",
+      });
     } finally {
-      setVoiceBusy(false);
+      drafts.update({ voiceBusy: false });
     }
   }
 
@@ -1372,8 +1388,7 @@ export default function DMsPage() {
       body: JSON.stringify({ encryptedPayload }),
     });
     await queryClient.invalidateQueries({ queryKey: ["conversations"] });
-    setActiveId(created.conversationId);
-    setSearchParams({ conversation: created.conversationId });
+    openConversation(created.conversationId);
   }
 
   async function updateMeetup(draft: MeetupDraft) {
@@ -1509,6 +1524,7 @@ export default function DMsPage() {
   const typingLabel = typingIds.length === 0 ? null : activeConversation?.isGroup
     ? `${typingIds.slice(0, 2).map((id) => `@${activeConversation.members.find((member) => member.id === id)?.username ?? "someone"}`).join(", ")} ${typingIds.length > 1 ? "are" : "is"} typing`
     : "typing";
+  const attachmentDisabled = !deviceKeyReady || !allMembersHaveKeys || !!imageDraft || imageBusy;
   const normalizedForwardSearch = forwardSearch.trim().replace(/^@/, "").toLocaleLowerCase();
   const forwardableConversations = conversations.filter((conversation) => {
     if (!normalizedForwardSearch) return true;
@@ -1737,7 +1753,7 @@ export default function DMsPage() {
                   onMouseEnter={() => warmChat(c.id)}
                   onClick={(event) => {
                     openedChatButtonRef.current = event.currentTarget;
-                    setActiveId(c.id);
+                    openConversation(c.id);
                   }}
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
@@ -1764,7 +1780,9 @@ export default function DMsPage() {
                       </span>
                     </span>
                     <span className="mt-0.5 flex min-w-0 items-center gap-2">
-                      {typingByConversation[c.id]?.length ? (
+                      {drafts.hasDraft(c.id) ? (
+                        <span className="text-[13px] font-medium chat-unread-text">Draft</span>
+                      ) : typingByConversation[c.id]?.length ? (
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-5 chat-unread-text">typing<TypingDots /></span>
                       ) : (<>
                       {c.lastMessage?.isEncrypted && (
@@ -1831,8 +1849,8 @@ export default function DMsPage() {
         {activeId && (
           <section
             key={activeId}
-            className={`chat-conversation fixed inset-x-0 top-0 z-[56] flex flex-col bg-gray-50 lg:relative lg:inset-auto lg:z-auto lg:h-[calc(100dvh-12rem)] lg:min-h-[34rem] lg:overflow-hidden lg:rounded-[var(--chrome-radius)] lg:border lg:border-[color:var(--glass-line)] ${chatClosing ? "chat-slide-out" : "chat-slide-in"}`}
-            style={{ bottom: keyboardOffset }}
+            className={`chat-conversation fixed inset-0 z-[56] flex flex-col bg-gray-50 lg:relative lg:inset-auto lg:z-auto lg:h-[calc(100dvh-12rem)] lg:min-h-[34rem] lg:overflow-hidden lg:rounded-[var(--chrome-radius)] lg:border lg:border-[color:var(--glass-line)] ${chatClosing ? "chat-slide-out" : "chat-slide-in"}`}
+            ref={conversationRef}
             aria-label="Conversation"
           >
             <div className="chat-conversation-header shrink-0">
@@ -1938,7 +1956,7 @@ export default function DMsPage() {
                   <button
                     key={mediaKey}
                     type="button"
-                    onClick={() => setMessageText((current) => `${current ? `${current}\n` : ""}${mediaUrl(mediaKey)}`)}
+                    onClick={() => drafts.update({ messageText: `${messageText ? `${messageText}\n` : ""}${mediaUrl(mediaKey)}` })}
                     className="shrink-0 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 hover:bg-gray-100"
                   >
                     Voice clip
@@ -1957,7 +1975,9 @@ export default function DMsPage() {
                 ))}
               </div>
             )}
-            <div ref={messageScrollRef} onScroll={trackMessageScroll} style={conversationBackgroundStyle} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] px-3 py-3 sm:px-[max(0.75rem,calc((100%-42rem)/2))]">
+            <div className="relative flex min-h-0 flex-1">
+              <div ref={messageScrollRef} onScroll={trackMessageScroll} style={conversationBackgroundStyle} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] px-3 py-3 sm:px-[max(0.75rem,calc((100%-42rem)/2))]">
+              <div ref={stackRef} className="flex min-h-full shrink-0 flex-col gap-0.5">
               {messagesQuery.isPending && (
                 <div aria-hidden="true" className="space-y-2 px-1 py-2">
                   <div className="skeleton h-14 w-2/3 rounded-lg" />
@@ -2115,7 +2135,7 @@ export default function DMsPage() {
                     {parsed.kind === "image" ? (
                       <MessageImage image={parsed.image} suppressOpen={actionMessageId === message.id} />
                     ) : parsed.kind === "voice" ? (
-                      <VoiceMessage voice={parsed.voice} tone="light" />
+                      <VoiceMessage key={parsed.voice.mediaKey} voice={parsed.voice} tone="light" />
                     ) : parsed.kind === "text" ? (
                       <p className="whitespace-pre-wrap">{decrypting ? "Decrypting message..." : parsed.text}</p>
                     ) : parsed.kind === "meetup" ? (
@@ -2244,12 +2264,14 @@ export default function DMsPage() {
                   <p className="rounded-full bg-white/90 px-4 py-2 text-sm text-gray-500 shadow-sm">No messages yet. Say hi!</p>
                 </div>
               )}
+              </div>
+              </div>
               {(showJumpToLatest || newBelowCount > 0) && (
                 <button
                   type="button"
                   onClick={jumpToLatest}
                   aria-label={newBelowCount > 0 ? `Jump to latest message, ${newBelowCount} new` : "Jump to latest message"}
-                  className="chat-badge-pop sticky bottom-1 z-10 mt-1 flex h-10 w-10 shrink-0 items-center justify-center self-end rounded-full border border-gray-200 bg-white text-gray-600 shadow-md transition-transform active:scale-90"
+                  className="chat-badge-pop absolute bottom-3 right-3 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-md transition-transform active:scale-90"
                 >
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
                   {newBelowCount > 0 && (
@@ -2258,7 +2280,26 @@ export default function DMsPage() {
                 </button>
               )}
             </div>
+            {otherDrafts.length > 0 && (
+              <div className="flex shrink-0 items-center justify-between gap-2 px-4 text-sm">
+                <span role="status">{otherDrafts.length === 1 ? "One more unsent draft" : `${otherDrafts.length} more unsent drafts`}</span>
+                <button type="button" className="pressable min-h-11 font-semibold chat-unread-text" onClick={drafts.switchDraft}>
+                  {messageText || imageDraft || replyTarget || storyReplyContext || snapReplyContext ? "Switch drafts" : "Restore draft"}
+                </button>
+              </div>
+            )}
             {messageError && <p role="alert" className="shrink-0 bg-red-50 px-4 py-1.5 text-xs text-red-700">{messageError}</p>}
+            {failedVoice && (
+              <div className="flex shrink-0 items-center gap-2 px-4 text-sm">
+                <span className="mr-auto text-gray-600">Voice · {formatDuration(failedVoice.durationMs)}</span>
+                <button type="button" className="pressable min-h-11 px-2 font-semibold chat-unread-text"
+                  aria-label="Retry voice message" disabled={voiceBusy || !allMembersHaveKeys}
+                  onClick={() => void sendVoice(failedVoice)}>{voiceBusy ? "Sending…" : "Retry"}</button>
+                <button type="button" className="pressable min-h-11 px-2 text-gray-600"
+                  aria-label="Discard voice message" disabled={voiceBusy}
+                  onClick={() => drafts.update({ failedVoice: null, messageError: null })}>Discard</button>
+              </div>
+            )}
             {storyReplyContext && (
               <div className="mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
                 <img
@@ -2276,7 +2317,7 @@ export default function DMsPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setStoryReplyContext(null)}
+                  onClick={() => drafts.update({ storyReplyContext: null })}
                   aria-label="Remove Story reply context"
                   className="flex h-8 w-8 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-200"
                 >
@@ -2293,7 +2334,7 @@ export default function DMsPage() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setSnapReplyContext(null)}
+                  onClick={() => drafts.update({ snapReplyContext: null })}
                   aria-label="Remove Snap reply context"
                   className="flex h-8 w-8 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-200"
                 >
@@ -2305,54 +2346,38 @@ export default function DMsPage() {
               <div className="mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
                 <LocalBlobImage blob={imageDraft.blob} alt="Photo to send" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
                 <span className="min-w-0 flex-1 truncate text-xs text-gray-600">{imageDraft.filename}</span>
-                <button type="button" onClick={() => setImageDraft(null)} aria-label="Remove photo" className="flex h-9 w-9 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-100">×</button>
+                <button type="button" onClick={() => drafts.update({ imageDraft: null })} aria-label="Remove photo" className="flex h-11 w-11 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-100">×</button>
               </div>
             )}
-            <div
-              className="chat-composer shrink-0 px-2 pt-1.5"
-              style={{ paddingBottom: keyboardOffset > 0 ? "0.5rem" : "max(0.5rem, env(safe-area-inset-bottom))" }}
-            >
+            <div className="chat-composer shrink-0 px-2">
               <div className="mx-auto w-full max-w-2xl lg:max-w-none lg:px-2">
               {replyTarget && (
                 <div className="mb-2 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
                   <span className="min-w-0 flex-1 truncate">
                     Replying to @{replyTarget.senderUsername}: {replyTarget.text}
                   </span>
-                  <button type="button" onClick={() => setReplyTarget(null)} className="rounded-full px-2 py-0.5 text-emerald-800 hover:bg-emerald-100">Cancel</button>
+                  <button type="button" onClick={() => setReplyTarget(null)} className="min-h-11 rounded-full px-2 py-0.5 text-emerald-800 hover:bg-emerald-100">Cancel</button>
                 </div>
               )}
-              <div className="mb-0.5 flex overflow-x-auto text-xs">
-                {["On my way", "Seen", "Call you in 5", "😂"].map((chip) => (
-                  <button
-                    key={chip}
-                    type="button"
-                    onClick={() => setMessageText((current) => current ? `${current} ${chip}` : chip)}
-                    className="chat-quick-reply pressable shrink-0"
-                  >
-                    {chip}
-                  </button>
-                ))}
-              </div>
               {recorder.recording ? (
                 <div className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-3 py-2">
                   <span className="record-pulse h-3 w-3 shrink-0 rounded-full bg-red-500" />
                   <span className="w-11 shrink-0 text-sm font-semibold tabular-nums text-red-700">
                     {formatDuration(recorder.elapsedMs)}
                   </span>
-                  <span className="flex h-7 min-w-0 flex-1 items-center gap-[2px]" aria-hidden="true">
+                  <div ref={recorder.meterRef} className="recording-meter h-7 min-w-0 flex-1 gap-[2px]" aria-hidden="true">
                     {Array.from({ length: 28 }, (_, index) => (
                       <span
                         key={index}
-                        style={{ height: `${Math.max(14, Math.min(100, recorder.level * 100 * (0.45 + ((index * 7) % 6) / 7)))}%` }}
-                        className="w-[3px] flex-1 rounded-full bg-red-400 transition-[height] duration-100"
+                        style={{ transform: `scaleY(clamp(0.14, var(--voice-level, 0) * ${0.45 + index % 6 / 7}, 1))` }}
                       />
                     ))}
-                  </span>
+                  </div>
                   <button
                     type="button"
                     onClick={recorder.cancel}
                     aria-label="Discard recording"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-red-600 hover:bg-red-100"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-red-600 hover:bg-red-100"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
@@ -2370,61 +2395,42 @@ export default function DMsPage() {
                   </button>
                 </div>
               ) : (
-                <form onSubmit={(e) => void sendMessage(e)} className="flex items-end gap-2">
+                <form onSubmit={(e) => void sendMessage(e)} className="chat-entry flex items-end">
                   <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onSelectChatImage} />
-                  <button
-                    type="button"
-                    onClick={() => imageInputRef.current?.click()}
-                      disabled={!deviceKeyReady || !allMembersHaveKeys || !!imageDraft || imageBusy}
-                    aria-label="Attach photo"
-                    title="Attach photo"
-                    className="list-icon-action pressable"
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMeetupOpen(true)}
-                    disabled={!deviceKeyReady || !allMembersHaveKeys}
-                    aria-label="Propose a meetup"
-                    title="Propose a meetup"
-                    className="list-icon-action pressable"
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3.5" y="5" width="17" height="15" rx="3" />
-                      <path d="M8 3v4M16 3v4M3.5 10h17M12 13v4M10 15h4" />
+                  <button type="button" className="list-icon-action pressable" aria-label="More message options"
+                    aria-haspopup="dialog" aria-expanded={toolsOpen} onClick={() => setToolsOpen(true)}>
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" width="25" height="25" strokeLinecap="round">
+                      <circle cx="12" cy="12" r="9.25" /><path d="M12 7.7v8.6M7.7 12h8.6" />
                     </svg>
                   </button>
-                  <textarea
-                    ref={composerInputRef}
-                    value={messageText}
-                    rows={1}
-                    enterKeyHint="send"
-                    onFocus={() => {
-                      window.setTimeout(() => {
-                        messageScrollRef.current?.scrollTo({
-                          top: messageScrollRef.current.scrollHeight,
-                          behavior: "smooth",
-                        });
-                      }, 60);
-                    }}
-                    onChange={(e) => {
-                      setMessageText(e.target.value);
-                      onComposerInput(e.target.value);
-                      e.target.style.height = "auto";
-                      e.target.style.height = `${Math.min(e.target.scrollHeight, 128)}px`;
-                    }}
-                    onKeyDown={(e) => {
-                      // Desktop: Enter sends, Shift+Enter adds a line. On touch screens Enter stays a new line.
-                      if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) {
-                        e.preventDefault();
-                        e.currentTarget.form?.requestSubmit();
-                      }
-                    }}
-                    placeholder={voiceBusy ? "Sending voice message..." : "Message"}
-                    aria-label="Message"
-                    className="chat-input max-h-32 min-w-0 flex-1 resize-none rounded-[1.4rem] px-4 py-2 text-[15px] leading-6"
-                  />
+                  <div className="chat-input-shell flex min-w-0 flex-1 items-end">
+                    <textarea
+                      ref={composerInputRef}
+                      value={messageText}
+                      rows={1}
+                      enterKeyHint="enter"
+                      onChange={(e) => {
+                        drafts.update({ messageText: e.target.value });
+                        onComposerInput(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        // Desktop: Enter sends, Shift+Enter adds a line. On touch screens Enter stays a new line.
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) {
+                          e.preventDefault();
+                          e.currentTarget.form?.requestSubmit();
+                        }
+                      }}
+                      placeholder={voiceBusy ? "Sending voice message..." : "Message"}
+                      aria-label="Message"
+                      className="chat-input max-h-32 min-w-0 flex-1 resize-none rounded-[1.4rem] px-4 py-2 text-[15px] leading-6"
+                    />
+                    {!messageText && !imageDraft && (
+                      <button type="button" onClick={() => imageInputRef.current?.click()} disabled={attachmentDisabled}
+                        aria-label="Attach photo" title="Attach photo" className="list-icon-action pressable">
+                        <PhotoIcon />
+                      </button>
+                    )}
+                  </div>
                   {messageText.trim() || imageDraft || voiceBusy ? (
                     <button
                       key="send"
@@ -2442,7 +2448,7 @@ export default function DMsPage() {
                       key="mic"
                       type="button"
                       onClick={() => void recorder.start()}
-                      disabled={!deviceKeyReady || !allMembersHaveKeys}
+                      disabled={!deviceKeyReady || !allMembersHaveKeys || !!failedVoice}
                       aria-label="Record a voice message"
                       title="Voice message"
                       className="list-icon-action pressable composer-btn-pop"
@@ -2471,6 +2477,32 @@ export default function DMsPage() {
           </section>
         )}
       </div>
+      <Sheet open={toolsOpen && !!activeId} title="Add to message" onClose={() => setToolsOpen(false)}>
+        <div className="message-tools">
+          <button type="button" className="pressable" disabled={attachmentDisabled}
+            onClick={() => { setToolsOpen(false); imageInputRef.current?.click(); }}>
+            <PhotoIcon />
+            Choose a photo
+          </button>
+          <button type="button" className="pressable" disabled={!deviceKeyReady || !allMembersHaveKeys}
+            onClick={() => { setToolsOpen(false); setMeetupOpen(true); }}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" width="21" height="21" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="5" width="18" height="16" rx="4" /><path d="M8 3v4m8-4v4M3 10h18m-9 3v5m-2.5-2.5h5" />
+            </svg>
+            Propose a meetup
+          </button>
+        </div>
+        <h3 className="mb-2 mt-3 text-sm font-medium text-gray-500">Quick replies</h3>
+        <div className="grid grid-cols-2 gap-2">
+          {["On my way", "Seen", "Call you in 5", "😂"].map((chip) => (
+            <button type="button" key={chip} className="chat-quick-reply pressable" onClick={() => {
+              drafts.update({ messageText: messageText ? `${messageText} ${chip}` : chip });
+              setToolsOpen(false);
+              composerInputRef.current?.focus({ preventScroll: true });
+            }}>{chip}</button>
+          ))}
+        </div>
+      </Sheet>
       {selfieReplyTarget && (
         <ChatSelfieCapture
           onClose={() => setSelfieReplyTarget(null)}

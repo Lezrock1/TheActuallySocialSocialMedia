@@ -73,8 +73,10 @@ test("Chat messages stay encrypted with delivery ticks across light and dark con
     await expect(sender.getByText("See you there!", { exact: true })).toBeVisible();
     await expect(sender.getByRole("img", { name: "Read", exact: true }).first()).toBeVisible();
     for (const theme of ["light", "dark"]) {
-      await sender.evaluate(async (value) => { (await import("/src/lib/theme.ts")).applyTheme(value); }, theme);
+      await sender.evaluate((value) => localStorage.setItem("intouch:theme", value), theme);
+      await sender.reload();
       await expect(sender.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(sender.getByText("See you there!", { exact: true })).toBeVisible();
       expect(await sender.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await sender.screenshot({ path: `screenshots/${info.project.name}/chat-conversation-${theme}.png`, animations: "disabled" });
     }
@@ -107,6 +109,15 @@ test("Chat sends encrypted photos and selfie replies to a message", async ({ bro
       return messages.some((message) => message.isEncrypted && message.encryptedPayload?.version === 2 && message.mediaKey);
     }).toBe(true);
 
+    await received.click();
+    const viewer = recipient.getByRole("dialog", { name: "Chat photo" });
+    await expect(viewer.getByRole("img")).toHaveAttribute("src", /^blob:/);
+    expect(await viewer.evaluate((dialog) => dialog.parentElement === document.body && dialog.clientWidth === innerWidth)).toBe(true);
+    await viewer.getByRole("button", { name: "Zoom in" }).click();
+    await expect(viewer.getByRole("button", { name: "Zoom out" })).toBeVisible();
+    await recipient.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+
     const photoBubble = recipient.locator(".chat-bubble", { has: received });
     const box = await photoBubble.boundingBox();
     await recipient.mouse.move(box.x + 30, box.y + box.height / 2);
@@ -119,6 +130,97 @@ test("Chat sends encrypted photos and selfie replies to a message", async ({ bro
     const images = sender.locator('button[aria-label="Open photo"]');
     await expect(images).toHaveCount(2);
     await expect.poll(() => images.last().locator("img").evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+  } finally { await mia.close(); }
+});
+
+test("Chat releases a late microphone grant and plays an encrypted voice message after retry", async ({ browser, context }) => {
+  const mia = await friend(browser);
+  try {
+    const recipient = await prepare(mia, "mia");
+    const sender = await prepare(context, "leo");
+    const created = await context.request.post(`${API}/conversations`, { data: { username: "mia" } });
+    const { conversationId } = await created.json();
+    const chat = `/dms?conversation=${conversationId}`;
+    await sender.goto(chat);
+    await recipient.goto(chat);
+    await sender.evaluate(() => {
+      // Supply a silent stream for both permission attempts, without accessing hardware.
+      const audio = new AudioContext();
+      const original = () => {
+        void audio.resume();
+        const destination = audio.createMediaStreamDestination();
+        const source = audio.createConstantSource();
+        source.offset.value = 0;
+        source.connect(destination);
+        source.start();
+        return destination.stream;
+      };
+      window.__delayedMic = { tracks: [], grant: null };
+      const mic = window.__delayedMic;
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => {
+        const stream = original();
+        if (mic.grant) return stream;
+        return new Promise((resolve) => {
+          mic.grant = () => {
+            mic.tracks.push(...stream.getTracks());
+            const clone = stream.clone.bind(stream);
+            stream.clone = () => {
+              const copy = clone();
+              mic.tracks.push(...copy.getTracks());
+              return copy;
+            };
+            resolve(stream);
+          };
+        });
+      } } });
+    });
+    const record = sender.getByRole("button", { name: "Record a voice message", exact: true });
+    const back = sender.getByRole("button", { name: "Back to Messages" });
+    await record.tap();
+    await expect.poll(() => sender.evaluate(() => !!window.__delayedMic.grant)).toBe(true);
+    await back.tap();
+    await expect(back).toHaveCount(0);
+    await sender.evaluate(() => window.__delayedMic.grant());
+    await expect.poll(() => sender.evaluate(() => window.__delayedMic.tracks.map((track) => track.readyState))).toEqual(["ended", "ended"]);
+    await sender.locator(`[data-conversation-id="${conversationId}"] > button`).first().tap();
+    await expect(record).toBeEnabled();
+    await record.tap();
+    const meter = sender.locator(".recording-meter");
+    await expect(meter).toBeVisible();
+    await expect.poll(() => meter.evaluate((node) => node.style.getPropertyValue("--voice-level"))).not.toBe("");
+    await sender.waitForTimeout(1250);
+    let uploads = 0;
+    await sender.route(`${API}/media`, (route) => {
+      if (route.request().method() !== "POST" || uploads++ > 0) return route.continue();
+      return route.fulfill({ status: 503, headers: { "access-control-allow-origin": WEB,
+        "access-control-allow-credentials": "true" }, json: { error: "Try again" } });
+    });
+    await sender.getByRole("button", { name: "Send voice message", exact: true }).tap();
+    const retry = sender.getByRole("button", { name: "Retry voice message" });
+    await expect(retry).toBeVisible();
+    await back.tap();
+    await sender.locator(`[data-conversation-id="${conversationId}"] > button`).first().tap();
+    await retry.tap();
+    await expect(retry).toHaveCount(0);
+    expect(uploads).toBe(2);
+    const play = recipient.getByRole("button", { name: "Play voice message" });
+    await expect(play).toBeVisible();
+    let attempts = 0;
+    await recipient.route(/\/media\/[^/]+$/, (route) => {
+      if (route.request().method() !== "GET" || attempts++ > 0) return route.continue();
+      return route.fulfill({ status: 503, headers: { "access-control-allow-origin": WEB,
+        "access-control-allow-credentials": "true" }, json: { error: "Try again" } });
+    });
+    await play.click();
+    await expect(recipient.getByText("Could not play")).toBeVisible();
+    await play.click();
+    const audio = recipient.locator(".chat-bubble audio");
+    await expect(audio).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => audio.evaluate((node) => node.readyState)).toBeGreaterThanOrEqual(2);
+    const speed = recipient.getByRole("button", { name: "Change playback speed" });
+    await speed.click();
+    await expect(audio).toHaveJSProperty("playbackRate", 1.5);
+    expect(attempts).toBe(2);
   } finally { await mia.close(); }
 });
 
@@ -193,6 +295,7 @@ test("Meetups invite contacts, share attendee names, and export a calendar file"
     });
     await sender.goto(`/dms?conversation=${conversationId}`);
     await miaPage.goto(`/dms?conversation=${conversationId}`);
+    await sender.getByRole("button", { name: "More message options", exact: true }).click();
     await sender.getByRole("button", { name: "Propose a meetup", exact: true }).click();
     await sender.getByLabel("What", { exact: true }).fill(meetupTitle);
     await sender.getByLabel("Where", { exact: true }).fill("Harbor Cafe");
@@ -241,7 +344,7 @@ test("Chat shows typing live, sends one bubble per message and swipes to reply",
     await sender.goto(`/dms?conversation=${conversationId}`);
     await recipient.goto(`/dms?conversation=${conversationId}`);
     const field = sender.getByRole("textbox", { name: "Message", exact: true });
-    await expect.poll(() => recipient.evaluate(async () => (await import("/src/lib/socket.ts")).getSocket().connected)).toBe(true);
+    await expect(recipient.getByText(/End-to-end encrypted · Online now/)).toBeVisible();
     await field.pressSequentially("Hel");
     const recipientChat = recipient.getByRole("region", { name: "Conversation", exact: true });
     const typing = recipientChat.getByText("typing", { exact: true }).filter({ visible: true });
@@ -292,12 +395,10 @@ test("Chat counts new messages while scrolled up and closes the message menu on 
     await reader.goto(`/dms?conversation=${conversationId}`);
     await recipient.goto(`/dms?conversation=${conversationId}`);
     await expect(reader.getByRole("region", { name: "Conversation", exact: true }).getByText("Earlier message 29", { exact: true })).toBeVisible();
-    // The chat pins itself to the newest message while late content settles; scroll up until it stays.
+    // A user scrolling up to earlier messages must stay there when the next one arrives.
     const scroller = reader.locator("div.overflow-y-auto", { has: reader.locator(".chat-bubble") }).first();
-    await expect(async () => {
-      await scroller.evaluate((node) => { node.scrollTop = 0; });
-      await expect(reader.getByRole("button", { name: "Jump to latest message", exact: true })).toBeVisible({ timeout: 700 });
-    }).toPass();
+    await scroller.evaluate((node) => { node.scrollTop = 0; });
+    await expect(reader.getByRole("button", { name: "Jump to latest message", exact: true })).toBeVisible();
     await recipient.getByRole("textbox", { name: "Message", exact: true }).fill("Fresh arrival");
     await recipient.getByRole("button", { name: "Send message", exact: true }).click();
     await expect(reader.getByRole("button", { name: "Jump to latest message, 1 new", exact: true })).toBeVisible();
@@ -342,13 +443,22 @@ test("Story reply sends directly and keeps its thumbnail after Story deletion", 
 test("Snap quick replies keep an encrypted thumbnail and identify the source in chat", async ({ browser, context }, info) => {
   const mia = await friend(browser);
   try {
-    await prepare(mia, "mia");
+    const sender = await prepare(mia, "mia");
     const page = await prepare(context, "leo");
-    const imageKey = await uploadImage(mia);
-    const created = await mia.request.post(`${API}/snaps`, { data: { imageKey, text: "A private Snap", recipientUsernames: ["leo"] } });
+    const response = await context.request.post(`${API}/conversations`, { data: { username: "mia" } });
+    const conversation = (await response.json()).conversationId;
+    await page.goto(`/dms?conversation=${conversation}`);
+    await page.getByLabel("Message", { exact: true }).fill("An earlier draft");
+    await page.getByRole("button", { name: "Back to Messages" }).click();
+    await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /Snaps/ }).click();
+    await sender.goto("/snaps?camera=1&snapTo=leo");
+    await sender.locator("#camera-file-picker").setInputFiles(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url).pathname);
+    const [created] = await Promise.all([
+      sender.waitForResponse((response) => response.url() === `${API}/snaps` && response.request().method() === "POST"),
+      sender.getByRole("button", { name: "Send Snap", exact: true }).click(),
+    ]);
     expect(created.status()).toBe(201);
     const { snapId } = await created.json();
-    await page.goto("/snaps");
     const homeScreenPrompt = page.getByRole("button", { name: "Got it", exact: true });
     if (await homeScreenPrompt.isVisible().catch(() => false)) await homeScreenPrompt.click();
     await page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /New Snap/ }).first().click();
@@ -358,6 +468,11 @@ test("Snap quick replies keep an encrypted thumbnail and identify the source in 
     await snap.getByRole("button", { name: "Reply", exact: true }).click();
     await expect(page.getByLabel("Message", { exact: true })).toHaveValue("This is my Snap reply");
     await expect(page.getByText("Replying to Snap", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => history.state?.usr?.snapReply)).toBeUndefined();
+    const swap = page.getByRole("button", { name: "Switch drafts", exact: true });
+    await swap.click();
+    await expect(page.getByLabel("Message", { exact: true })).toHaveValue("An earlier draft");
+    await swap.click();
     await page.getByRole("button", { name: "Send message", exact: true }).click();
     const conversationId = new URL(page.url()).searchParams.get("conversation");
     expect(conversationId).toBeTruthy();
@@ -428,6 +543,60 @@ for (const type of ["audio", "video"]) {
   });
 }
 
+test("camera preview needs no microphone and a released shutter ignores a late grant", async ({ context }, info) => {
+  test.skip(info.project.name !== "android", "Uses a synthetic canvas camera and audio tracks");
+  const page = await prepare(context, "leo");
+  await page.evaluate(() => {
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    // A slow lens list must not block shooting.
+    Object.defineProperty(navigator.mediaDevices, "enumerateDevices", { value: () => new Promise(() => {}) });
+    window.__mic = { requests: 0, grant: null, tracks: [] };
+    const mic = window.__mic;
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", { value: async (constraints) => {
+      if (!constraints.audio) return original(constraints);
+      if (++mic.requests > 1) throw new DOMException("Test microphone denied", "NotAllowedError");
+      return new Promise((resolve) => {
+        mic.grant = async () => {
+          const stream = await original({ audio: true });
+          mic.tracks.push(...stream.getTracks());
+          const clone = stream.clone.bind(stream);
+          stream.clone = () => {
+            const copy = clone();
+            mic.tracks.push(...copy.getTracks());
+            return copy;
+          };
+          resolve(stream);
+        };
+      });
+    } });
+  });
+  const open = page.getByRole("button", { name: "Open camera", exact: true });
+  const shutter = page.getByRole("button", { name: "Take photo, or hold to record video", exact: true });
+  await open.tap();
+  await expect(shutter).toBeEnabled();
+  expect(await page.evaluate(() => window.__mic.requests)).toBe(0);
+  await shutter.hover();
+  await page.mouse.down();
+  await expect.poll(() => page.evaluate(() => window.__mic.requests)).toBe(1);
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Close camera", exact: true }).tap();
+  await page.evaluate(() => window.__mic.grant());
+  await expect.poll(() => page.evaluate(() => window.__mic.tracks.map((track) => track.readyState))).toEqual(["ended", "ended"]);
+  await open.tap();
+  await expect(shutter).toBeEnabled();
+  await shutter.hover();
+  await page.mouse.down();
+  await expect(page.getByText(/Recording without sound/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Recording video" })).toBeVisible();
+  await page.waitForTimeout(1100);
+  await page.mouse.up();
+  await expect(page.getByLabel("Video preview")).toBeVisible();
+  await page.getByRole("button", { name: "Retake", exact: true }).tap();
+  await shutter.tap();
+  await expect(page.getByAltText("Photo preview")).toBeVisible();
+  expect(await page.evaluate(() => window.__mic.requests)).toBe(2);
+});
+
 for (const facing of ["environment", "user"]) {
   test(`${facing} camera mirrors its preview, photo pixels and recorded video pixels`, async ({ context }, info) => {
     test.skip(info.project.name !== "android", "WebKit does not start synthetic canvas camera streams in this test environment");
@@ -440,11 +609,13 @@ for (const facing of ["environment", "user"]) {
       await expect(shutter).toBeEnabled();
     }
     const preview = page.getByLabel("Camera preview", { exact: true });
+    const viewRatio = await preview.evaluate((video) => video.parentElement.clientWidth / video.parentElement.clientHeight);
     await expect(preview).toHaveCSS("transform", facing === "user" ? "matrix(-1, 0, 0, 1, 0, 0)" : "matrix(1, 0, 0, 1, 0, 0)");
     await shutter.click();
     const photo = page.getByRole("img", { name: "Photo preview", exact: true });
     await expect(photo).toBeVisible();
     await expect.poll(() => photo.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    expect(await photo.evaluate((img) => img.naturalWidth / img.naturalHeight)).toBeCloseTo(viewRatio, 2);
     const checkPixels = (media) => {
       const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 240;
       const paint = canvas.getContext("2d"); paint.drawImage(media, 0, 0, 320, 240);
@@ -469,6 +640,7 @@ for (const facing of ["environment", "user"]) {
       const clip = page.locator("video[src^='blob:']");
       await expect(clip).toBeVisible();
       await expect.poll(() => clip.evaluate((video) => video.readyState)).toBeGreaterThanOrEqual(2);
+      expect(await clip.evaluate((video) => video.videoWidth / video.videoHeight)).toBeCloseTo(viewRatio, 2);
       const [videoLeft, videoRight] = await clip.evaluate(checkPixels);
       const [videoLeftPrimary, videoRightPrimary] = facing === "user" ? [videoLeft, videoRight] : [videoRight, videoLeft];
       expect(videoLeftPrimary[2]).toBeGreaterThan(180); expect(videoLeftPrimary[0]).toBeLessThan(70);
@@ -497,7 +669,7 @@ for (const swapped of [false, true]) {
     const pixels = (source) => {
       const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 240;
       const paint = canvas.getContext("2d"); paint.drawImage(source, 0, 0, 320, 240);
-      return [Array.from(paint.getImageData(64, 48, 1, 1).data), Array.from(paint.getImageData(243, 149, 1, 1).data)];
+      return [Array.from(paint.getImageData(64, 48, 1, 1).data), Array.from(paint.getImageData(243, 176, 1, 1).data)];
     };
     function checkColors([main, inset]) {
       expect(main[swapped ? 2 : 0]).toBeGreaterThan(180);

@@ -1,3 +1,6 @@
+import { useSnapReplyDraft } from "../components/chat/useConversationDrafts.js";
+import ViewerReplyField from "../components/ViewerReplyField.js";
+import { useSystemClose } from "../lib/useSystemClose.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
@@ -19,6 +22,7 @@ import PullToRefresh from "../components/PullToRefresh.js";
 import EncryptionNotice from "../components/EncryptionNotice.js";
 import DecodedImage from "../components/DecodedImage.js";
 import PlaybackProgress from "../components/PlaybackProgress.js";
+import { useCamera } from "../components/camera/CameraProvider.js";
 import CameraIcon from "../components/CameraIcon.js";
 import { card, formatActivityTime } from "../lib/ui.js";
 import { useViewerDrag } from "../lib/viewerDrag.js";
@@ -68,6 +72,8 @@ function SnapRowsSkeleton() {
 export default function SnapsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const camera = useCamera();
+  const prepareReply = useSnapReplyDraft();
   const queryClient = useQueryClient();
   const [viewing, setViewing] = useState<InboxSnap | null>(null);
   const [viewingImageUrl, setViewingImageUrl] = useState<string | null>(null);
@@ -86,12 +92,14 @@ export default function SnapsPage() {
   const [snapClosing, setSnapClosing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
   const [openingSnapId, setOpeningSnapId] = useState<string | null>(null);
-  const viewerMotion = useViewerDrag();
+  const viewerMotion = useViewerDrag(!!viewing);
   const dragRef = useRef<{ pointerId: number; startY: number; startX: number; startedAt: number; mode: "x" | "y" | null } | null>(null);
   const suppressClickRef = useRef(false);
   const [snapError, setSnapError] = useState<string | null>(null);
   const [quickReplyText, setQuickReplyText] = useState("");
   const [quickReplyBusy, setQuickReplyBusy] = useState(false);
+  const playbackPaused = snapHeld || replyFocused || !!quickReplyText.trim() || quickReplyBusy;
+  useSystemClose(!!viewing || !!openingSnapId, closeSnap);
   const [friendSearch, setFriendSearch] = useState("");
   const [listFilter, setListFilter] = useState<"all" | "unread" | "streaks">("all");
   const [openingChat, setOpeningChat] = useState<string | null>(null);
@@ -189,17 +197,20 @@ export default function SnapsPage() {
     const video = videoRef.current;
     if (!video) return;
     const update = () => {
-      if (snapHeld || replyFocused || quickReplyBusy || document.hidden) video.pause();
+      if (playbackPaused || document.hidden) video.pause();
       else void video.play().catch(() => undefined);
     };
     update();
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
-  }, [snapHeld, replyFocused, quickReplyBusy, viewingImageUrl]);
+  }, [playbackPaused, viewingImageUrl]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && viewing && !snapClosing) closeSnap();
+      if (!event.defaultPrevented && event.key === "Escape" && viewing && !snapClosing) {
+        event.preventDefault();
+        if (!viewerMotion.blurReply()) closeSnap();
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -282,7 +293,7 @@ export default function SnapsPage() {
   }
 
   function advanceSnap() {
-    if (!viewing || snapClosing) return;
+    if (!viewing || snapClosing || quickReplyBusy) return;
     const remaining = snaps.filter((snap) => snap.id !== viewing.id && !markedSnapsRef.current.has(snap.id));
     const next = remaining.find((snap) => snap.sender.id === viewing.sender.id) ?? remaining[0];
     if (next) void openSnap(next);
@@ -290,10 +301,8 @@ export default function SnapsPage() {
   }
 
   function closeSnap() {
-    if (openingSnapId) {
-      openingRequestRef.current += 1;
-      setOpeningSnapId(null);
-    }
+    openingRequestRef.current += 1;
+    if (openingSnapId) setOpeningSnapId(null);
     if (!viewing || snapClosing) return;
     setSnapClosing(true);
     closeTimerRef.current = window.setTimeout(() => {
@@ -313,6 +322,7 @@ export default function SnapsPage() {
 
   async function quickReply(message: string) {
     if (!viewing || !viewingImageBlob || !message.trim() || quickReplyBusy) return;
+    const requestId = openingRequestRef.current;
     setQuickReplyBusy(true);
     try {
       const result = await apiFetch<{ conversationId: string }>("/conversations", {
@@ -320,17 +330,17 @@ export default function SnapsPage() {
         body: JSON.stringify({ username: viewing.sender.username }),
       });
       await queryClient.invalidateQueries({ queryKey: ["conversations"] });
-      closeSnap();
-      navigate(`/dms?conversation=${result.conversationId}`, {
-        state: { draftMessage: message.trim(), snapReply: {
-          snapId: viewing.id,
-          authorUsername: viewing.sender.username,
-          createdAt: viewing.createdAt,
-          image: viewingImageBlob,
-        } },
+      if (requestId !== openingRequestRef.current) return;
+      prepareReply(result.conversationId, message.trim(), {
+        snapId: viewing.id,
+        authorUsername: viewing.sender.username,
+        createdAt: viewing.createdAt,
+        image: viewingImageBlob,
       });
+      closeSnap();
+      navigate(`/dms?conversation=${result.conversationId}`);
     } catch {
-      setSnapError("Could not open quick reply. Please try again.");
+      if (requestId === openingRequestRef.current) setSnapError("Could not open quick reply. Please try again.");
     } finally {
       setQuickReplyBusy(false);
     }
@@ -338,7 +348,8 @@ export default function SnapsPage() {
 
   function onViewerPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (snapClosing || event.button !== 0 || dragRef.current || (event.target as HTMLElement).closest("[data-snap-controls]")) return;
-    suppressClickRef.current = false;
+    suppressClickRef.current = viewerMotion.blurReply();
+    if (suppressClickRef.current) return;
     setSnapHeld(true);
     dragRef.current = { pointerId: event.pointerId, startY: event.clientY, startX: event.clientX, startedAt: performance.now(), mode: null };
   }
@@ -464,7 +475,7 @@ export default function SnapsPage() {
                   )}
                 </button>
                 {snap && <button type="button" aria-label={`Chat with @${friend.username}`} title={`Chat with @${friend.username}`} disabled={!!openingChat} onClick={() => void openFriendChat(friend.username)} className="list-icon-action"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5A8.5 8.5 0 0 1 9.5 3h3A8.5 8.5 0 0 1 21 11.5Z" /></svg></button>}
-                <button type="button" aria-label={`Send a Snap to @${friend.username}`} title={`Send a Snap to @${friend.username}`} onClick={() => navigate(`/snaps?camera=1&snapTo=${encodeURIComponent(friend.username)}`)} className="list-icon-action snap-send pressable"><CameraIcon /></button>
+                <button type="button" aria-label={`Send a Snap to @${friend.username}`} title={`Send a Snap to @${friend.username}`} onPointerDown={camera.prepare} onFocus={camera.prepare} onClick={() => camera.openSnap(friend.username)} className="list-icon-action snap-send pressable"><CameraIcon /></button>
                 </div>
                 );
               })}
@@ -490,7 +501,7 @@ export default function SnapsPage() {
         </p>
       </details>
 
-      {openingSnapId && createPortal(<div role="dialog" aria-modal="true" aria-label="Opening Snap" className="snap-viewer-enter fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-black text-white">
+      {openingSnapId && createPortal(<div role="dialog" aria-modal="true" aria-label="Opening Snap" className="media-viewer-surface snap-viewer-enter fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-black text-white">
         {openingSnap && (
           <span aria-hidden="true" className="relative flex h-20 w-20 items-center justify-center">
             <span className="absolute inset-0 animate-ping rounded-full bg-white/15" />
@@ -498,12 +509,12 @@ export default function SnapsPage() {
           </span>
         )}
         <span role="status" aria-label="Loading Snap" className="h-6 w-6 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-        <button type="button" aria-label="Cancel opening Snap" onClick={closeSnap} className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] flex h-10 w-10 items-center justify-center text-2xl">×</button>
+        <button type="button" aria-label="Cancel opening Snap" onClick={closeSnap} className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] flex h-11 w-11 items-center justify-center text-2xl">×</button>
       </div>, document.body)}
       {viewing && createPortal(
         <div
           ref={viewerMotion.surfaceRef}
-          className={`media-viewer-surface fixed inset-0 z-50 flex touch-none select-none flex-col items-center justify-center ${snapClosing ? "snap-viewer-exit" : "snap-viewer-enter"}`}
+          className={`media-viewer-surface fixed inset-0 z-[60] flex select-none flex-col items-center justify-center ${snapClosing ? "snap-viewer-exit" : "snap-viewer-enter"}`}
           role="dialog"
           aria-modal="true"
           aria-label={`Snap from @${viewing.sender.username}`}
@@ -520,15 +531,15 @@ export default function SnapsPage() {
         >
           {!viewingIsVideo && !snapClosing && (
             <span key={`${viewing.id}:${restartKey}`} className="pointer-events-none absolute inset-x-4 top-[max(0.5rem,env(safe-area-inset-top))] z-20 h-[3px] overflow-hidden rounded-full">
-              <PlaybackProgress label="Snap progress" durationMs={10_000} ready={viewerRevealed} paused={snapHeld || replyFocused || quickReplyBusy} onComplete={advanceSnap} />
+              <PlaybackProgress label="Snap progress" durationMs={10_000} ready={viewerRevealed} paused={playbackPaused} onComplete={advanceSnap} />
             </span>
           )}
           <div data-snap-controls className="absolute left-0 right-0 top-0 z-10 flex items-center justify-between bg-gradient-to-b from-black/70 via-black/30 to-transparent px-4 pb-6 pt-[max(1rem,env(safe-area-inset-top))] text-white" onClick={(event) => event.stopPropagation()}>
-            <span className="flex items-center gap-2 text-sm font-medium">
+            <span className="flex min-w-0 items-center gap-2 pr-2 text-sm font-medium">
               <Avatar avatarKey={viewing.sender.avatarKey} username={viewing.sender.username} size={28} />
-              {viewing.sender.displayName || `@${viewing.sender.username}`}
+              <span className="truncate">{viewing.sender.displayName || `@${viewing.sender.username}`}</span>
             </span>
-            <button type="button" onClick={closeSnap} aria-label="Close Snap" className="glass-media-control pressable flex h-11 w-11 items-center justify-center rounded-full text-xl leading-none">
+            <button type="button" onClick={closeSnap} aria-label="Close Snap" className="glass-media-control pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl leading-none">
               ×
             </button>
           </div>
@@ -537,7 +548,7 @@ export default function SnapsPage() {
               Swipe right to reply
             </div>
           )}
-          <div className="media-viewer-panel flex h-[100dvh] w-full items-center justify-center">
+          <div className="media-viewer-panel flex h-[100dvh] w-full touch-none items-center justify-center">
           {viewingIsVideo ? (
             <video
               key={viewing.id}
@@ -549,7 +560,7 @@ export default function SnapsPage() {
               muted={videoMuted}
               onLoadedData={revealSnap}
               onEnded={advanceSnap}
-              className={`max-h-[100dvh] max-w-full object-contain ${snapClosing ? "snap-media-exit" : ""}`}
+              className={`max-h-full max-w-full object-contain ${snapClosing ? "snap-media-exit" : ""}`}
             />
           ) : (
           <DecodedImage
@@ -557,7 +568,7 @@ export default function SnapsPage() {
             src={viewingImageUrl!}
             alt={`Snap from @${viewing.sender.username}`}
             onReady={revealSnap}
-            className={`h-[100dvh] w-full ${snapClosing ? "snap-media-exit" : ""}`}
+            className={`h-full w-full ${snapClosing ? "snap-media-exit" : ""}`}
           />
           )}
           </div>
@@ -568,25 +579,21 @@ export default function SnapsPage() {
             </div>
           )}
           {viewingText && (
-            <p className="absolute bottom-[9.25rem] max-w-[90vw] rounded-full bg-black/60 px-4 py-2 text-center text-white">
+            <p data-snap-controls onClick={(event) => event.stopPropagation()} className="snap-caption absolute max-w-[90vw] break-words rounded-2xl bg-black/60 px-4 py-2 text-center text-white">
               {viewingText}
             </p>
           )}
-          <div data-snap-controls className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 to-transparent px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-14" onClick={(event) => event.stopPropagation()}>
-            {viewingIsVideo && <button type="button" onClick={() => setVideoMuted((current) => !current)} aria-label={videoMuted ? "Turn Snap sound on" : "Turn Snap sound off"} className="mb-2 rounded-full bg-black/40 px-3 py-2 text-xs text-white">{videoMuted ? "Sound on" : "Mute"}</button>}
+          <div data-snap-controls className="viewer-reply-bar absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 to-transparent px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-14" onClick={(event) => event.stopPropagation()}>
+            {viewingIsVideo && <button type="button" onClick={() => setVideoMuted((current) => !current)} aria-label={videoMuted ? "Turn Snap sound on" : "Turn Snap sound off"} className="mb-2 min-h-11 rounded-full bg-black/40 px-3 py-2 text-xs text-white">{videoMuted ? "Sound on" : "Mute"}</button>}
             {snapError && <p role="alert" className="mb-2 text-xs text-white">{snapError}</p>}
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              {[
-                "Bin dabei",
-                "Später",
-                "😂",
-              ].map((chip) => (
+            <div className="viewer-reply-options mb-2 flex items-center gap-2">
+              {(navigator.language.startsWith("de") ? ["Bin dabei", "Später", "😂"] : ["I'm in", "Later", "😂"]).map((chip) => (
                 <button
                   key={chip}
                   type="button"
                   onClick={() => void quickReply(chip)}
                   disabled={quickReplyBusy}
-                  className="glass-media-control pressable min-h-9 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
+                  className="glass-media-control pressable min-h-11 min-w-11 rounded-full px-3 text-xs font-semibold disabled:opacity-50"
                 >
                   {chip}
                 </button>
@@ -599,24 +606,15 @@ export default function SnapsPage() {
               }}
               className="flex items-center gap-2"
             >
-              <button type="button" aria-label="Reply with a Snap" onClick={() => { const username = viewing.sender.username; closeSnap(); navigate(`/snaps?camera=1&snapTo=${encodeURIComponent(username)}`); }} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/35 text-white"><CameraIcon /></button>
-              <input
-                ref={replyInputRef}
+              <button type="button" aria-label="Reply with a Snap" disabled={quickReplyBusy} onPointerDown={camera.prepare} onClick={() => { closeSnap(); camera.openSnap(viewing.sender.username); }} className="glass-media-control pressable flex h-12 w-12 shrink-0 items-center justify-center rounded-full"><CameraIcon /></button>
+              <ViewerReplyField
+                inputRef={replyInputRef}
                 value={quickReplyText}
-                onFocus={() => setReplyFocused(true)}
-                onBlur={() => setReplyFocused(false)}
-                onChange={(event) => setQuickReplyText(event.target.value)}
-                placeholder="Quick reply"
-                maxLength={4000}
-                className="min-h-10 min-w-0 flex-1 rounded-full border border-white/35 bg-black/25 px-4 text-sm text-white placeholder:text-white/70 focus:border-white focus:outline-none"
+                busy={quickReplyBusy}
+                onChange={setQuickReplyText}
+                onFocusChange={setReplyFocused}
+                label="Quick reply"
               />
-              <button
-                type="submit"
-                disabled={!quickReplyText.trim() || quickReplyBusy}
-                className="min-h-10 rounded-full bg-white px-4 text-xs font-semibold text-black disabled:opacity-50"
-              >
-                {quickReplyBusy ? "..." : "Reply"}
-              </button>
             </form>
           </div>
         </div>, document.body

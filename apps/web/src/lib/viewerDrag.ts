@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { fitOverlayToKeyboard } from "./overlayViewport.js";
 
 // Keep pointer movement off the React render path so playback and lists stay stable.
-export function useViewerDrag() {
+export function useViewerDrag(open: boolean) {
   const surfaceRef = useRef<HTMLDivElement>(null);
   const point = useRef({ x: 0, y: 0 });
   const frame = useRef<number | null>(null);
@@ -12,6 +13,9 @@ export function useViewerDrag() {
   }
 
   useEffect(() => cancelFrame, []);
+  useLayoutEffect(() => {
+    if (open) return fitOverlayToKeyboard(surfaceRef.current);
+  }, [open]);
 
   function updateDrag(x: number, y: number) {
     point.current = { x, y };
@@ -41,5 +45,12 @@ export function useViewerDrag() {
       surface.style.removeProperty(property);
     }
   }
-  return { surfaceRef, updateDrag, resetDrag };
+  function blurReply() {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLInputElement) || !field.closest(".viewer-reply-bar") || !surfaceRef.current?.contains(field)) return false;
+    field.blur();
+    return true;
+  }
+
+  return { surfaceRef, updateDrag, resetDrag, blurReply };
 }

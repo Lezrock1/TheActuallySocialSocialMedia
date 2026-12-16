@@ -3,6 +3,7 @@ import { test, expect } from "@playwright/test";
 import { API, PASSWORD, email } from "../seed.mjs";
 import { fileURLToPath } from "node:url";
 import { WEB } from "../testEnvironment.mjs";
+import { withKeyboard } from "../mobileViewport.mjs";
 
 test.use({ actionTimeout: 12_000 });
 
@@ -191,7 +192,30 @@ test.describe("Drafts", () => {
     const camera = page.getByRole("dialog", { name: "Camera", exact: true });
     await expect(camera.getByRole("heading", { name: "Camera access is off" })).toBeVisible();
     await expect(camera.getByRole("button", { name: "Take photo, or hold to record video" })).toHaveCount(0);
-    await camera.locator("#camera-file-picker").setInputFiles(image);
+    let uploadAttempts = 0;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url() === `${API}/media`) uploadAttempts++;
+    });
+    const picker = camera.locator("#camera-file-picker");
+    // Simulate file metadata at the cutoff without allocating or encrypting 50 MB.
+    await picker.evaluate((input) => {
+      const file = new File(["oversize"], "large.mov", { type: "video/quicktime" });
+      Object.defineProperty(file, "size", { value: 50 * 1024 * 1024 });
+      Object.defineProperty(input, "files", { configurable: true, value: [file] });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      delete input.files;
+    });
+    await expect(camera.getByRole("alert")).toContainText("under 50 MB");
+    await expect(camera.getByRole("button", { name: "Send Snap" })).toHaveCount(0);
+    await camera.getByPlaceholder("Add a caption…").fill("Keep this caption");
+    await picker.setInputFiles({ name: "broken.heic", mimeType: "image/heic", buffer: Buffer.from("unreadable") });
+    await expect(camera.getByRole("alert")).toContainText("Choose a JPEG");
+    const choose = page.waitForEvent("filechooser");
+    await camera.getByRole("button", { name: "Choose another file" }).click();
+    await (await choose).setFiles(image);
+    await expect(camera.getByRole("alert")).toHaveCount(0);
+    await expect(camera.getByPlaceholder("Add a caption…")).toHaveValue("Keep this caption");
+    expect(uploadAttempts).toBe(0);
     const destination = camera.getByRole("group", { name: "Share to" });
     await expect(destination.getByRole("button", { name: "Snap" })).toHaveAttribute("aria-pressed", "true");
     await expect(camera.getByAltText("Photo preview")).toBeVisible();
@@ -212,6 +236,109 @@ test.describe("Drafts", () => {
     await expect(send).toHaveAccessibleDescription("@mia");
     await camera.getByRole("button", { name: "Close camera", exact: true }).click();
     await expect(camera).toHaveCount(0);
+  });
+});
+
+
+test.describe("Mobile conversation drafts", () => {
+  test.use({ storageState: ".auth/ivy.json" });
+
+  test("Back restores the inbox and a late failure can only restore its original draft", async ({ browser, page, context }) => {
+    const recipient = await browser.newContext({ baseURL: WEB, storageState: ".auth/mia.json", serviceWorkers: "block" });
+    let unblock;
+    const pending = new Promise((resolve) => { unblock = resolve; });
+    try {
+      const receiver = await recipient.newPage();
+      const registered = receiver.waitForResponse((response) =>
+        response.url() === `${API}/users/me/encryption-keys` && response.request().method() === "POST" && response.ok()
+      );
+      await receiver.goto("/dms");
+      await registered;
+      const chatWith = async (username) => {
+        const response = await context.request.post(`${API}/conversations`, { data: { username } });
+        expect(response.ok()).toBe(true);
+        return (await response.json()).conversationId;
+      };
+      const mia = await chatWith("mia");
+      const noah = await chatWith("noah");
+      const row = (id) => page.locator(`[data-conversation-id="${id}"] > button`).first();
+      const message = page.getByRole("textbox", { name: "Message", exact: true });
+      const back = page.getByRole("button", { name: "Back to Messages" });
+      const photo = page.getByRole("img", { name: "Photo to send" });
+      await page.goto("/dms");
+      await row(mia).tap();
+      await expect(page.getByRole("button", { name: "Attach photo", exact: true })).toBeEnabled();
+      await withKeyboard(page, message, async () => {
+        await message.fill("Draft");
+        await message.press("Enter");
+        await expect(message).toHaveValue("Draft\n");
+      });
+      await message.fill("Photo for Mia only");
+      await page.locator('.chat-composer input[type="file"]').setInputFiles(image);
+      await expect(photo).toBeVisible();
+      await page.goBack();
+      await expect(page).toHaveURL(`${WEB}/dms`);
+      await expect(row(mia)).toContainText("Draft");
+      await expect(row(mia)).not.toContainText("Photo for Mia only");
+      await row(noah).tap();
+      await expect(message).toHaveValue("");
+      await expect(photo).toHaveCount(0);
+      await message.fill("Different recipient");
+      await back.tap();
+      await row(mia).tap();
+      await expect(message).toHaveValue("Photo for Mia only");
+      await expect(photo).toBeVisible();
+      const endpoint = `${API}/conversations/${mia}/messages`;
+      let attempts = 0;
+      await page.route(endpoint, async (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        attempts++;
+        await pending;
+        return route.fulfill(problem);
+      });
+      const send = page.getByRole("button", { name: "Send message", exact: true });
+      await send.tap();
+      await expect.poll(() => attempts, { timeout: 12_000 }).toBe(1);
+      await message.fill("Next draft for Mia");
+      await back.tap();
+      await row(noah).tap();
+      const response = page.waitForResponse((response) => response.url() === endpoint && response.status() === 503);
+      unblock();
+      await response;
+      await expect(message).toHaveValue("Different recipient");
+      await expect(photo).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await back.tap();
+      await row(mia).tap();
+      await expect(message).toHaveValue("Next draft for Mia");
+      await page.getByRole("button", { name: "Switch drafts", exact: true }).tap();
+      await expect(message).toHaveValue("Photo for Mia only");
+      await expect(photo).toBeVisible();
+      await page.getByRole("button", { name: "Switch drafts", exact: true }).tap();
+      await expect(message).toHaveValue("Next draft for Mia");
+      expect(attempts).toBe(1);
+      await back.tap();
+      const nav = page.getByRole("navigation", { name: "Primary navigation" });
+      await nav.getByRole("link", { name: /Snaps/ }).tap();
+      await expect(page).toHaveURL(`${WEB}/snaps`);
+      await nav.getByRole("link", { name: /Messages/ }).tap();
+      await row(noah).tap();
+      await expect(message).toHaveValue("Different recipient");
+      await back.tap();
+      await row(mia).tap();
+      await expect(message).toHaveValue("Next draft for Mia");
+      await page.getByRole("button", { name: "Switch drafts", exact: true }).tap();
+      await expect(photo).toBeVisible();
+      expect(await page.evaluate(() => [localStorage, sessionStorage].some((store) =>
+        Object.values(store).some((item) => item.includes("Next draft for Mia") || item.includes("Different recipient"))
+      ))).toBe(false);
+      await page.reload();
+      await expect(message).toHaveValue("");
+      await expect(photo).toHaveCount(0);
+    } finally {
+      unblock();
+      await recipient.close();
+    }
   });
 });
 
@@ -268,6 +395,7 @@ test("Story retry keeps the draft, reuses the upload and publishes once", async 
 test("encrypted Snap reconnects after a lost response and reaches its recipient once", async ({ page, context, browser }) => {
   const recipient = await browser.newContext({ baseURL: WEB, storageState: ".auth/mia.json", serviceWorkers: "block" });
   try {
+    await recipient.request.post(`${API}/users/me/update-notice/acknowledge`);
     const receiver = await recipient.newPage();
     const registered = receiver.waitForResponse((response) =>
       response.url() === `${API}/users/me/encryption-keys` && response.request().method() === "POST" && response.ok()
@@ -297,14 +425,36 @@ test("encrypted Snap reconnects after a lost response and reaches its recipient 
       return route.fulfill({ response: retried });
     });
     await page.goto("/snaps?camera=1&snapTo=mia");
-    await page.locator("#camera-file-picker").setInputFiles(image);
+    // This 1 x 1 BMP is decodable by both browsers but not accepted by /media.
+    // Even when JPEG is larger, conversion has to happen before encryption.
+    const bmp = Buffer.alloc(58);
+    bmp.write("BM");
+    for (const [offset, value] of [[2, 58], [10, 54], [14, 40], [18, 1], [22, 1], [26, 1], [28, 24], [34, 4], [54, 255]]) {
+      bmp[offset] = value;
+    }
+    await page.locator("#camera-file-picker").setInputFiles({ name: "tiny.bmp", mimeType: "image/bmp", buffer: bmp });
     await page.getByRole("button", { name: "Send Snap", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "Your encrypted Snap is queued" })).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.getByRole("status").filter({ hasText: "Queued Snaps have been sent" })).toBeVisible();
     expect(attempts).toBe(2);
     const inbox = await recipient.request.get(`${API}/snaps/inbox`);
-    expect((await inbox.json()).snaps.filter(({ id }) => id === snapId)).toHaveLength(1);
+    const received = (await inbox.json()).snaps.filter(({ id }) => id === snapId);
+    expect(received).toHaveLength(1);
+    expect(received[0].isEncrypted).toBe(true);
+    const stored = await recipient.request.get(`${API}/media/${received[0].imageKey}`);
+    expect(stored.headers()["content-type"]).toContain("image/jpeg");
+    await receiver.goto("/snaps");
+    await Promise.all([
+      receiver.waitForResponse((response) =>
+        response.url() === `${API}/snaps/${snapId}/view` && response.request().method() === "POST" && response.ok()
+      ),
+      receiver.getByRole("button", { name: /New Snap/ }).first().tap(),
+    ]);
+    const decoded = receiver.getByRole("dialog", { name: "Snap from @leo" }).getByRole("img", { name: "Snap from @leo" });
+    await expect(decoded).toHaveJSProperty("naturalWidth", 1);
+    const plainSize = await decoded.evaluate(async (photo) => (await (await fetch(photo.src)).blob()).size);
+    expect((await stored.body()).length).toBe(plainSize + 16);
     const sent = await context.request.get(`${API}/snaps/sent`);
     expect((await sent.json()).snaps.filter(({ id }) => id === snapId)).toHaveLength(1);
   } finally {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { recordQualityRetry } from "../../lib/quality.js";
 import AudioPlayer from "../AudioPlayer.js";
 import { decryptAudioBlob } from "../../lib/voice.js";
 import { downloadMediaBlob } from "../../lib/upload.js";
@@ -14,36 +15,32 @@ export default function VoiceMessage({
 }) {
   const [src, setSrc] = useState<string | null>(null);
   const [requested, setRequested] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!requested || src || loading) return;
-    let active = true;
-    setLoading(true);
+    if (!requested) return;
+    const controller = new AbortController();
+    let url: string | undefined;
     setError(null);
     void (async () => {
       try {
-        const ciphertext = await downloadMediaBlob(voice.mediaKey);
+        const ciphertext = await downloadMediaBlob(voice.mediaKey, controller.signal);
         const audio = await decryptAudioBlob(ciphertext, voice.key, voice.iv, ciphertext.type || "audio/webm");
-        if (active) setSrc(URL.createObjectURL(audio));
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(audio);
+        setSrc(url);
       } catch {
-        if (active) {
+        if (!controller.signal.aborted) {
           setError("Could not play");
           setRequested(false);
         }
-      } finally {
-        if (active) setLoading(false);
       }
     })();
     return () => {
-      active = false;
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [loading, requested, src, voice.iv, voice.key, voice.mediaKey]);
-
-  useEffect(() => () => {
-    if (src) URL.revokeObjectURL(src);
-  }, [src]);
+  }, [requested, voice.iv, voice.key, voice.mediaKey]);
 
   return (
     <AudioPlayer
@@ -52,9 +49,12 @@ export default function VoiceMessage({
       peaks={voice.peaks}
       tone={tone}
       autoPlay={requested}
-      loading={loading}
+      loading={requested && !src}
       error={error}
-      onRequestLoad={() => setRequested(true)}
+      onRequestLoad={() => {
+        if (error) recordQualityRetry("media");
+        setRequested(true);
+      }}
     />
   );
 }

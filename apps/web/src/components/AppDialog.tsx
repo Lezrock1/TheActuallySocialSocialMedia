@@ -1,3 +1,4 @@
+import { useSystemClose } from "../lib/useSystemClose.js";
 import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -25,6 +26,7 @@ export default function AppDialog({
   onClose: () => void;
   children?: ReactNode;
 }) {
+  useSystemClose(open && !pending, onClose);
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
   useEffect(() => {

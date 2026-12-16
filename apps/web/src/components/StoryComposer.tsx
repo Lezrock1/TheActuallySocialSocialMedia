@@ -251,12 +251,11 @@ export default function StoryComposer({
             </svg>
           </span>
           <p className="text-2xl font-semibold tabular-nums text-gray-900">{formatDuration(recorder.elapsedMs)}</p>
-          <div className="flex h-8 w-48 items-center gap-[3px]" aria-hidden="true">
+          <div ref={recorder.meterRef} className="recording-meter h-8 w-48 gap-[3px]" aria-hidden="true">
             {Array.from({ length: 24 }, (_, index) => (
               <span
                 key={index}
-                style={{ height: `${Math.max(12, Math.min(100, recorder.level * 100 * (0.45 + ((index * 5) % 7) / 8)))}%` }}
-                className="w-1 flex-1 rounded-full bg-red-400 transition-[height] duration-100"
+                style={{ transform: `scaleY(clamp(0.12, var(--voice-level, 0) * ${0.45 + ((index * 5) % 7) / 8}, 1))` }}
               />
             ))}
           </div>
