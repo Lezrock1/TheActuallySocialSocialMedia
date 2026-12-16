@@ -824,6 +824,16 @@ async function resizeAndSettle(page, viewport) {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+function relativeLuminance(rgb) {
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(rgb);
+  expect(match, `${rgb} must be opaque to remain legible above photos`).not.toBeNull();
+  const [red, green, blue] = match.slice(1).map((value) => {
+    const channel = Number(value) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
 test("mobile dock keeps its original section colors in both appearances", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -848,6 +858,15 @@ test("mobile dock keeps its original section colors in both appearances", async 
       await expect(link).toHaveAttribute("aria-current", "page");
       await expect(link).toHaveCSS("color", section[index]);
       const indicator = dock.locator(".mobile-dock-indicator");
+      const fill = await indicator.evaluate((element) => {
+        const { backgroundColor, opacity } = getComputedStyle(element, "::before");
+        return { backgroundColor, opacity };
+      });
+      expect(fill.opacity).toBe("1");
+      const text = relativeLuminance(section[index]);
+      const background = relativeLuminance(fill.backgroundColor);
+      const contrast = (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
+      expect(contrast, `${theme} ${name} label`).toBeGreaterThanOrEqual(4.5);
       for (const viewport of [{ width: 390, height: 800 }, { width: 844, height: 390 }]) {
         await resizeAndSettle(page, viewport);
         await expect(link).toBeInViewport({ ratio: 1 });
