@@ -855,13 +855,6 @@ export default function DMsPage() {
     }
     return [...new Set(links)].slice(0, 4);
   }, [visibleParsedMessages]);
-  const sharedMediaKeys = useMemo(() => {
-    return visibleParsedMessages
-      .map(({ message, parsed }) => parsed.kind === "voice" ? parsed.voice.mediaKey : parsed.kind === "text" && parsed.snapReply ? message.mediaKey ?? null : null)
-      .filter((item): item is string => Boolean(item))
-      .slice(-3)
-      .reverse();
-  }, [visibleParsedMessages]);
   const attendance = useMemo(() => computeMeetupAttendance(
     parsedMessages.map(({ message, parsed }) => ({ senderId: message.senderId, parsed }))
   ), [parsedMessages]);
@@ -1873,20 +1866,20 @@ export default function DMsPage() {
                     aria-label={`Open @${activeConversation.otherMember.username} profile`}
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-xl px-1 py-1 transition-colors hover:bg-gray-100"
                   >
-                    <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${onlineUserIds.has(activeConversation.otherMember.id) ? "ring-2 ring-emerald-500 ring-offset-1" : ""}`}>
+                    <span className="inbox-avatar" data-online={onlineUserIds.has(activeConversation.otherMember.id)}>
                       <Avatar
                         avatarKey={activeConversation.otherMember.avatarKey}
                         username={activeConversation.otherMember.username}
-                        size={onlineUserIds.has(activeConversation.otherMember.id) ? 36 : 40}
+                        size={40}
                       />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-semibold leading-5 text-gray-900">
                         {activeConversation.otherMember.displayName || `@${activeConversation.otherMember.username}`}
                       </span>
-                      <span className={`block text-xs leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
+                      <span className={`block truncate text-xs leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
                         {typingLabel ? <>{typingLabel}<TypingDots /></> : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError
-                          ? `End-to-end encrypted${onlineUserIds.has(activeConversation.otherMember.id) ? " · Online now" : ""}`
+                          ? <>End-to-end encrypted{onlineUserIds.has(activeConversation.otherMember.id) && <span className="sr-only sm:not-sr-only"> · Online now</span>}</>
                           : "Encryption pending"}
                       </span>
                     </span>
@@ -1898,7 +1891,7 @@ export default function DMsPage() {
                       ? activeConversation.name ?? activeConversation.members.map((member) => `@${member.username}`).join(", ")
                       : `@${activeConversation?.otherMember?.username ?? "Conversation"}`}
                   </h2>
-                  <p className={`text-xs leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
+                  <p className={`truncate text-xs leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
                     {typingLabel ? <>{typingLabel}<TypingDots /></> : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError
                       ? (activeConversation?.isGroup ? `${activeConversation.members.length} members · end-to-end encrypted` : "End-to-end encrypted")
                       : "Encryption pending"}
@@ -1949,31 +1942,6 @@ export default function DMsPage() {
             )}
             {deviceKeyReady && encryptionKeys.length > 0 && !allMembersHaveKeys && !encryptionKeysError && (
               <p role="status" className="mx-4 mt-2 text-xs text-amber-700">Waiting for everyone to open the updated InTouch.</p>
-            )}
-            {(sharedMediaKeys.length > 0 || sharedLinkTargets.length > 0) && (
-              <div className="mx-auto flex w-full max-w-2xl items-center gap-2 overflow-x-auto border-b border-gray-200 bg-white px-2 py-1.5 text-xs text-gray-600 sm:px-[max(0.75rem,calc((100%-42rem)/2))] lg:max-w-none lg:px-4">
-                {sharedMediaKeys.map((mediaKey) => (
-                  <button
-                    key={mediaKey}
-                    type="button"
-                    onClick={() => drafts.update({ messageText: `${messageText ? `${messageText}\n` : ""}${mediaUrl(mediaKey)}` })}
-                    className="shrink-0 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 hover:bg-gray-100"
-                  >
-                    Voice clip
-                  </button>
-                ))}
-                {sharedLinkTargets.map((link) => (
-                  <a
-                    key={link}
-                    href={link}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="max-w-[210px] shrink-0 truncate rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 hover:bg-gray-100"
-                  >
-                    {link.replace(/^https?:\/\//, "")}
-                  </a>
-                ))}
-              </div>
             )}
             <div className="relative flex min-h-0 flex-1">
               <div ref={messageScrollRef} onScroll={trackMessageScroll} style={conversationBackgroundStyle} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] px-3 py-3 sm:px-[max(0.75rem,calc((100%-42rem)/2))]">
@@ -2496,12 +2464,25 @@ export default function DMsPage() {
         <div className="grid grid-cols-2 gap-2">
           {["On my way", "Seen", "Call you in 5", "😂"].map((chip) => (
             <button type="button" key={chip} className="chat-quick-reply pressable" onClick={() => {
-              drafts.update({ messageText: messageText ? `${messageText} ${chip}` : chip });
+              const space = messageText && !/\s$/.test(messageText) ? " " : "";
+              drafts.update({ messageText: messageText + space + chip });
               setToolsOpen(false);
               composerInputRef.current?.focus({ preventScroll: true });
             }}>{chip}</button>
           ))}
         </div>
+        {sharedLinkTargets.length > 0 && (
+          <section aria-label="Shared links" className="mt-4">
+            <h3 className="mb-1 text-sm font-medium text-gray-500">Shared links</h3>
+            {sharedLinkTargets.map((link) => (
+              <a key={link} href={link} target="_blank" rel="noreferrer"
+                className="flex min-h-11 items-center gap-2 text-sm chat-unread-text">
+                <span className="flex-1 truncate">{link.replace(/^https?:\/\//, "")}</span>
+                <span aria-hidden="true">↗</span>
+              </a>
+            ))}
+          </section>
+        )}
       </Sheet>
       {selfieReplyTarget && (
         <ChatSelfieCapture

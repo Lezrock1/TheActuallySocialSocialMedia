@@ -2040,6 +2040,8 @@ a {
   height: 2.75rem;
 }
 .chat-conversation-header a { padding-inline: 0; gap: 0.5rem; }
+.chat-conversation-header .inbox-avatar { width: 40px; height: 40px; }
+.chat-conversation-header .inbox-avatar[data-online="true"]::after { box-shadow: 0 0 0 2px var(--surface); }
 @media (max-width: 359px) {
   .chat-conversation-header > div { gap: 0; padding-inline: 0.25rem; }
   .chat-conversation-header > div > span:first-of-type,
