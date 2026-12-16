@@ -24,7 +24,6 @@ import { getSocket } from "../lib/socket.js";
 import { downloadMediaBlob, mediaUrl, resizeImageForUpload, uploadMedia } from "../lib/upload.js";
 import { useConversationBackground } from "../lib/pageBackground.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import SearchField from "../components/SearchField.js";
 import Sheet from "../components/Sheet.js";
@@ -1541,7 +1540,6 @@ export default function DMsPage() {
           <span className={hasJoinableLiveRoom ? "live-tab-pulse" : undefined}>Live<span className="hidden min-[380px]:inline"> Rooms</span></span>
         </button>
       )} />
-      <NavBar />
       {encryptionError && <p role="alert" className="mb-3 text-xs text-red-600">{encryptionError}</p>}
 
       <div>

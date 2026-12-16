@@ -13,7 +13,6 @@ import {
   getDeviceEncryptionKeys,
 } from "../lib/encryption.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import Avatar from "../components/Avatar.js";
 import PullToRefresh from "../components/PullToRefresh.js";
@@ -398,7 +397,6 @@ export default function SnapsPage() {
         queryClient.invalidateQueries({ queryKey: ["snaps", "unread-count"] }),
       ])} />
       <PageHeader title="Snaps" />
-      <NavBar />
 
       <div className="flex min-w-0 flex-col">
           <section aria-label="Snap filters" className="inbox-tools">

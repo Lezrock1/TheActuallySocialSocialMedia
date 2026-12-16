@@ -9,7 +9,6 @@ import { apiFetch } from "../lib/api.js";
 import { EmptyState } from "../components/StateMessage.js";
 import { btnPrimary, btnSecondary } from "../lib/ui.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import FeedViews, { useFeedSwipe } from "../components/FeedViews.js";
 import { fetchFriendsFeed } from "../lib/prefetch.js";
@@ -336,7 +335,6 @@ export default function FeedPage() {
           <PostComposer onPublished={onPublished} musicOpen={musicOpen} onMusic={() => setMusicOpen(true)} />
         </div>
       )} />
-      <NavBar />
       <StoriesBar showShorts={feedPreferences?.showShorts ?? true} />
       {postSuccess && <p role="status" className="post-published">Post published</p>}
 

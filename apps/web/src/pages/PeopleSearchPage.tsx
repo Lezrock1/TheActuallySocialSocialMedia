@@ -6,7 +6,6 @@ import type { ExternalFollowSummary, ExternalPlatform, ExternalProfile, External
 import { apiFetch } from "../lib/api.js";
 import Avatar from "../components/Avatar.js";
 import InvitationBadge from "../components/InvitationBadge.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import { PersonRowsSkeleton } from "../components/LoadingSkeleton.js";
@@ -154,7 +153,6 @@ export default function PeopleSearchPage() {
     <div className="app-content app-page">
       <PullToRefresh onRefresh={() => (deferredQuery ? searchQuery.refetch() : suggestionsQuery.refetch())} />
       <PageHeader title="Find people" showSearch={false} />
-      <NavBar />
       {fromNews && <Link to="/news" className="mb-3 inline-flex min-h-10 items-center text-sm font-medium underline">Back to News</Link>}
       {fromNews && externalFollowMutation.isSuccess && externalFollowMutation.variables.platform === "bluesky" &&
         externalFollows.some((follow) => follow.followId === externalFollowMutation.data.followId) && (

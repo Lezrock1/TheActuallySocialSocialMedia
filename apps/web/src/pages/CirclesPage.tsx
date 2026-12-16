@@ -6,7 +6,6 @@ import { apiFetch } from "../lib/api.js";
 import { useCircles } from "../lib/circles.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { activityList, activityRow, btnPrimary, btnSecondary, card, input } from "../lib/ui.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import Avatar from "../components/Avatar.js";
@@ -254,7 +253,6 @@ export default function CirclesPage() {
     <div className="app-content app-page">
       <PullToRefresh onRefresh={() => circlesQuery.refetch()} />
       <PageHeader title="Circles" />
-      <NavBar />
       <p className="mb-4 text-sm leading-6 text-gray-600">
         Circles are small groups like Family or Uni. Posts and stories you share with a circle are only visible to its members.
         Your <span className="font-medium text-gray-800">Close friends</span> list keeps working as before.

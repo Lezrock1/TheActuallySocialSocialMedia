@@ -6,7 +6,6 @@ import type { FeedItem, PublicUser, UserProfile } from "@app/shared";
 import { apiFetch, ApiError } from "../lib/api.js";
 import { mediaUrl, uploadMedia } from "../lib/upload.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import PostCard from "../components/PostCard.js";
@@ -276,7 +275,6 @@ export default function ProfilePage() {
     <main className="app-content app-page">
       <PullToRefresh onRefresh={async () => { setReloadKey((key) => key + 1); await profileQuery.refetch(); }} />
       <PageHeader title="Profile" />
-      <NavBar />
       {profileQuery.isLoading && <ProfileSkeleton />}
       {profileQuery.isError && <ErrorState onRetry={() => void profileQuery.refetch()}>Could not load this profile.</ErrorState>}
       {profile && (

@@ -7,7 +7,6 @@ import type { NewsEdition, NewsEditionPage, NewsScheduleInput, NewsSource } from
 import { useAuth } from "../auth/AuthContext.js";
 import FeedViews, { useFeedSwipe } from "../components/FeedViews.js";
 import { CardListSkeleton } from "../components/LoadingSkeleton.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import { EmptyState, ErrorState } from "../components/StateMessage.js";
@@ -226,7 +225,6 @@ export default function NewsPage() {
           Schedule
         </button>
       )} />
-      <NavBar />
       {editionId ? (
         <div className="space-y-3">
           <Link to="/news" className={`${btnSecondary} pressable inline-flex min-h-11 items-center`}>All editions</Link>

@@ -7,7 +7,6 @@ import type { FeedItem, NotificationsPage as NotificationsPageData, UserNotifica
 import { apiFetch } from "../lib/api.js";
 import { activityList, activityRow, btnSecondary, formatActivityTime } from "../lib/ui.js";
 import Avatar from "../components/Avatar.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import { NotificationRowsSkeleton } from "../components/LoadingSkeleton.js";
@@ -201,7 +200,6 @@ export default function NotificationsPage() {
         queryClient.invalidateQueries({ queryKey: ["notifications", "unread-count"] }),
       ])} />
       <PageHeader title="Notifications" />
-      <NavBar />
 
       <section aria-label="Alert controls" className="alerts-controls mb-4 space-y-3">
         <div role="group" aria-label="Alert views" className="segmented-control">

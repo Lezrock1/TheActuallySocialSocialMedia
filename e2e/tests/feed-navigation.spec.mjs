@@ -815,6 +815,15 @@ test("hashtag links open exact, case-insensitive results and preserve private/ci
   }
 });
 
+// The layout viewport and the visual viewport resize in separate frames during rotation.
+async function resizeAndSettle(page, viewport) {
+  await page.setViewportSize(viewport);
+  await page.waitForFunction(({ width, height }) =>
+    window.innerWidth === width && window.innerHeight === height &&
+    Math.abs(window.visualViewport.width - width) < 1, viewport, { timeout: 3500 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 test("mobile dock keeps its original section colors in both appearances", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -830,6 +839,7 @@ test("mobile dock keeps its original section colors in both appearances", async 
     await page.evaluate((value) => localStorage.setItem("intouch:theme", value), theme);
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(dock.locator(".mobile-dock-surface")).toHaveCSS("transition-property", "none");
     for (const section of sections) {
       const [path, name] = section;
       const link = dock.getByRole("link", { name: new RegExp(name) });
@@ -838,9 +848,16 @@ test("mobile dock keeps its original section colors in both appearances", async 
       await expect(link).toHaveAttribute("aria-current", "page");
       await expect(link).toHaveCSS("color", section[index]);
       const indicator = dock.locator(".mobile-dock-indicator");
-      await expect(indicator).toHaveCSS("color", section[index]);
-      const [spot, tab] = await Promise.all([indicator.boundingBox(), link.boundingBox()]);
-      expect(Math.abs(spot.x + spot.width / 2 - (tab.x + tab.width / 2))).toBeLessThan(1);
+      for (const viewport of [{ width: 390, height: 800 }, { width: 844, height: 390 }]) {
+        await resizeAndSettle(page, viewport);
+        await expect(link).toBeInViewport({ ratio: 1 });
+        await expect(indicator).toHaveCSS("color", section[index]);
+        const [spot, tab] = await Promise.all([indicator.boundingBox(), link.boundingBox()]);
+        expect(Math.abs(spot.x + spot.width / 2 - (tab.x + tab.width / 2))).toBeLessThan(1);
+        expect(Math.abs(spot.y + spot.height / 2 - (tab.y + tab.height / 2))).toBeLessThan(1);
+        expect(tab.width, `${name} at ${viewport.width}px`).toBeGreaterThanOrEqual(44);
+        expect(tab.height).toBeGreaterThanOrEqual(44);
+      }
     }
     await expect(dock.getByRole("button", { name: "Open camera", exact: true }))
       .toHaveCSS("background-image", /rgb\(206, 58, 203\)/);
@@ -968,14 +985,14 @@ test("primary navigation and page edges align across laptop and phone layouts", 
     headers: { "access-control-allow-origin": webOrigin, "access-control-allow-credentials": "true" },
     json: { required: true, version: "2026-12-15" },
   }));
-  const widths = [1366, 900, 390, 320];
+  const widths = [1366, 900, 640, 390, 320];
   const columns = new Map();
   const header = page.locator(".app-page-header");
   const notice = page.getByRole("complementary", { name: "Community rules", exact: true });
   const navigation = page.getByRole("navigation", { name: "Primary navigation", exact: true });
 
   async function checkLayout(title, width) {
-    await page.setViewportSize({ width, height: width < 640 ? 680 : 850 });
+    await resizeAndSettle(page, { width, height: width < 640 ? 680 : 850 });
     await expect(header.getByRole("heading", { name: title, exact: true, level: 1 })).toBeVisible();
     await expect(notice).toBeVisible();
     await expect(navigation).toHaveCount(1);
@@ -983,7 +1000,9 @@ test("primary navigation and page edges align across laptop and phone layouts", 
     const [content, rules, nav] = await Promise.all([header.boundingBox(), notice.boundingBox(), navigation.boundingBox()]);
     const sameColumn = (first, second) => Math.abs(first.x - second.x) < 1 && Math.abs(first.width - second.width) < 1;
     expect(sameColumn(content, rules), `${title} at ${width}px aligns with rules`).toBe(true);
-    expect(width >= 1152 ? nav.x + nav.width <= content.x : width >= 640 ? sameColumn(content, nav) : nav.y > content.y).toBe(true);
+    expect(width >= 640 ? nav.x + nav.width <= content.x : nav.y > content.y, `${title} at ${width}px clears the dock`).toBe(true);
+    expect(nav.y).toBeGreaterThanOrEqual(-1);
+    expect(nav.y + nav.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (columns.has(width)) expect(sameColumn(content, columns.get(width)), `${title} at ${width}px aligns with Friends`).toBe(true);
     else columns.set(width, content);

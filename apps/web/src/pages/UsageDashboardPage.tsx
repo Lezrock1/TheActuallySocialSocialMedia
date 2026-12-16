@@ -3,7 +3,6 @@ import type { PublicUsageMetrics, UsageMetricCounts } from "@app/shared";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../lib/api.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 
 const ACTIVITY_ROWS: Array<{ key: keyof UsageMetricCounts; label: string }> = [
@@ -47,10 +46,7 @@ export default function UsageDashboardPage() {
 
   return (
     <main className="app-content app-page">
-      {user ? <>
-        <PageHeader title="InTouch in numbers" />
-        <NavBar />
-      </> : <header className="mb-5 flex items-center justify-between gap-4 border-b border-gray-200 pb-4">
+      {user ? <PageHeader title="InTouch in numbers" /> : <header className="mb-5 flex items-center justify-between gap-4 border-b border-gray-200 pb-4">
         <Link to="/" className="flex items-center gap-2 text-sm font-bold text-gray-900 transition-colors hover:text-emerald-700">
           <img src="/icon-192.png?v=6" alt="" aria-hidden="true" width={32} height={32} className="h-8 w-8 rounded-lg" />
           InTouch

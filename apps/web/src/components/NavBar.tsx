@@ -1,6 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
 import type { CSSProperties, MouseEvent } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api.js";
@@ -88,7 +88,7 @@ function useNavCounts() {
     queryKey: ["notifications", "unread-count"],
     queryFn: () => apiFetch<{ unreadCount: number; messageUnreadCount: number; feedUnreadCount: number }>("/notifications/unread-count"),
     staleTime: 30_000,
-      refetchInterval: 30_000,
+    refetchInterval: 30_000,
   });
   const { data: snapUnreadCount = 0 } = useQuery({
     queryKey: ["snaps", "unread-count"],
@@ -99,8 +99,7 @@ function useNavCounts() {
   return { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount };
 }
 
-function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rail" }) {
-  const mobile = mode === "mobile";
+function NavigationTabs({ mobile = false }: { mobile?: boolean }) {
   const { notificationCount, messageUnreadCount, feedUnreadCount, snapUnreadCount } = useNavCounts();
   const camera = useCamera();
   const tab = useTabProps();
@@ -118,7 +117,7 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
   ] as const;
 
   return (
-    <div className={mobile ? "mobile-dock-surface glass-surface" : mode === "rail" ? "desktop-rail-tabs" : "desktop-dock-tabs"}
+    <div className={mobile ? "mobile-dock-surface glass-surface" : "desktop-rail-tabs"}
       data-section={activeTab !== -1 ? items[activeTab]?.icon : undefined}>
       {mobile && <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
         style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />}
@@ -141,7 +140,7 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
           {!mobile && <span>Camera</span>}
         </button>
       ))}
-      {mode === "rail" && (
+      {!mobile && (
         <Link to="/people" className="dock-link pressable" aria-label="Search friends"
           aria-current={pathname === "/people" ? "page" : undefined} data-selected={pathname === "/people"}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="23" height="23" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round">
@@ -154,15 +153,20 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
   );
 }
 
-export default function NavBar() {
-  return (
-    <nav aria-label="Primary navigation" className="desktop-dock mb-3 hidden sm:block">
-      <NavigationTabs />
-    </nav>
-  );
+const wideLayout = "(min-width: 1152px)";
+function subscribeToLayout(onChange: () => void) {
+  const media = window.matchMedia(wideLayout);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
 }
 
-export function DesktopNav() {
+// Only one set of unread counters and socket listeners, even while the route is changing.
+export default function NavBar() {
+  const wide = useSyncExternalStore(subscribeToLayout, () => window.matchMedia(wideLayout).matches);
+  return wide ? <DesktopNav /> : <MobileNav />;
+}
+
+function DesktopNav() {
   const tab = useTabProps();
   const { user } = useAuth();
   const { pathname } = useLocation();
@@ -171,7 +175,7 @@ export function DesktopNav() {
       <Link to="/" state={{ preserveFeedPosition: true }} className="desktop-brand pressable" {...tab("/")}>
         <BrandMark />
       </Link>
-      <NavigationTabs mode="rail" />
+      <NavigationTabs />
       <div className="desktop-rail-account">
         {user && (
           <Link className="rail-profile pressable" to={`/u/${user.username}`} aria-label={`Your profile: @${user.username}`}
@@ -190,7 +194,7 @@ export function DesktopNav() {
 }
 
 // Rendered once outside the page transition so tab changes never remount it.
-export function MobileNav() {
+function MobileNav() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -212,11 +216,9 @@ export function MobileNav() {
   }, []);
 
   return createPortal(
-      <nav
-        aria-label="Primary navigation"
-        className={`mobile-dock ${keyboardOpen ? "hidden" : ""} sm:hidden`}
-      >
-        <NavigationTabs mode="mobile" />
-      </nav>, document.body
+    <nav aria-label="Primary navigation" className={`mobile-dock${keyboardOpen ? " hidden" : ""}`}>
+      <NavigationTabs mobile />
+    </nav>,
+    document.body,
   );
 }

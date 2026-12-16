@@ -3,7 +3,6 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import type { FeedPost } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import PostCard from "../components/PostCard.js";
@@ -22,7 +21,7 @@ export default function HashtagPage() {
   return (
     <main className="app-content app-page">
       <PullToRefresh onRefresh={() => query.refetch()} />
-      <PageHeader title={`#${tag}`} /><NavBar />
+      <PageHeader title={`#${tag}`} />
       <p className="mb-5 text-xs text-gray-500">Recent posts</p>
       {query.isPending && <CardListSkeleton rows={3} />}
       {query.isError && <ErrorState onRetry={() => void query.refetch()}>Could not load this hashtag.</ErrorState>}

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import NavBar from "./NavBar.js";
 import PageHeader from "./PageHeader.js";
 
 const sections = [
@@ -50,7 +49,6 @@ export default function SettingsPage({ title, children }: { title: string; child
   return (
     <main className="app-content app-page">
       <PageHeader title={title} />
-      <NavBar />
       <div className="settings-navigation">
         <nav ref={sectionsRef} aria-label="Settings sections" className="settings-sections">
           {sections.map(([path, label]) => (

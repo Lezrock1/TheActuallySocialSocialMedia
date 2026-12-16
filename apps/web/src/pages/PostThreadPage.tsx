@@ -5,7 +5,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FeedPost } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import MentionTextarea from "../components/MentionTextarea.js";
 import PullToRefresh from "../components/PullToRefresh.js";
@@ -54,7 +53,6 @@ export default function PostThreadPage() {
     <div className="app-content app-page">
       <PullToRefresh onRefresh={() => refetch()} />
       <PageHeader title="Post" />
-      <NavBar />
       {isLoading && <ThreadSkeleton />}
       {isError && <ErrorState onRetry={() => void refetch()}>Could not load this post.</ErrorState>}
       {data && (

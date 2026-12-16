@@ -216,18 +216,6 @@ function HeaderSkeleton({ feed = false }: { feed?: boolean }) {
   );
 }
 
-function DesktopNavSkeleton() {
-  return (
-    <div aria-hidden="true" className="desktop-dock mb-3 hidden h-[3.3125rem] items-center gap-3 sm:flex">
-      <Bone className="h-10 w-24 rounded-[0.875rem]" />
-      <Bone className="h-10 w-20 rounded-[0.875rem]" />
-      <Bone className="h-10 w-24 rounded-[0.875rem]" />
-      <Bone className="h-10 w-28 rounded-[0.875rem]" />
-      <Bone className="h-10 w-20 rounded-[0.875rem]" />
-    </div>
-  );
-}
-
 function SearchBarSkeleton() {
   return <Bone className="skeleton-round mb-3 h-11 w-full" />;
 }
@@ -315,7 +303,6 @@ export function RouteSkeleton() {
   return (
     <div aria-busy="true" className="app-content app-page" data-feed-mode={pathname === "/" ? "classic" : undefined}>
       <HeaderSkeleton feed={pathname === "/" || pathname === "/news"} />
-      <DesktopNavSkeleton />
       {routeBody(pathname)}
     </div>
   );
