@@ -10,50 +10,74 @@ export interface MediaUploadInfo {
   storedSize: number;
 }
 
-export async function resizeImageForUpload(file: File, maxDimension = 2048): Promise<File> {
-  if (!file.type.startsWith("image/") || file.type === "image/gif" || file.type === "image/svg+xml") {
-    return file;
+const nativeImages = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
+const nativeVideos = new Set(["video/mp4", "video/webm", "video/quicktime"]);
+const MB = 1024 * 1024;
+const maxMediaSize = 50 * MB;
+const maxRawVideoSize = 500 * MB;
+// AES-GCM adds a 128-bit tag. Encrypted bytes cannot be transcoded on the server.
+const maxSnapSize = maxMediaSize - 16;
+export const unreadablePhoto = "This photo can’t be opened here. Choose a JPEG, PNG or WebP photo.";
+
+export function cameraMediaIssue(file: File, snap: boolean) {
+  if (!file.size) return "This file is empty. Choose a different photo or video.";
+  if (file.type.startsWith("video/")) {
+    if (!nativeVideos.has(file.type)) return "Choose an MP4, MOV or WebM video.";
+    if (snap && file.size > maxSnapSize) return "Choose a shorter video. Encrypted Snaps must be under 50 MB.";
+    if (file.size > maxRawVideoSize) return "Choose a video of 500 MB or less.";
+  } else {
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") return unreadablePhoto;
+    if (file.size > (snap ? maxSnapSize : maxMediaSize) && file.type === "image/gif") return "Choose a GIF under 50 MB.";
   }
-  // Resizing is only an optimisation: undecodable formats (e.g. HEIC) upload unchanged.
-  try {
-    return await downscaleImage(file, maxDimension);
-  } catch {
-    return file;
-  }
+  return null;
 }
 
-async function downscaleImage(file: File, maxDimension: number): Promise<File> {
+export async function resizeImageForUpload(file: File, maxDimension = 2048): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  if (file.type === "image/svg+xml") throw new Error(unreadablePhoto);
+  const supported = nativeImages.has(file.type);
   const source = URL.createObjectURL(file);
-  let img: HTMLImageElement;
+  const img = new Image();
   try {
-    img = new Image();
     img.src = source;
-    await img.decode();
+    await img.decode().catch(() => undefined);
+    const largestSide = Math.max(img.naturalWidth, img.naturalHeight);
+    if (!largestSide) throw new Error(unreadablePhoto);
+    if (supported && largestSide <= maxDimension) return file;
+
+    // Photos from the device library can be HEIF or AVIF even for small files.
+    // Convert locally when the browser can read them, before encrypting any Snap.
+    const scale = Math.min(1, maxDimension / largestSide);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    try {
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error(unreadablePhoto);
+      context.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const type = ["image/png", "image/webp", "image/avif"].includes(file.type) ? "image/png" : "image/jpeg";
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.88));
+      if (!blob) throw new Error(unreadablePhoto);
+      if (supported && blob.size >= file.size) return file;
+      return new File([blob], type === "image/png" ? "photo.png" : "photo.jpg", { type, lastModified: file.lastModified });
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+  } catch {
+    // A failed optimisation must never pass an unsupported format to the API.
+    if (supported && img.naturalWidth > 0) return file;
+    throw new Error(unreadablePhoto);
   } finally {
     URL.revokeObjectURL(source);
   }
+}
 
-  const largestSide = Math.max(img.width, img.height);
-  if (!largestSide || largestSide <= maxDimension) return file;
-
-  const scale = maxDimension / largestSide;
-  const width = Math.round(img.width * scale);
-  const height = Math.round(img.height * scale);
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) return file;
-  context.drawImage(img, 0, 0, width, height);
-
-  const type = file.type === "image/png" ? "image/png" : "image/jpeg";
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.86));
-  if (!blob || blob.size >= file.size) return file;
-
-  const suffix = type === "image/png" ? "png" : "jpg";
-  const nextName = file.name.replace(/\.[a-z0-9]+$/i, `.${suffix}`);
-  return new File([blob], nextName, { type, lastModified: file.lastModified });
+export async function prepareSnap(file: File) {
+  const issue = cameraMediaIssue(file, true);
+  if (issue) throw new Error(issue);
+  const prepared = await resizeImageForUpload(file);
+  if (prepared.size > maxSnapSize) throw new Error("Choose a smaller photo. Encrypted Snaps must be under 50 MB.");
+  return prepared;
 }
 
 export async function uploadMediaWithInfo(
@@ -61,6 +85,13 @@ export async function uploadMediaWithInfo(
   options: { resize?: boolean } = {}
 ): Promise<MediaUploadInfo> {
   const preparedFile = options.resize === false ? file : await resizeImageForUpload(file);
+  if (preparedFile.type.startsWith("image/") && preparedFile.size > maxMediaSize) {
+    throw new Error("Choose a photo of 50 MB or less.");
+  }
+  if (preparedFile.type.startsWith("video/")) {
+    const issue = cameraMediaIssue(preparedFile, false);
+    if (issue) throw new Error(issue);
+  }
   const form = new FormData();
   form.append("file", preparedFile);
   return measureQualityRequest("upload", async (received) => {
@@ -73,7 +104,11 @@ export async function uploadMediaWithInfo(
     received(res);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(body.error ?? "Upload failed");
+      if (res.status === 401) throw new Error("Sign in again to upload this file.");
+      if (res.status === 429) throw new Error("Too many uploads. Wait a moment and try again.");
+      if (typeof body?.error === "string" && body.error.length > 0) throw new Error(body.error);
+      if (res.status === 413) throw new Error("This file is too large. Choose a smaller file.");
+      throw new Error("Upload failed. Check your connection and try again.");
     }
     return (await res.json()) as MediaUploadInfo;
   });

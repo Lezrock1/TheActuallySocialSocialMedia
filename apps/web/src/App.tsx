@@ -30,6 +30,7 @@ const LegalPage = lazy(() => import("./pages/LegalPage.js"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage.js"));
 const ModerationPage = lazy(() => import("./pages/ModerationPage.js"));
 import NavBar from "./components/NavBar.js";
+import { ConversationDraftProvider } from "./components/chat/useConversationDrafts.js";
 import { CameraProvider } from "./components/camera/CameraProvider.js";
 import DeviceSetupPrompt from "./components/DeviceSetupPrompt.js";
 import LocalMeetupReminderProvider from "./components/LocalMeetupReminderProvider.js";
@@ -343,6 +344,7 @@ function AppRoutes() {
     <OfflineBanner />
     <DeploymentNotice />
     <CommunityRulesNotice />
+    <ConversationDraftProvider key={user?.id}>
     <div key={location.pathname} className="app-route">
       <Suspense fallback={<RouteSkeleton />}>
         <div className={transitionRef.current.className}
@@ -477,6 +479,7 @@ function AppRoutes() {
         </div>
       </Suspense>
     </div>
+    </ConversationDraftProvider>
     </div>
     {showNavigation && <DeviceSetupPrompt />}
     </div>

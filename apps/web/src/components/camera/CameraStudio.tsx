@@ -11,7 +11,7 @@ import { useAuth } from "../../auth/AuthContext.js";
 import { useThemePreference } from "../../lib/theme.js";
 import { audienceBody, PUBLIC_AUDIENCE } from "../../lib/circles.js";
 import type { Audience } from "../../lib/circles.js";
-import { resizeImageForUpload, uploadMedia } from "../../lib/upload.js";
+import { cameraMediaIssue, prepareSnap, unreadablePhoto, uploadMedia } from "../../lib/upload.js";
 import { btnPrimary } from "../../lib/ui.js";
 import { captureVideoPoster } from "../../lib/video.js";
 import AudiencePicker from "../AudiencePicker.js";
@@ -117,6 +117,7 @@ export default function CameraStudio({
   const dark = theme === "dark";
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [target, setTarget] = useState<ShareTarget>(momentMode ? "moment" : "post");
   const [caption, setCaption] = useState("");
@@ -252,6 +253,7 @@ export default function CameraStudio({
     requestId.current = null;
     storyUpload.current = {};
     snapUpload.current = null;
+    setPreviewFailed(false);
     setFile(fileFromCamera);
     setError(null);
     setMissingKeys([]);
@@ -259,9 +261,10 @@ export default function CameraStudio({
 
   const captionLimit = target === "post" ? 2000 : target === "moment" ? 200 : 500;
   const tooLong = caption.length > captionLimit;
+  const mediaIssue = file && (cameraMediaIssue(file, target === "snap") ?? (previewFailed ? unreadablePhoto : null));
 
   async function share() {
-    if (sendingLock.current || !file || tooLong || (target === "snap" && recipients.length === 0)) return;
+    if (sendingLock.current || !file || mediaIssue || tooLong || (target === "snap" && recipients.length === 0)) return;
     sendingLock.current = true;
     if (error || missingKeys.length) recordQualityRetry("api");
     setSending(true);
@@ -288,7 +291,7 @@ export default function CameraStudio({
             ]);
             return;
           }
-          const resized = isVideo ? file : await resizeImageForUpload(file);
+          const resized = await prepareSnap(file);
           const { encryptedImage, payload } = await encryptSnap(resized, caption, keyResponse.keys, user.id);
           const imageKey = await uploadMedia(encryptedImage, { resize: false });
           const clientRequestId = requestId.current ??= crypto.randomUUID();
@@ -353,35 +356,42 @@ export default function CameraStudio({
       setError(null);
       if (!queued) onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? `${caught.message} · Try again.` : "Could not share this photo or video.");
+      setError(caught instanceof Error ? caught.message : "Could not share this photo or video.");
     } finally {
       sendingLock.current = false;
       setSending(false);
     }
   }
 
+  const filePicker = (
+    <input
+      id="camera-file-picker"
+      type="file"
+      accept="image/*,video/*"
+      className="hidden"
+      onChange={(event) => {
+        const selected = event.target.files?.[0];
+        event.target.value = "";
+        if (selected) capture(selected);
+      }}
+    />
+  );
+  function pickFile() {
+    document.getElementById("camera-file-picker")?.click();
+  }
+
   if (!file) {
     return (
       <div className="absolute inset-0 flex flex-col">
-        <CameraCapture onCaptured={capture} onClose={closeStudio} onPickFile={() => document.getElementById("camera-file-picker")?.click()} />
+        <CameraCapture onCaptured={capture} onClose={closeStudio} onPickFile={pickFile} />
         {queueInfo && <p role="status" className="pointer-events-none absolute inset-x-4 bottom-32 z-20 mx-auto max-w-sm rounded-2xl bg-black/80 p-3 text-center text-sm text-white">{queueInfo}</p>}
-        <input
-          id="camera-file-picker"
-          type="file"
-          accept="image/*,video/*"
-          className="hidden"
-          onChange={(event) => {
-            const selected = event.target.files?.[0];
-            event.target.value = "";
-            if (selected) capture(selected);
-          }}
-        />
+        {filePicker}
       </div>
     );
   }
 
   const snap = target === "snap";
-  const sendLabel = sending ? "Sharing…" : error ? "Try again"
+  const sendLabel = mediaIssue ? "Choose another file" : sending ? "Sharing…" : error ? "Try again"
     : target === "post" ? (isVideo ? "Post video" : "Post photo")
     : target === "moment" ? "Share Moment" : target === "story" ? "Share story" : "Send Snap";
 
@@ -421,9 +431,10 @@ export default function CameraStudio({
 
           <div className={snap ? "flex items-center gap-3" : "flex flex-col gap-3"}>
             <div className={snap ? "camera-thumbnail" : "camera-preview"}>
-              {previewUrl && (isVideo
+              {previewFailed && <span className="text-sm text-[color:var(--secondary-text)]">No preview</span>}
+              {previewUrl && !previewFailed && (isVideo
                 ? <video src={previewUrl} autoPlay loop muted playsInline controls aria-label="Video preview" />
-                : <img src={previewUrl} alt="Photo preview" />)}
+                : <img src={previewUrl} alt="Photo preview" onError={() => setPreviewFailed(true)} />)}
             </div>
             <label className="flex min-w-0 flex-1 flex-col gap-1">
               <span className="sr-only">Caption</span>
@@ -517,13 +528,16 @@ export default function CameraStudio({
               {queueSize > 0 && <p>They retry automatically while this screen is open and when you come back online.</p>}
             </div>
           )}
-          {error && <p role="alert" className={`mb-2 text-sm ${dark ? "text-red-300" : "text-red-700"}`}>{error}</p>}
-          <button type="button" onClick={() => void share()} aria-busy={sending} aria-describedby={snap ? "snap-recipients" : undefined}
-            disabled={sending || tooLong || (snap && recipients.length === 0)}
+          {filePicker}
+          {(mediaIssue || error) && (
+            <p role="alert" className={`mb-2 text-sm ${dark ? "text-red-300" : "text-red-700"}`}>{mediaIssue || error}</p>
+          )}
+          <button type="button" onClick={mediaIssue ? pickFile : () => void share()} aria-busy={sending} aria-describedby={snap && !mediaIssue ? "snap-recipients" : undefined}
+            disabled={sending || (!mediaIssue && (tooLong || (snap && recipients.length === 0)))}
             className={`${btnPrimary} flex min-h-12 w-full items-center justify-center gap-2`}>
             {sending && <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
             <span className="shrink-0">{sendLabel}</span>
-            {snap && recipients.length > 0 && !sending && (
+            {snap && recipients.length > 0 && !sending && !mediaIssue && (
               <span aria-hidden="true" className="truncate font-normal">
                 · {recipients.length === 1 ? `@${recipients[0]}` : `${recipients.length} people`}
               </span>

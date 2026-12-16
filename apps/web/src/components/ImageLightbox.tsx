@@ -1,90 +1,53 @@
-import { useEffect, useRef } from "react";
-import type { PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { mediaUrl } from "../lib/upload.js";
+import { usePhotoGestures } from "../lib/usePhotoGestures.js";
 import DecodedImage from "./DecodedImage.js";
 
-const DISMISS_DISTANCE = 110;
+type Photo = { mediaKey: string } | { localUrl: string };
+type Props = Photo & { onClose: () => void };
 
-// Full-screen view of an image; drag it away, or use the close button or Esc to dismiss.
-export default function ImageLightbox({ mediaKey, onClose }: { mediaKey: string; onClose: () => void }) {
-  const backdropRef = useRef<HTMLDivElement>(null);
-  const imageRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{ startY: number; dy: number } | null>(null);
-  const closingRef = useRef(false);
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
-
-  function apply(dy: number) {
-    const distance = Math.abs(dy);
-    if (imageRef.current) imageRef.current.style.transform = `translateY(${dy}px) scale(${1 - Math.min(distance, 400) / 1600})`;
-    if (backdropRef.current) backdropRef.current.style.backgroundColor = `rgb(0 0 0 / ${1 - Math.min(1, distance / 380)})`;
-  }
-
-  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (closingRef.current || !event.isPrimary) return;
-    dragRef.current = { startY: event.clientY, dy: 0 };
-    if (imageRef.current) imageRef.current.style.transition = "none";
-  }
-
-  function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = dragRef.current;
-    if (!drag) return;
-    drag.dy = event.clientY - drag.startY;
-    apply(drag.dy);
-  }
-
-  function onPointerEnd() {
-    const drag = dragRef.current;
-    dragRef.current = null;
-    if (!drag || !imageRef.current) return;
-    imageRef.current.style.transition = "transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.05)";
-    if (Math.abs(drag.dy) > DISMISS_DISTANCE) {
-      closingRef.current = true;
-      const direction = drag.dy > 0 ? 1 : -1;
-      imageRef.current.style.transform = `translateY(${direction * window.innerHeight}px) scale(0.8)`;
-      if (backdropRef.current) backdropRef.current.style.backgroundColor = "rgb(0 0 0 / 0)";
-      window.setTimeout(onClose, 180);
-      return;
-    }
-    apply(0);
-  }
+export default function ImageLightbox(props: Props) {
+  const { dialog, plane, zoomed, toggleZoom, handlers } = usePhotoGestures(props.onClose);
+  const src = "localUrl" in props ? props.localUrl : mediaUrl(props.mediaKey);
+  const label = "localUrl" in props ? "Chat photo" : "Photo";
 
   return createPortal(
-    <div
-      ref={backdropRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Photo"
-      className="lightbox-enter fixed inset-0 z-[75] flex items-center justify-center bg-black transition-[background-color] duration-200"
-      onClick={onClose}
+    <dialog
+      ref={dialog}
+      aria-label={label}
+      className="photo-viewer lightbox-enter"
+      onCancel={props.onClose}
+      onClick={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onPointerMove={(event) => event.stopPropagation()}
+      onPointerUp={(event) => event.stopPropagation()}
+      onPointerCancel={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
+      onTouchEnd={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (zoomed ? event.key === "-" || event.key === "0" : event.key === "+" || event.key === "=") toggleZoom();
+      }}
     >
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close photo"
-        className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-10 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-2xl leading-none text-white backdrop-blur-md hover:bg-white/25"
-      >
-        ×
-      </button>
-      <div
-        ref={imageRef}
-        className="h-full w-full touch-none"
-        onClick={(event) => event.stopPropagation()}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-      >
-        <DecodedImage key={mediaKey} src={mediaUrl(mediaKey)} alt="Photo" className="h-full w-full" />
+      <div className="photo-actions">
+        <button type="button" className="glass-media-control pressable" aria-label="Close photo" onClick={props.onClose}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
+        </button>
+        <button type="button" className="glass-media-control pressable" aria-label={zoomed ? "Zoom out" : "Zoom in"} onClick={() => toggleZoom()}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="7" />
+            <path d="m16 16 5 5M7.5 10.5h6" />
+            {!zoomed && <path d="M10.5 7.5v6" />}
+          </svg>
+        </button>
       </div>
-    </div>,
+      <div ref={plane} className="photo-plane h-full w-full touch-none" {...handlers}>
+        <DecodedImage key={src} src={src} alt={label} className="h-full w-full" />
+      </div>
+    </dialog>,
     document.body
   );
 }

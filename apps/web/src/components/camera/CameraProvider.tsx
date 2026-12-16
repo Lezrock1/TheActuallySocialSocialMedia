@@ -1,3 +1,4 @@
+import { useSystemClose } from "../../lib/useSystemClose.js";
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -16,10 +17,11 @@ function prepareCamera() {
 interface CameraContextValue {
   open: () => void;
   openMoment: () => void;
+  openSnap: (username: string) => void;
   prepare: () => void;
 }
 
-const CameraContext = createContext<CameraContextValue>({ open: () => undefined, openMoment: () => undefined, prepare: prepareCamera });
+const CameraContext = createContext<CameraContextValue>({ open: () => undefined, openMoment: () => undefined, openSnap: () => undefined, prepare: prepareCamera });
 
 export function useCamera(): CameraContextValue {
   return useContext(CameraContext);
@@ -29,6 +31,9 @@ const FOCUSABLE = "a[href], button, input, select, textarea, video[controls], [t
 
 function CameraLayer({ children }: { children: ReactNode }) {
   const layer = useRef<HTMLDivElement>(null);
+  useSystemClose(true, () => {
+    layer.current?.querySelector<HTMLButtonElement>('button[aria-label="Close camera"]:not(:disabled)')?.click();
+  });
 
   useLayoutEffect(() => {
     const element = layer.current;
@@ -80,17 +85,18 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   const [momentMode, setMomentMode] = useState(false);
   const [initialSnapRecipient, setInitialSnapRecipient] = useState<string | null>(null);
 
-  const openCamera = useCallback(() => {
-    setMomentMode(false);
-    setInitialSnapRecipient(null);
-    setOpen(true);
-  }, []);
-  const openMoment = useCallback(() => {
-    setMomentMode(true);
+  const openCamera = useCallback((recipient: string | null, moment: boolean) => {
+    setMomentMode(moment);
+    setInitialSnapRecipient(recipient);
     setOpen(true);
   }, []);
   const closeCamera = useCallback(() => setOpen(false), []);
-  const value = useMemo(() => ({ open: openCamera, openMoment, prepare: prepareCamera }), [openCamera, openMoment]);
+  const value = useMemo(() => ({
+    open: () => openCamera(null, false),
+    openMoment: () => openCamera(null, true),
+    openSnap: (username: string) => openCamera(username, false),
+    prepare: prepareCamera,
+  }), [openCamera]);
 
   useEffect(() => {
     if (!user || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
@@ -109,11 +115,9 @@ export function CameraProvider({ children }: { children: ReactNode }) {
     const wantsMoment = params.get("moment") === "1";
     const snapTo = params.get("snapTo");
     if (params.get("camera") !== "1" && !wantsMoment) return;
-    setMomentMode(wantsMoment);
-    setInitialSnapRecipient(!wantsMoment && snapTo ? snapTo.replace(/^@/, "") : null);
-    setOpen(true);
+    openCamera(!wantsMoment && snapTo ? snapTo.replace(/^@/, "") : null, wantsMoment);
     navigate(location.pathname, { replace: true });
-  }, [location.pathname, location.search, navigate, user]);
+  }, [location.pathname, location.search, navigate, openCamera, user]);
 
   return (
     <CameraContext.Provider value={value}>

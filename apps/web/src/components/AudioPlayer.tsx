@@ -34,6 +34,7 @@ export default function AudioPlayer({
   useEffect(() => {
     setPlaying(false);
     setProgress(0);
+    if (audioRef.current) audioRef.current.playbackRate = SPEEDS[speedIndex];
   }, [src]);
 
   useEffect(() => {
@@ -95,9 +96,10 @@ export default function AudioPlayer({
       <button
         type="button"
         onClick={toggle}
-        disabled={!src && !onRequestLoad}
+        disabled={loading || (!src && !onRequestLoad)}
+        aria-busy={loading}
         aria-label={playing ? "Pause voice message" : "Play voice message"}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-50 ${tone === "dark" ? "bg-white text-black" : "bg-black text-white"}`}
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-50 ${tone === "dark" ? "bg-white text-black" : "bg-black text-white"}`}
       >
         {loading ? (
           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
@@ -114,7 +116,7 @@ export default function AudioPlayer({
       </button>
       <div className="min-w-0 flex-1">
         <div
-          className="flex h-7 cursor-pointer items-center gap-[2px] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="flex h-7 cursor-pointer items-center gap-px rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           onClick={seek}
           onKeyDown={seekByKeyboard}
           role="slider"
@@ -133,18 +135,18 @@ export default function AudioPlayer({
             />
           ))}
         </div>
-        <div className={`mt-0.5 flex items-center justify-between text-[10px] ${text}`}>
-          <span>{error ?? formatDuration(shownMs)}</span>
-          <button
-            type="button"
-            onClick={cycleSpeed}
-            aria-label="Change playback speed"
-            className="rounded px-1 font-semibold tabular-nums hover:opacity-80"
-          >
-            {SPEEDS[speedIndex]}x
-          </button>
-        </div>
+        <span className={`block text-xs tabular-nums ${text}`} role={error ? "alert" : undefined}>
+          {error ?? formatDuration(shownMs)}
+        </span>
       </div>
+      <button
+        type="button"
+        onClick={cycleSpeed}
+        aria-label="Change playback speed"
+        className={`pressable h-11 min-w-11 rounded-full text-xs font-semibold tabular-nums hover:opacity-80 ${text}`}
+      >
+        {SPEEDS[speedIndex]}×
+      </button>
       {src && (
         <audio
           ref={audioRef}

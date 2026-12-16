@@ -1,3 +1,5 @@
+import ViewerReplyField from "./ViewerReplyField.js";
+import { useSystemClose } from "../lib/useSystemClose.js";
 import ReportButton from "./ReportButton.js";
 import { recordQualityRetry } from "../lib/quality.js";
 import { useEffect, useRef, useState } from "react";
@@ -357,7 +359,11 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
   const [storyHeld, setStoryHeld] = useState(false);
   const [replyFocused, setReplyFocused] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
-  const storyMotion = useViewerDrag();
+  const storyMotion = useViewerDrag(!!viewing);
+  useSystemClose(!!viewing, () => {
+    if (viewersOpen) setViewersOpen(false);
+    else dismissStory();
+  });
   const [storyClosing, setStoryClosing] = useState(false);
   const storyCloseTimer = useRef<number | null>(null);
   const [videoDurationMs, setVideoDurationMs] = useState(7000);
@@ -427,7 +433,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
   const activeStory = viewing?.stories[storyIndex];
   useEffect(() => setReportingStory(false), [activeStory?.id]);
   const isOwnStory = !!viewing && viewing.author.id === user?.id;
-  const storyPaused = reportingStory || storyClosing || storyHeld || replyFocused || replySending || meetupBusy || !!editingMeetup || !!cancelMeetupId || viewersOpen;
+  const storyPaused = reportingStory || storyClosing || storyHeld || replyFocused || !!replyText.trim() || replySending || meetupBusy || !!editingMeetup || !!cancelMeetupId || viewersOpen;
   useEffect(() => { setViewersOpen(false); }, [viewing?.author.id, storyIndex]);
   const { data: viewerList, isLoading: viewersLoading } = useQuery({
     queryKey: ["story-viewers", activeStory?.id],
@@ -473,14 +479,19 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
   useEffect(() => {
     if (!viewing) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") dismissStory();
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (viewersOpen) setViewersOpen(false);
+        else if (!storyMotion.blurReply()) dismissStory();
+      }
       if ((event.target as HTMLElement)?.closest("input, textarea, [contenteditable]")) return;
       if (event.key === "ArrowRight") advanceStory(1);
       if (event.key === "ArrowLeft") advanceStory(-1);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [viewing, storyIndex, groups]);
+  }, [viewing, storyIndex, groups, viewersOpen]);
 
   useEffect(() => {
     const storyKeysToWarm = groups.slice(0, loadingPolicy.preloadCount).map((group) => group.stories[0]?.imageKey ?? null);
@@ -813,12 +824,12 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
                 </span>
               ))}
             </div>
-            <div className="flex shrink-0 items-center justify-between px-3 py-3 text-sm font-medium text-white">
+            <div className="story-viewer-header flex shrink-0 items-center justify-between px-3 py-3 text-sm font-medium text-white">
               <Link
                 to={`/u/${viewing.author.username}`}
                 onClick={() => setViewing(null)}
                 aria-label={`Open profile of @${viewing.author.username}`}
-                className="-ml-1 flex min-w-0 items-center gap-2 rounded-full py-0.5 pl-1 pr-3 transition-colors hover:bg-white/10 active:bg-white/15"
+                className="-ml-1 flex min-h-11 min-w-0 items-center gap-2 rounded-full py-0.5 pl-1 pr-3 transition-colors hover:bg-white/10 active:bg-white/15"
               >
                 <Avatar avatarKey={viewing.author.avatarKey} username={viewing.author.username} size={30} />
                 <span className="truncate">@{viewing.author.username}</span>
@@ -838,10 +849,11 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
                 ×
               </button>
             </div>
-            <div className="relative flex min-h-0 w-full flex-1 touch-none items-center justify-center overflow-hidden bg-black"
+            <div className="relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden bg-black"
               onPointerDown={(event) => {
                 if (storyClosing || event.button !== 0 || storyGestureRef.current || (event.target as HTMLElement).closest("[data-viewer-controls]")) return;
-                suppressStoryTapRef.current = false;
+                suppressStoryTapRef.current = storyMotion.blurReply();
+                if (suppressStoryTapRef.current) return;
                 storyGestureRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startedAt: performance.now(), axis: null };
                 setStoryHeld(true);
               }}
@@ -904,17 +916,17 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
                 type="button"
                 onClick={() => { if (!suppressStoryTapRef.current) advanceStory(-1); }}
                 aria-label="Previous story"
-                className="absolute inset-y-0 left-0 w-[35%]"
+                className="absolute inset-y-0 left-0 w-[35%] touch-none"
               />
               <button
                 type="button"
                 onClick={() => { if (!suppressStoryTapRef.current) advanceStory(1); }}
                 aria-label="Next story"
-                className="absolute inset-y-0 right-0 w-[65%]"
+                className="absolute inset-y-0 right-0 w-[65%] touch-none"
               />
               <div
                 data-viewer-controls
-                className="absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 to-transparent px-3 pb-4 pt-12"
+                className="viewer-reply-bar absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 to-transparent px-3 pb-[max(1rem,env(safe-area-inset-bottom))] pt-12"
                 onClick={(event) => event.stopPropagation()}
               >
                 {viewing.stories[storyIndex].audioKey && (
@@ -961,7 +973,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
                   </div>
                 )}
                 {viewing.stories[storyIndex].text && (
-                  <p className="mb-3 text-center text-base font-semibold text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                  <p className="story-caption mb-3 text-center text-base font-semibold text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
                     {viewing.stories[storyIndex].text}
                   </p>
                 )}
@@ -977,13 +989,13 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
                     type="button"
                     onClick={() => setViewersOpen(true)}
                     aria-label={`Seen by ${activeStory.viewCount ?? 0}`}
-                    className="mb-1 flex min-h-10 w-full items-center justify-center gap-2 rounded-full border border-white/30 bg-black/30 px-4 text-sm font-medium text-white transition-colors hover:bg-white/15"
+                    className="mb-1 flex min-h-11 w-full items-center justify-center gap-2 rounded-full border border-white/30 bg-black/30 px-4 text-sm font-medium text-white transition-colors hover:bg-white/15"
                   >
                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>
                     Seen by {activeStory.viewCount ?? 0}
                   </button>
                 ) : (<>
-                <div className="mb-2 flex items-center justify-between">
+                <div className="viewer-reply-options mb-1 flex items-center justify-between">
                   {STORY_REACTIONS.map((emoji) => {
                     const selected = viewing.stories[storyIndex].myReaction === emoji;
                     return (
@@ -993,7 +1005,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
                         onClick={() => void reactToStory(emoji)}
                         aria-label={`React ${emoji}`}
                         aria-pressed={selected}
-                        className={`flex h-10 w-10 items-center justify-center rounded-full text-xl transition ${selected ? "bg-white/30 ring-2 ring-white" : "hover:bg-white/15"}`}
+                        className={`flex h-11 w-11 items-center justify-center rounded-full text-xl transition ${selected ? "bg-white/30 ring-2 ring-white" : "hover:bg-white/15"}`}
                       >
                         {emoji}
                       </button>
@@ -1001,22 +1013,14 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
                   })}
                 </div>
                 <form onSubmit={(event) => void replyToStory(event)} className="flex items-center gap-2">
-                  <input
-                    value={replyText}
-                    onFocus={() => setReplyFocused(true)}
-                    onBlur={() => setReplyFocused(false)}
-                    onChange={(event) => setReplyText(event.target.value)}
+                  <ViewerReplyField
+                    label={`Reply to @${viewing.author.username}`}
                     placeholder={`Reply to @${viewing.author.username}...`}
-                    maxLength={4000}
-                    className="min-h-10 min-w-0 flex-1 rounded-full border border-white/40 bg-black/30 px-4 text-sm text-white placeholder:text-white/70 focus:border-white focus:outline-none"
+                    value={replyText}
+                    busy={replySending}
+                    onChange={setReplyText}
+                    onFocusChange={setReplyFocused}
                   />
-                  <button
-                    type="submit"
-                    disabled={!replyText.trim() || replySending}
-                    className="min-h-10 rounded-full bg-white px-4 text-xs font-semibold text-black disabled:opacity-50"
-                  >
-                    {replySending ? "..." : "Reply"}
-                  </button>
                 </form>
                 </>)}
                 {reactionError && <p role="alert" className="mt-2 text-xs text-white">{reactionError}</p>}

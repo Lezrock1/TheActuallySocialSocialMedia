@@ -26,64 +26,74 @@ export function useAudioRecorder({
 }) {
   const [recording, setRecording] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [level, setLevel] = useState(0);
+  const meterRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const generation = useRef(0);
+  const starting = useRef(false);
   const startedAtRef = useRef(0);
-  const cancelledRef = useRef(false);
-  const frameRef = useRef(0);
+  const meterTimerRef = useRef(0);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const onFinishedRef = useRef(onFinished);
   const mountedRef = useRef(true);
-  onFinishedRef.current = onFinished;
 
   const teardown = useCallback(() => {
-    cancelAnimationFrame(frameRef.current);
+    window.clearInterval(meterTimerRef.current);
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     void audioContextRef.current?.close().catch(() => undefined);
     audioContextRef.current = null;
+    recorderRef.current = null;
     setRecording(false);
-    setLevel(0);
   }, []);
+
+  // A permission prompt can outlive the chat or the story editor that opened it.
+  const cancel = useCallback(() => {
+    generation.current++;
+    starting.current = false;
+    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+    teardown();
+    setError(null);
+  }, [teardown]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      cancelledRef.current = true;
-      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
-      teardown();
+      cancel();
     };
-  }, [teardown]);
+  }, [cancel]);
 
   const start = useCallback(async () => {
-    if (recorderRef.current?.state === "recording") return;
+    if (starting.current || recorderRef.current) return;
     setError(null);
     if (!isAudioRecordingSupported()) {
       setError("Recording is not supported in this browser.");
       return;
     }
+    const request = ++generation.current;
+    starting.current = true;
     try {
       const stream = await requestUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-      if (!mountedRef.current) { stream.getTracks().forEach((track) => track.stop()); return; }
+      if (!mountedRef.current || request !== generation.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       const mimeType = pickMimeType();
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      chunksRef.current = [];
-      cancelledRef.current = false;
+      const chunks: Blob[] = [];
       recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
+        if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
+        if (request !== generation.current || recorderRef.current !== recorder) return;
         const durationMs = Date.now() - startedAtRef.current;
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || "audio/webm" });
+        const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || "audio/webm" });
         teardown();
-        if (!cancelledRef.current && blob.size > 0) onFinishedRef.current?.({ blob, durationMs });
+        if (blob.size > 0) onFinished?.({ blob, durationMs });
       };
       recorderRef.current = recorder;
 
@@ -96,14 +106,14 @@ export function useAudioRecorder({
         analyser.fftSize = 256;
         context.createMediaStreamSource(stream).connect(analyser);
         const data = new Uint8Array(analyser.frequencyBinCount);
-        const tick = () => {
+        // Updating the meter must not rerender every bubble in a long chat.
+        meterTimerRef.current = window.setInterval(() => {
+          if (!meterRef.current || document.hidden) return;
           analyser.getByteTimeDomainData(data);
           let peak = 0;
           for (const value of data) peak = Math.max(peak, Math.abs(value - 128));
-          setLevel(Math.min(1, peak / 64));
-          frameRef.current = requestAnimationFrame(tick);
-        };
-        tick();
+          meterRef.current.style.setProperty("--voice-level", String(Math.min(1, peak / 64)));
+        }, 50);
       }
 
       startedAtRef.current = Date.now();
@@ -111,6 +121,7 @@ export function useAudioRecorder({
       recorder.start(250);
       setRecording(true);
     } catch (caught) {
+      if (request !== generation.current) return;
       teardown();
       setError(
         caught instanceof DOMException && caught.name === "NotAllowedError"
@@ -121,14 +132,16 @@ export function useAudioRecorder({
               ? "The microphone is busy in another app. Close it and try again."
               : "Could not start recording. You can still send a photo or text."
       );
+    } finally {
+      if (request === generation.current) starting.current = false;
     }
-  }, [teardown]);
+  }, [teardown, onFinished]);
 
   useEffect(() => {
     if (!recording) return;
     const timer = window.setInterval(() => {
       const elapsed = Date.now() - startedAtRef.current;
-      setElapsedMs(elapsed);
+      setElapsedMs(Math.floor(elapsed / 1000) * 1000);
       if (elapsed >= maxMs && recorderRef.current?.state === "recording") {
         recorderRef.current.stop();
       }
@@ -140,13 +153,7 @@ export function useAudioRecorder({
     if (recorderRef.current?.state === "recording") recorderRef.current.stop();
   }, []);
 
-  const cancel = useCallback(() => {
-    cancelledRef.current = true;
-    if (recorderRef.current?.state === "recording") recorderRef.current.stop();
-    else teardown();
-  }, [teardown]);
-
-  return { recording, elapsedMs, level, error, start, stop, cancel };
+  return { recording, elapsedMs, meterRef, error, start, stop, cancel };
 }
 
 export function formatDuration(ms: number): string {

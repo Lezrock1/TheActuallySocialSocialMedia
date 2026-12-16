@@ -1,3 +1,4 @@
+import { useSystemClose } from "../lib/useSystemClose.js";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -71,6 +72,7 @@ export default function Sheet({
     }, CLOSE_ANIMATION_MS);
   }, [resetDrag]);
 
+  useSystemClose(open, requestClose);
   useLayoutEffect(() => {
     if (!open) {
       closingRef.current = false;

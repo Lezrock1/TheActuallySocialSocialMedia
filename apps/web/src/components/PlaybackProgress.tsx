@@ -37,6 +37,6 @@ export default function PlaybackProgress({ durationMs, paused, ready, label, onC
   }, [durationMs, ready, paused, hidden]);
   const progress = Math.min(100, elapsed / Math.max(1, durationMs) * 100);
   return <span role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)} className="block h-full w-full overflow-hidden rounded-full bg-white/30">
-    <span className="block h-full bg-white transition-[width] duration-75 ease-linear motion-reduce:transition-none" style={{ width: `${progress}%` }} />
+    <span className="block h-full origin-left bg-[color:#fff] transition-transform duration-75 ease-linear motion-reduce:transition-none" style={{ transform: `scaleX(${progress / 100})` }} />
   </span>;
 }

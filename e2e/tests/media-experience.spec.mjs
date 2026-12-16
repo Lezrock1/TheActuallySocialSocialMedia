@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { API } from "../seed.mjs";
+import { withKeyboard } from "../mobileViewport.mjs";
 import { WEB } from "../testEnvironment.mjs";
 
 const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
@@ -13,6 +14,21 @@ async function images(page) {
     const paint = canvas.getContext("2d"); paint.fillStyle = color; paint.fillRect(0, 0, 180, 320);
     return canvas.toDataURL("image/png").split(",")[1];
   })).then((values) => values.map((value) => Buffer.from(value, "base64")));
+}
+
+async function checkReplyDraft(page, field, media, progress) {
+  await field.fill("Unsent reply");
+  await withKeyboard(page, field, async () => {
+    await media.tap();
+    await expect(field).not.toBeFocused();
+    await expect(field).toHaveValue("Unsent reply");
+  });
+  const paused = await progress.getAttribute("aria-valuenow");
+  await page.clock.fastForward(12_000);
+  await expect(progress).toHaveAttribute("aria-valuenow", paused);
+  await expect(field).toHaveValue("Unsent reply");
+  await field.fill("");
+  await field.blur();
 }
 
 async function videoFixture(page) {
@@ -74,7 +90,8 @@ test("Stories decode atomically, pause while replying or holding, and advance ac
   const paused = await progress().getAttribute("aria-valuenow");
   await page.clock.fastForward(12_000);
   await expect(progress()).toHaveAttribute("aria-valuenow", paused);
-  await dialog.getByPlaceholder("Reply to @mia...").blur();
+  await checkReplyDraft(page, dialog.getByPlaceholder("Reply to @mia..."),
+    dialog.getByRole("button", { name: "Next story" }), progress());
   await page.clock.fastForward(7500);
   await expect(dialog.getByRole("img", { name: "Story 2 from @mia" })).toHaveCount(0);
   await expect(dialog.getByRole("img", { name: "Story 1 from @mia" })).toHaveCount(0);
@@ -223,7 +240,7 @@ test("Snaps load without consuming, pause for hold and reply, and advance withou
   const paused = await progress.getAttribute("aria-valuenow");
   await page.clock.fastForward(12_000);
   await expect(progress).toHaveAttribute("aria-valuenow", paused);
-  await field.blur();
+  await checkReplyDraft(page, field, image, progress);
   await image.dispatchEvent("pointerdown", { clientX: 150, clientY: 250 });
   await page.clock.fastForward(12_000);
   await expect(dialog.getByText("red Snap", { exact: true })).toBeVisible();
@@ -250,7 +267,10 @@ test("Snap camera replies open the camera with the sender selected", async ({ pa
   await page.route(/\/snaps\/camera-reply\/view$/, (route) => route.fulfill({ headers, status: 204 }));
   await page.goto("/snaps");
   await page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /New Snap/ }).click();
+  const before = await page.evaluate(() => history.length);
   await page.getByRole("button", { name: "Reply with a Snap" }).click();
+  await expect(page).toHaveURL(`${WEB}/snaps`);
+  expect(await page.evaluate(() => history.length)).toBe(before);
   await expect(page.getByRole("button", { name: "Close camera", exact: true })).toBeVisible();
   await expect(page.locator("#camera-file-picker")).toHaveCount(1);
 });

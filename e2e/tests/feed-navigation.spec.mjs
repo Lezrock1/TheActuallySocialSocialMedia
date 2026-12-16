@@ -323,6 +323,34 @@ test("post photos open full screen and close with Escape or the close button", a
     await open.click();
     const dialog = page.getByRole("dialog", { name: "Photo", exact: true });
     await expect(dialog.getByRole("img", { name: "Photo", exact: true })).toBeVisible();
+    const plane = dialog.locator(".photo-plane");
+    const centre = await dialog.evaluate((element) => ({ x: element.clientWidth / 2, y: element.clientHeight / 2 }));
+    const scale = () => plane.evaluate((node) => new DOMMatrix(getComputedStyle(node).transform).a);
+    const pointer = (kind, id, x, y) => plane.dispatchEvent("pointer" + kind, {
+      pointerId: id, pointerType: "touch", clientX: centre.x + x, clientY: centre.y + y,
+    });
+    await page.touchscreen.tap(centre.x, centre.y);
+    await page.touchscreen.tap(centre.x, centre.y);
+    await expect.poll(scale).toBeCloseTo(2.5);
+    await pointer("down", 1, 0, 0);
+    await pointer("move", 1, 115, 170);
+    await pointer("up", 1, 115, 170);
+    await expect.poll(() => plane.evaluate((node) => new DOMMatrix(getComputedStyle(node).transform).e)).toBeCloseTo(115);
+    await dialog.getByRole("button", { name: "Zoom out" }).tap();
+    await expect.poll(scale).toBeCloseTo(1);
+    await pointer("down", 1, -35, 0);
+    await pointer("down", 2, 35, 0);
+    await pointer("move", 1, -105, 0);
+    await pointer("move", 2, 105, 0);
+    await pointer("up", 1, -105, 0);
+    await pointer("up", 2, 105, 0);
+    await expect.poll(scale).toBeCloseTo(3);
+    await page.keyboard.press("0");
+    await expect.poll(scale).toBeCloseTo(1);
+    await pointer("down", 1, 0, 0);
+    await pointer("move", 1, 0, 185);
+    await pointer("cancel", 1, 0, 185);
+    await expect(plane).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await open.click();

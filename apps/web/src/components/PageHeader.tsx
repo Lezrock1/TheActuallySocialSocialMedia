@@ -1,3 +1,4 @@
+import { useSystemClose } from "../lib/useSystemClose.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -33,6 +34,7 @@ function MenuIcon({ path }: { path: string }) {
 export function HeaderMenu({ onMusic, rail = false }: { onMusic?: () => void; rail?: boolean }) {
   const { logout } = useAuth();
   const [open, setOpen] = useState(false);
+  useSystemClose(open, () => setOpen(false));
   const menuRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
 

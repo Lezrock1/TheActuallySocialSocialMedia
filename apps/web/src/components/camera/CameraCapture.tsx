@@ -24,6 +24,14 @@ const TIMERS: TimerSeconds[] = [0, 3, 10];
 // Used when the camera has no hardware zoom (front cameras, iOS Safari).
 const DIGITAL_ZOOM_RANGE = { min: 1, max: 5 };
 
+// The sensor and the visible, object-cover preview rarely have the same aspect
+// ratio. Fit to the viewfinder so no pixels outside it are shared.
+function visibleFrame(video: HTMLVideoElement, zoom = 1) {
+  const view = video.parentElement!;
+  const scale = Math.max(view.clientWidth / video.videoWidth, view.clientHeight / video.videoHeight) * zoom;
+  return { width: view.clientWidth / scale, height: view.clientHeight / scale };
+}
+
 function IconButton({
   label,
   onClick,
@@ -147,13 +155,13 @@ export default function CameraCapture({
   const audioStreamRef = useRef<MediaStream | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const holdActiveRef = useRef(false);
-  const releasedRef = useRef(false);
+  const photoPending = useRef(false);
   const recordStartRef = useRef(0);
   const stopDrawingRef = useRef<(() => void) | null>(null);
   const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const zoomRef = useRef(1);
   const digitalZoomRef = useRef(true);
-  const shutterDragRef = useRef<{ y: number; zoom: number } | null>(null);
+  const shutterDragRef = useRef<{ id: number; y: number; zoom: number } | null>(null);
   facingRef.current = facing;
   zoomRef.current = zoom;
   digitalZoomRef.current = !capabilities.zoom;
@@ -197,7 +205,7 @@ export default function CameraCapture({
             width: { ideal: 1920 },
             height: { ideal: 1080 },
           },
-          audio: true,
+          audio: false,
         });
         if (cancelled || document.hidden) {
           next.getTracks().forEach((track) => track.stop());
@@ -205,20 +213,18 @@ export default function CameraCapture({
         }
         restartAfterVisibility = false;
         stream = next;
-        // Device labels are only readable after permission was granted.
-        if (facing === "environment") {
-          const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-          const wide = devices.find((device) =>
-            device.kind === "videoinput" &&
-            /ultra[\s-]?wide|wide[\s-]?angle|0\.5/i.test(device.label) &&
-            !/front|user|selfie|facetime/i.test(device.label)
-          );
-          ultraWideIdRef.current = wide?.deviceId || null;
-          setUltraWideAvailable(!!wide?.deviceId);
-        }
-        if (cancelled || document.hidden || stream !== next) {
-          next.getTracks().forEach((track) => track.stop());
-          return;
+        // Optional lens discovery must never block the first frame.
+        if (facing === "environment" && navigator.mediaDevices.enumerateDevices) {
+          void navigator.mediaDevices.enumerateDevices().then((devices) => {
+            if (cancelled || stream !== next) return;
+            const wide = devices.find((device) =>
+              device.kind === "videoinput" &&
+              /ultra[\s-]?wide|wide[\s-]?angle|0\.5/i.test(device.label) &&
+              !/front|user|selfie|facetime/i.test(device.label)
+            );
+            ultraWideIdRef.current = wide?.deviceId || null;
+            setUltraWideAvailable(!!wide?.deviceId);
+          }).catch(() => undefined);
         }
         const track = next.getVideoTracks()[0];
         trackRef.current = track;
@@ -234,6 +240,7 @@ export default function CameraCapture({
             await track.applyConstraints({ advanced: [{ zoom: 1 } as MediaTrackConstraintSet] });
           } catch { /* best effort: zoom reset is cosmetic */ }
         }
+        if (cancelled || document.hidden || stream !== next) return;
         if (videoRef.current) {
           videoRef.current.srcObject = next;
           await videoRef.current.play();
@@ -275,7 +282,7 @@ export default function CameraCapture({
             return;
           }
         }
-        if (!cancelled) setReady(true);
+        if (!cancelled && !document.hidden && stream === next) setReady(true);
       } catch (error) {
         stop();
         if (cancelled) return;
@@ -297,6 +304,8 @@ export default function CameraCapture({
     function onVisibility() {
       if (document.hidden) {
         restartAfterVisibility = starting;
+        cancelShutter();
+        setCountdown(null);
         stop();
         setReady(false);
       } else if (!stream) {
@@ -339,14 +348,15 @@ export default function CameraCapture({
   }
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if ((event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
+    if (event.button !== 0 || !ready || (event.target as HTMLElement).closest("button, input, select, textarea, a")) return;
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     pointerStartsRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (event.isTrusted) event.currentTarget.setPointerCapture(event.pointerId);
     if (pointersRef.current.size === 2) {
+      pointerStartsRef.current.clear();
       lastTapRef.current = null;
       const [a, b] = [...pointersRef.current.values()];
-      pinchRef.current = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom };
+      pinchRef.current = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), zoom };
     }
   }
 
@@ -366,7 +376,11 @@ export default function CameraCapture({
     pointersRef.current.delete(event.pointerId);
     pointerStartsRef.current.delete(event.pointerId);
     if (pointersRef.current.size < 2) pinchRef.current = null;
-    // A tap (not a drag) focuses at that point; a second quick tap flips the camera.
+    if (event.type !== "pointerup") {
+      lastTapRef.current = null;
+      return;
+    }
+    // A tap focuses at that point and a second quick tap flips the camera.
     if (wasSingle && start && Math.hypot(start.x - event.clientX, start.y - event.clientY) < 8) {
       const now = Date.now();
       const previous = lastTapRef.current;
@@ -381,9 +395,14 @@ export default function CameraCapture({
       const x = event.clientX - rect.left;
       const y = event.clientY - rect.top;
       setFocusPoint({ x, y, key: Date.now() });
+      const video = videoRef.current;
+      if (!video?.videoWidth || (dual && swapped)) return;
+      const frame = visibleFrame(video, digitalZoomRef.current ? Math.max(1, zoomRef.current) : 1);
+      const u = 0.5 + (x / rect.width - 0.5) * frame.width / video.videoWidth;
+      const v = 0.5 + (y / rect.height - 0.5) * frame.height / video.videoHeight;
       void applyAdvanced({
         focusMode: "single-shot",
-        pointsOfInterest: [{ x: facing === "user" ? 1 - x / rect.width : x / rect.width, y: y / rect.height }],
+        pointsOfInterest: [{ x: facing === "user" ? 1 - u : u, y: v }],
       });
     }
   }
@@ -438,21 +457,24 @@ export default function CameraCapture({
 
   const takePhoto = useCallback(() => {
     const video = dualRef.current && swappedRef.current ? secondaryVideoRef.current : videoRef.current;
-    if (!video || video.videoWidth === 0) return;
+    if (!video || !video.videoWidth || photoPending.current || recorderRef.current) return;
     const canvas = document.createElement("canvas");
-    // Digital zoom crops the centre of the frame so the photo matches the preview.
-    const crop = digitalZoomRef.current ? Math.max(1, zoomRef.current) : 1;
-    const sourceWidth = video.videoWidth / crop;
-    const sourceHeight = video.videoHeight / crop;
-    canvas.width = Math.round(sourceWidth);
-    canvas.height = Math.round(sourceHeight);
+    const crop = !dualRef.current && digitalZoomRef.current ? Math.max(1, zoomRef.current) : 1;
+    const frame = visibleFrame(video, crop);
+    canvas.width = Math.max(1, Math.round(frame.width));
+    canvas.height = Math.max(1, Math.round(frame.height));
     const context = canvas.getContext("2d");
     if (!context) return;
     drawFrameRef.current(context, canvas.width, canvas.height);
     setFlashKey((key) => key + 1);
     navigator.vibrate?.(15);
+    photoPending.current = true;
     canvas.toBlob((blob) => {
+      canvas.width = canvas.height = 0;
+      if (!photoPending.current) return;
+      photoPending.current = false;
       if (blob) onCaptured(new File([blob], "camera-snap.jpg", { type: "image/jpeg" }));
+      else setNotice("Could not save this photo. Tap to try again.");
     }, "image/jpeg", 0.92);
   }, [onCaptured]);
 
@@ -483,6 +505,7 @@ export default function CameraCapture({
 
   async function startRecording() {
     const video = videoRef.current;
+    const press = shutterDragRef.current;
     const mimeType = pickVideoMimeType();
     setNotice(null);
     if (!video || video.videoWidth === 0 || !isVideoRecordingSupported() || !mimeType) {
@@ -494,28 +517,40 @@ export default function CameraCapture({
     try {
       audio = await requestUserMedia({ audio: true });
     } catch {
-      setNotice("Recording without sound – microphone access is off.");
+      if (shutterDragRef.current === press) setNotice("Recording without sound – microphone access is off.");
+    }
+    if (!press || press !== shutterDragRef.current || document.hidden || !video.videoWidth || recorderRef.current) {
+      audio?.getTracks().forEach((track) => track.stop());
+      return;
     }
     audioStreamRef.current = audio;
 
     // Recording from a canvas keeps the clip going when the camera is flipped mid-recording.
-    const ratio = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+    const main = dualRef.current && swappedRef.current ? secondaryVideoRef.current ?? video : video;
+    const sensor = visibleFrame(main);
+    const ratio = Math.min(1, 1280 / Math.max(sensor.width, sensor.height));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(video.videoWidth * ratio) & ~1;
-    canvas.height = Math.round(video.videoHeight * ratio) & ~1;
+    canvas.width = Math.max(2, Math.round(sensor.width * ratio / 2) * 2);
+    canvas.height = Math.max(2, Math.round(sensor.height * ratio / 2) * 2);
     const context = canvas.getContext("2d");
     if (!context || typeof canvas.captureStream !== "function") {
       audio?.getTracks().forEach((track) => track.stop());
       setNotice("Video recording isn't supported in this browser.");
       return;
     }
+    const fps = 30;
     let frame = 0;
-    const draw = () => {
-      drawFrameRef.current(context, canvas.width, canvas.height);
+    let nextDraw = 0;
+    const draw = (now: number) => {
+      // Avoid drawing 60–120 full-size frames a second for a 30 fps recording.
+      if (now >= nextDraw - 1) {
+        drawFrameRef.current(context, canvas.width, canvas.height);
+        nextDraw = Math.max(nextDraw + 1000 / fps, now + 500 / fps);
+      }
       frame = requestAnimationFrame(draw);
     };
-    draw();
-    const canvasStream = canvas.captureStream(30);
+    const canvasStream = canvas.captureStream(fps);
+    draw(performance.now());
     const stopDrawing = () => {
       cancelAnimationFrame(frame);
       canvasStream.getTracks().forEach((track) => track.stop());
@@ -527,6 +562,7 @@ export default function CameraCapture({
     let recorder: MediaRecorder;
     try {
       recorder = new MediaRecorder(combined, { mimeType, videoBitsPerSecond: 2_500_000 });
+      recorder.start(250);
     } catch {
       stopDrawing();
       audio?.getTracks().forEach((track) => track.stop());
@@ -553,11 +589,8 @@ export default function CameraCapture({
     recorderRef.current = recorder;
     recordStartRef.current = Date.now();
     setRecordMs(0);
-    recorder.start(250);
     setRecording(true);
     navigator.vibrate?.(20);
-    // Finger was lifted while the microphone prompt was open.
-    if (releasedRef.current) recorder.stop();
   }
 
   function clearHoldTimer() {
@@ -569,16 +602,16 @@ export default function CameraCapture({
 
   function onShutterPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
     const drag = shutterDragRef.current;
-    if (!drag || !holdActiveRef.current) return;
+    if (!drag || drag.id !== event.pointerId || !holdActiveRef.current) return;
     // Sliding the finger up while recording zooms in, down zooms out.
     void setZoomLevel(drag.zoom * Math.exp((drag.y - event.clientY) / 220));
   }
 
   function onShutterPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
-    if (!ready || countdown !== null) return;
-    shutterDragRef.current = { y: event.clientY, zoom: zoomRef.current };
-    event.currentTarget.setPointerCapture(event.pointerId);
-    releasedRef.current = false;
+    if (!ready || event.button !== 0 || shutterDragRef.current || recorderRef.current || photoPending.current) return;
+    shutterDragRef.current = { id: event.pointerId, y: event.clientY, zoom: zoomRef.current };
+    if (event.isTrusted) event.currentTarget.setPointerCapture(event.pointerId);
+    if (countdown !== null) return;
     holdActiveRef.current = false;
     clearHoldTimer();
     holdTimerRef.current = window.setTimeout(() => {
@@ -588,26 +621,18 @@ export default function CameraCapture({
     }, 350);
   }
 
-  function onShutterPointerUp() {
+  function cancelShutter() {
     shutterDragRef.current = null;
     clearHoldTimer();
-    releasedRef.current = true;
-    if (holdActiveRef.current) {
-      holdActiveRef.current = false;
-      stopRecording();
-      return;
-    }
-    onShutter();
+    holdActiveRef.current = false;
+    stopRecording();
   }
 
-  function onShutterPointerCancel() {
-    shutterDragRef.current = null;
-    clearHoldTimer();
-    releasedRef.current = true;
-    if (holdActiveRef.current) {
-      holdActiveRef.current = false;
-      stopRecording();
-    }
+  function onShutterPointerEnd(event: ReactPointerEvent<HTMLButtonElement>) {
+    if (shutterDragRef.current?.id !== event.pointerId) return;
+    const photo = event.type === "pointerup" && !holdActiveRef.current;
+    cancelShutter();
+    if (photo) onShutter();
   }
 
   useEffect(() => {
@@ -627,6 +652,8 @@ export default function CameraCapture({
   }, [notice]);
 
   useEffect(() => () => {
+    shutterDragRef.current = null;
+    photoPending.current = false;
     clearHoldTimer();
     const recorder = recorderRef.current;
     if (recorder) {
@@ -662,9 +689,9 @@ export default function CameraCapture({
   const lensChips = [...(wideAvailable ? [0.5] : []), 1, twoX].filter((value, index, list) => list.indexOf(value) === index);
 
   return (
-    <div className="absolute inset-0 flex flex-col bg-black">
+    <div className="camera-capture absolute inset-0 flex flex-col bg-black">
       <div
-        className={`relative min-h-0 flex-1 overflow-hidden [container-type:size] ${failure ? "" : "touch-none"}`}
+        className={`camera-viewfinder relative min-h-0 min-w-0 flex-1 overflow-hidden [container-type:size] ${failure ? "" : "touch-none"}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -715,7 +742,7 @@ export default function CameraCapture({
           </div>
         )}
 
-        <div className="absolute inset-x-0 top-0 flex items-start justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div className="camera-top-controls absolute inset-x-0 top-0 flex items-start justify-between px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
           <IconButton label="Close camera" onClick={onClose} disabled={recording}>
             <svg {...iconProps}><path d="M6 6l12 12M18 6 6 18" /></svg>
           </IconButton>
@@ -747,7 +774,7 @@ export default function CameraCapture({
 
         {canZoom && ready && !dual && (
           <div className="absolute inset-x-0 bottom-4 flex justify-center">
-            <div className="flex items-center gap-1 rounded-full bg-black/40 p-1 backdrop-blur-md">
+            <div className="camera-lenses flex items-center rounded-full bg-black/50 px-0.5 backdrop-blur-md">
               {lensChips.map((value) => {
                 const selected = value < 1
                   ? onWideLens
@@ -758,9 +785,10 @@ export default function CameraCapture({
                     type="button"
                     onClick={() => selectLens(value)}
                     aria-label={value < 1 ? "Ultra-wide" : `${value}x zoom`}
-                    className={`h-8 min-w-8 rounded-full px-2 text-xs font-semibold transition-colors ${selected ? "bg-white text-black" : "text-white"}`}
+                    aria-pressed={selected}
+                    className="pressable grid h-11 min-w-11 place-items-center rounded-full text-xs font-semibold tabular-nums"
                   >
-                    {selected && value >= 1 ? `${zoom.toFixed(1)}x` : value < 1 && hardwareWide && selected ? `${zoom.toFixed(1)}x` : `${value}x`}
+                    <span>{selected && (value >= 1 || hardwareWide) ? Number(zoom.toFixed(1)) : value}×</span>
                   </button>
                 );
               })}
@@ -769,11 +797,11 @@ export default function CameraCapture({
         )}
       </div>
 
-      {!failure && <footer className="px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3">
+      {!failure && <footer className="capture-footer px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3">
         <p className="mb-3 text-center text-[11px] font-medium tracking-wide text-white/60" aria-live="polite">
           {recording ? "Release to finish · Slide up to zoom" : isVideoRecordingSupported() ? "Tap for photo · Hold for video · Pinch to zoom" : "Tap for photo · Pinch to zoom"}
         </p>
-        <div className="flex items-center justify-between">
+        <div className="capture-buttons flex items-center justify-between">
           <button
             type="button"
             onClick={onPickFile}
@@ -786,8 +814,9 @@ export default function CameraCapture({
           <button
             type="button"
             onPointerDown={onShutterPointerDown}
-            onPointerUp={onShutterPointerUp}
-            onPointerCancel={onShutterPointerCancel}
+            onPointerUp={onShutterPointerEnd}
+            onPointerCancel={onShutterPointerEnd}
+            onLostPointerCapture={onShutterPointerEnd}
             onPointerMove={onShutterPointerMove}
             onContextMenu={(event) => event.preventDefault()}
             onClick={(event) => { if (event.detail === 0) onShutter(); }}
@@ -816,7 +845,7 @@ export default function CameraCapture({
               className={`flex h-[3.7rem] w-[3.7rem] items-center justify-center transition-[transform,background-color,border-radius] duration-150 ${
                 recording
                   ? "scale-[.48] rounded-xl bg-red-500"
-                  : `rounded-full group-active:scale-[.87] ${countdown !== null ? "bg-fuchsia-500 text-white" : "bg-white"}`
+                  : `rounded-full group-active:scale-[.87] ${countdown !== null ? "bg-fuchsia-500 text-white" : "shutter-core"}`
               }`}
             >
               {countdown !== null && <span className="text-xl font-bold">✕</span>}
