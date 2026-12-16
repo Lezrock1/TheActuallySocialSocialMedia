@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.js";
 import Avatar from "./Avatar.js";
 import BrandMark from "./BrandMark.js";
+import MusicIcon from "./music/MusicIcon.js";
 
 const menuGroups = [
   [
@@ -102,7 +103,7 @@ export function HeaderMenu({ onMusic, rail = false }: { onMusic?: () => void; ra
         <div role="menu" aria-label="InTouch" className={`app-header-menu glass-surface menu-enter absolute ${rail ? "bottom-full left-0 mb-1 origin-bottom-left" : "right-0 top-full mt-1 origin-top-right"}`}>
           {onMusic && (
             <button type="button" role="menuitem" onClick={() => { setOpen(false); onMusic(); }}>
-              <MenuIcon path="M8 16V6l12-3v11M8 10l12-3M8 17.5a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0M20 14.5a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0" />
+              <MusicIcon />
               Music
             </button>
           )}

@@ -1,3 +1,4 @@
+import MusicIcon from "./MusicIcon.js";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MusicNowPlaying, MusicTaste, MusicTasteMatch, MusicProvider } from "@app/shared";
@@ -197,7 +198,7 @@ export function NowPlayingProfile({ username, isOwnProfile, canViewStatus = true
       ) : status ? (
         <div className="mt-3">
         <a href={status.url} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-3 rounded-lg bg-emerald-50/70 p-3 transition-colors hover:bg-emerald-50">
-          <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-sm text-white">♫</span>
+          <span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-sm text-white"><MusicIcon /></span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold text-gray-900">{status.title}</span>
             <span className="block truncate text-xs text-gray-600">{status.artist} · {PROVIDERS.find((option) => option.value === status.provider)?.label}</span>
@@ -236,7 +237,7 @@ export function NowPlayingFeed() {
               <span className="mt-0.5 block truncate text-xs font-semibold text-gray-900">{status.title}</span>
               <span className="block truncate text-[11px] text-gray-500">{status.artist}</span>
             </span>
-            <span aria-hidden="true" className="text-sm text-emerald-700">♫</span>
+            <span aria-hidden="true" className="text-sm text-emerald-700"><MusicIcon /></span>
           </div>
           <ServiceButtons links={status.links ?? searchLinks(status.title, status.artist)} />
           </article>

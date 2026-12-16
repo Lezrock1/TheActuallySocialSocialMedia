@@ -14,6 +14,8 @@ test.beforeEach(async ({ context }, info) => {
 
 async function prepare(context, username) {
   await context.addInitScript(() => {
+    // Keep the mock alive even when WebKit releases its native mediaDevices wrapper.
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { enumerateDevices: async () => [] } });
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", { configurable: true, value: async (constraints) => {
       const stream = new MediaStream();
       if (constraints.audio) {
@@ -30,9 +32,15 @@ async function prepare(context, username) {
         window.__testCameraCanvas = canvas;
         canvas.width = 320; canvas.height = 240;
         const paint = canvas.getContext("2d");
-        paint.fillStyle = "#ff0000"; paint.fillRect(0, 0, 160, 240);
-        paint.fillStyle = "#0000ff"; paint.fillRect(160, 0, 160, 240);
-        canvas.captureStream(10).getTracks().forEach((track) => stream.addTrack(track));
+        const paintFrame = () => {
+          paint.fillStyle = "#ff0000"; paint.fillRect(0, 0, 160, 240);
+          paint.fillStyle = "#0000ff"; paint.fillRect(160, 0, 160, 240);
+        };
+        paintFrame();
+        canvas.captureStream(15).getTracks().forEach((track) => stream.addTrack(track));
+        // A cloned track needs another frame after the preview has attached.
+        const timer = setInterval(paintFrame, 66);
+        window.addEventListener("pagehide", () => clearInterval(timer), { once: true });
       }
       return stream;
     } });
@@ -175,7 +183,7 @@ test("Chat releases a late microphone grant and plays an encrypted voice message
       } } });
     });
     const record = sender.getByRole("button", { name: "Record a voice message", exact: true });
-    const back = sender.getByRole("button", { name: "Back to Messages" });
+    const back = sender.getByRole("button", { name: "Back to Chats" });
     await record.tap();
     await expect.poll(() => sender.evaluate(() => !!window.__delayedMic.grant)).toBe(true);
     await back.tap();
@@ -460,7 +468,7 @@ test("Snap quick replies keep an encrypted thumbnail and identify the source in 
     const conversation = (await response.json()).conversationId;
     await page.goto(`/dms?conversation=${conversation}`);
     await page.getByLabel("Message", { exact: true }).fill("An earlier draft");
-    await page.getByRole("button", { name: "Back to Messages" }).click();
+    await page.getByRole("button", { name: "Back to Chats" }).click();
     await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /Snaps/ }).click();
     await sender.goto("/snaps?camera=1&snapTo=leo");
     await sender.locator("#camera-file-picker").setInputFiles(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url).pathname);
@@ -556,7 +564,7 @@ for (const type of ["audio", "video"]) {
 }
 
 test("camera preview needs no microphone and a released shutter ignores a late grant", async ({ context }, info) => {
-  test.skip(info.project.name !== "android", "Uses a synthetic canvas camera and audio tracks");
+  test.skip(info.project.name === "iphone" && process.platform !== "darwin", "Synthetic capture needs macOS WebKit");
   const page = await prepare(context, "leo");
   await page.evaluate(() => {
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
@@ -611,7 +619,7 @@ test("camera preview needs no microphone and a released shutter ignores a late g
 
 for (const facing of ["environment", "user"]) {
   test(`${facing} camera mirrors its preview, photo pixels and recorded video pixels`, async ({ context }, info) => {
-    test.skip(info.project.name !== "android", "WebKit does not start synthetic canvas camera streams in this test environment");
+    test.skip(info.project.name === "iphone" && process.platform !== "darwin", "Synthetic capture needs macOS WebKit");
     const page = await prepare(context, "leo");
     await page.getByRole("button", { name: "Open camera", exact: true }).click();
     const shutter = page.getByRole("button", { name: "Take photo, or hold to record video", exact: true });
@@ -637,7 +645,7 @@ for (const facing of ["environment", "user"]) {
     const [leftPrimary, rightPrimary] = facing === "user" ? [left, right] : [right, left];
     expect(leftPrimary[2]).toBeGreaterThan(200); expect(leftPrimary[0]).toBeLessThan(50);
     expect(rightPrimary[0]).toBeGreaterThan(200); expect(rightPrimary[2]).toBeLessThan(50);
-    if (info.project.name === "android") {
+    {
       await page.getByRole("button", { name: "Retake", exact: true }).click();
       await expect(shutter).toBeEnabled();
       if (facing === "user") {
@@ -663,7 +671,7 @@ for (const facing of ["environment", "user"]) {
 
 for (const swapped of [false, true]) {
   test(`dual camera captures both live views in photo and video, swapped=${swapped}`, async ({ context }, info) => {
-    test.skip(info.project.name !== "android", "WebKit does not start synthetic canvas camera streams here");
+    test.skip(info.project.name === "iphone" && process.platform !== "darwin", "Synthetic capture needs macOS WebKit");
     const page = await prepare(context, "leo");
     await page.getByRole("button", { name: "Open camera", exact: true }).click();
     const shutter = page.getByRole("button", { name: "Take photo, or hold to record video", exact: true });
@@ -726,7 +734,7 @@ for (const swapped of [false, true]) {
 }
 
 test("dual camera failure restores the single camera", async ({ context }, info) => {
-  test.skip(info.project.name !== "android", "Requires synthetic canvas camera streams");
+  test.skip(info.project.name === "iphone" && process.platform !== "darwin", "Synthetic capture needs macOS WebKit");
   const page = await prepare(context, "leo");
   await page.evaluate(() => {
     const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);

@@ -314,7 +314,7 @@ export default function FeedPage() {
           queryClient.invalidateQueries({ queryKey: ["stories"] }),
         ]);
       }} />
-      <PageHeader title="Friends" leading={<FeedViews onLeaveFriends={trackScroll}>
+      <PageHeader title="Forum" leading={<FeedViews onLeaveForum={trackScroll}>
         {feedPreferences?.suggestionsEnabled && (
           <button type="button" className="feed-view-link pressable" aria-haspopup="dialog"
             aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>For You</button>
@@ -341,8 +341,8 @@ export default function FeedPage() {
       {user && <Sheet open={musicOpen} title="Music" onClose={() => setMusicOpen(false)} tall>
         <MusicControls username={user.username} isOwnProfile showFriendActivity />
       </Sheet>}
-      {user && <Sheet open={sourcesOpen} title="Feed settings" onClose={() => setSourcesOpen(false)}>
-        <FeedControls userId={user.id} onFeedChanged={onFeedChanged} />
+      {user && <Sheet open={sourcesOpen} title="Feed settings" className="feed-settings-sheet" tall onClose={() => setSourcesOpen(false)}>
+        <FeedControls userId={user.id} hiddenCount={sourcePreferences?.hiddenPlatforms.length} onFeedChanged={onFeedChanged} />
       </Sheet>}
       {user && feedPreferences?.suggestionsEnabled && (
         <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall>
@@ -356,7 +356,7 @@ export default function FeedPage() {
       {firstPageQuery.isLoading && <CardListSkeleton rows={3} compact />}
       {firstPageQuery.isError && (
         <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          Could not load Friends. Pull to refresh or try again.
+          Could not load Forum. Pull to refresh or try again.
         </p>
       )}
 

@@ -198,7 +198,7 @@ test("Chats keep filters and pins when opening and closing a conversation on mob
   await page.getByRole("button", { name: "Close new chat", exact: true }).click();
   await row.getByRole("button").first().click();
   await expect(page.getByRole("region", { name: "Conversation", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Back to Messages", exact: true }).click();
+  await page.getByRole("button", { name: "Back to Chats", exact: true }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
   const list = page.getByRole("region", { name: "Chat list", exact: true });
   const conversation = page.getByRole("region", { name: "Conversation", exact: true });
@@ -212,7 +212,7 @@ test("Chats keep filters and pins when opening and closing a conversation on mob
   const [headerBounds, conversationBounds] = await Promise.all([header.boundingBox(), conversation.boundingBox()]);
   expect(conversationBounds.x).toBeCloseTo(headerBounds.x, 0);
   expect(conversationBounds.width).toBeCloseTo(headerBounds.width, 0);
-  await conversation.getByRole("button", { name: "Back to Messages", exact: true }).click();
+  await conversation.getByRole("button", { name: "Back to Chats", exact: true }).click();
   await expect(list).toBeVisible();
   await expect(row.getByRole("button").first()).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -370,7 +370,7 @@ test("Snap friends support unread and streak filters, search and direct chat", a
   await page.addInitScript(() => localStorage.setItem("intouch:theme", "light"));
   await page.goto("/snaps");
   const list = page.getByRole("region", { name: "Received Snaps" });
-  await expect(list.getByRole("heading", { name: "Friends", exact: true })).toHaveCount(0);
+  await expect(list.getByRole("heading", { name: "Forum", exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Search Snap friends")).toHaveCSS("background-color", "rgb(243, 245, 248)");
   await page.getByRole("tab", { name: /New Snaps/ }).click();
   await expect(page.getByRole("tab", { name: /New Snaps/ })).toHaveAttribute("aria-selected", "true");
@@ -440,7 +440,7 @@ test("Appearance keeps theme stable through color changes, navigation and repeat
       expect(contrast(colors.text, colors.surface)).toBeGreaterThanOrEqual(4.5);
     }
     await page.screenshot({ path: `screenshots/${info.project.name}/appearance-${theme}.png`, fullPage: true, animations: "disabled" });
-    await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Friends", exact: true }).click();
+    await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Forum", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.goto("/settings/appearance");
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
@@ -613,7 +613,7 @@ test("mobile list preferences persist and chat ordering lives in Settings", asyn
   await page.goto("/dms");
   await expect(page.getByRole("button", { name: "Unread first", exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("intouch:unread-first"))).toBe("1");
-  const messages = page.locator('nav[aria-label="Primary navigation"]:visible').getByRole("link", { name: /Messages/ });
+  const messages = page.locator('nav[aria-label="Primary navigation"]:visible').getByRole("link", { name: /Chats/ });
   await expect(messages).toHaveAttribute("aria-current", "page");
   await page.goto("/snaps");
   for (const theme of ["light", "dark"]) {
@@ -754,9 +754,9 @@ test("Story rings survive failed saves and refresh, synchronize devices and reve
   }
 });
 
-test("camera startup coalesces visibility restarts and releases a late permission after close", async ({ page }, info) => {
-  test.skip(info.project.name !== "android", "WebKit does not allow overriding its native camera permission prompt");
+test("camera startup coalesces visibility restarts and releases a late permission after close", async ({ page }) => {
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, "mediaDevices", { value: {}, configurable: true });
     Object.defineProperty(document, "hidden", { configurable: true, value: false });
     const tracks = [];
     const makeStream = () => {

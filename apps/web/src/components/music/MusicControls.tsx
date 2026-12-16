@@ -2,9 +2,7 @@ import { useState } from "react";
 import { MusicTastePanel, NowPlayingFeed, NowPlayingProfile } from "./MusicProfile.js";
 import { MusicMixFeed, MusicMixesProfile } from "./Mixes.js";
 
-export function MusicIcon() {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 18V5l12-2v13M9 9l12-2" /><ellipse cx="6" cy="18" rx="3" ry="3" /><ellipse cx="18" cy="16" rx="3" ry="3" /></svg>;
-}
+export { default as MusicIcon } from "./MusicIcon.js";
 
 export default function MusicControls({ username, isOwnProfile, canViewStatus = true, showFriendActivity = false }: {
   username: string;

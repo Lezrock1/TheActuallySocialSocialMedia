@@ -3,15 +3,15 @@ import type { ReactNode, TouchEvent } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { preloadRoute } from "../lib/prefetch.js";
 
-export default function FeedViews({ onLeaveFriends, children }: { onLeaveFriends?: () => void; children?: ReactNode }) {
+export default function FeedViews({ onLeaveForum, children }: { onLeaveForum?: () => void; children?: ReactNode }) {
   return (
     <nav aria-label="Feed views" className="feed-view-switch">
       <NavLink to="/" end className="feed-view-link pressable" state={{ preserveFeedPosition: true, feedDirection: -1 }}
         onFocus={() => preloadRoute("/")} onPointerDown={() => preloadRoute("/")}>
-        {({ isActive }) => isActive ? <h1 className="page-title">Friends</h1> : <span>Friends</span>}
+        {({ isActive }) => isActive ? <h1 className="page-title">Forum</h1> : <span>Forum</span>}
       </NavLink>
       <NavLink to="/news" end className="feed-view-link pressable" state={{ feedDirection: 1 }}
-        onFocus={() => preloadRoute("/news")} onPointerDown={() => preloadRoute("/news")} onClick={onLeaveFriends}>
+        onFocus={() => preloadRoute("/news")} onPointerDown={() => preloadRoute("/news")} onClick={onLeaveForum}>
         {({ isActive }) => isActive ? <h1 className="page-title">News</h1> : <span>News</span>}
       </NavLink>
       {children}
@@ -19,7 +19,7 @@ export default function FeedViews({ onLeaveFriends, children }: { onLeaveFriends
   );
 }
 
-export function useFeedSwipe(onLeaveFriends?: () => void) {
+export function useFeedSwipe(onLeaveForum?: () => void) {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const start = useRef<{ x: number; y: number; at: number } | null>(null);
@@ -46,7 +46,7 @@ export function useFeedSwipe(onLeaveFriends?: () => void) {
       const dy = touch.clientY - began.y;
       if (Math.abs(dx) < 70 || Math.abs(dx) < 1.6 * Math.abs(dy)) return;
       if (pathname === "/" && dx < 0) {
-        onLeaveFriends?.();
+        onLeaveForum?.();
         navigate("/news", { state: { feedDirection: 1 } });
       }
       if (pathname === "/news" && dx > 0) navigate("/", { state: { preserveFeedPosition: true, feedDirection: -1 } });

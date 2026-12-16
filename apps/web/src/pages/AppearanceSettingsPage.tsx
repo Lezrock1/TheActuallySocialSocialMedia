@@ -64,7 +64,7 @@ export default function AppearanceSettingsPage() {
       <BackgroundSettings />
       <RefreshAppearanceSettings />
       <section aria-labelledby="messages-settings-heading" className="settings-section">
-        <h2 id="messages-settings-heading">Messages</h2>
+        <h2 id="messages-settings-heading">Chats</h2>
         <PreferenceSwitch label="Unread first" checked={unreadFirst} onChange={setUnreadFirst} />
       </section>
       <FeedSourceSettings />

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { audienceToValue, useCircles, valueToAudience } from "../lib/circles.js";
 import type { Audience } from "../lib/circles.js";
 import CircleMemberManagerSheet from "./CircleMemberManagerSheet.js";
@@ -10,6 +10,7 @@ export default function AudiencePicker({
   tone = "light",
   showManageLink = true,
   showHint = true,
+  compact = false,
   stacked = false,
 }: {
   value: Audience;
@@ -18,8 +19,10 @@ export default function AudiencePicker({
   tone?: "light" | "dark";
   showManageLink?: boolean;
   showHint?: boolean;
+  compact?: boolean;
   stacked?: boolean;
 }) {
+  const pickerId = useId();
   const { data } = useCircles();
   const [manageOpen, setManageOpen] = useState(false);
   const circles = data?.circles ?? [];
@@ -31,11 +34,31 @@ export default function AudiencePicker({
 
   return (
     <div className={`flex min-w-0 ${stacked ? "relative flex-col items-start" : "flex-wrap items-center gap-2"} ${className}`}>
-      <label className="sr-only" htmlFor="audience-picker">Who can see this</label>
+      <label className="sr-only" htmlFor={pickerId}>Who can see this</label>
+      {compact && <span className="audience-value" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
+          {selected === "public" ? <>
+            <circle cx="12" cy="12" r="9.5" /><ellipse cx="12" cy="12" rx="4" ry="9.5" />
+            <path d="M2.5 12h19" />
+          </> : <>
+            <circle cx="9" cy="8" r="3.7" /><path d="M2 20a7 6 0 0 1 14 0M16 5a3.5 3.5 0 0 1 0 6.7M17.5 14.4A6 6 0 0 1 22 20" />
+          </>}
+        </svg>
+        <span className="truncate">{selected === "public" ? "Public" : selected === "close_friends" ? "Close friends" : selectedCircle?.name ?? "Circle"}</span>
+        <svg width="14" height="14" fill="none" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.8"
+          strokeLinecap="round" strokeLinejoin="round"><path d="m3.5 6 4.5 4.5L12.5 6" /></svg>
+      </span>}
       <select
-        id="audience-picker"
+        id={pickerId}
         value={known ? selected : "public"}
-        onChange={(event) => onChange(valueToAudience(event.target.value))}
+        onChange={(event) => {
+          if (event.target.value === "manage") {
+            setManageOpen(true);
+            return;
+          }
+          onChange(valueToAudience(event.target.value));
+        }}
         className={`min-w-0 max-w-full rounded-xl border px-3 py-1.5 text-sm font-medium focus:outline-none focus:ring-4 ${
           tone === "dark"
             ? "border-white/30 bg-black/40 text-white focus:ring-white/20"
@@ -53,8 +76,9 @@ export default function AudiencePicker({
             ))}
           </optgroup>
         )}
+        {compact && showManageLink && <option value="manage">Manage circles…</option>}
       </select>
-      {showManageLink && (
+      {showManageLink && !compact && (
           <button
             type="button"
             onClick={() => setManageOpen(true)}

@@ -1077,7 +1077,7 @@ export default function DMsPage() {
   async function sendEncrypted(content: string, mediaKey?: string, storyId?: string) {
     if (!activeId || !deviceKeyReady || !user) throw new Error("Encryption is not ready yet.");
     if (!allMembersHaveKeys) {
-      throw new Error("Every participant must open Messages once before you can send an encrypted message.");
+      throw new Error("Every participant must open Chats once before you can send an encrypted message.");
     }
     const encryptedPayload: EncryptedMessagePayload = await encryptMessage(content, encryptionKeys, user.id);
     const conversationId = activeId;
@@ -1107,7 +1107,7 @@ export default function DMsPage() {
       const targetKeys = await fetchEncryptionKeys(conversationId);
       const keyedUsers = new Set(targetKeys.map((key) => key.userId));
       if (target.members.length === 0 || !target.members.every((member) => keyedUsers.has(member.id))) {
-        throw new Error("Everyone in that chat needs to open Messages once before you can forward an encrypted message.");
+        throw new Error("Everyone in that chat needs to open Chats once before you can forward an encrypted message.");
       }
 
       const attribution = `Forwarded from @${forwardDraft.senderUsername}`;
@@ -1239,7 +1239,7 @@ export default function DMsPage() {
   async function sendImage(blob: Blob, caption = "", target: ReplyTarget | null = null) {
     if (!activeId || !deviceKeyReady || imageBusy) return;
     if (!allMembersHaveKeys) {
-      setMessageError("Every participant must open Messages once before you can send an encrypted photo.");
+      setMessageError("Every participant must open Chats once before you can send an encrypted photo.");
       return;
     }
     if (!blob.type.startsWith("image/") || blob.size > 12 * 1024 * 1024) {
@@ -1345,7 +1345,7 @@ export default function DMsPage() {
       return;
     }
     if (!activeConversation || !user || !allMembersHaveKeys) {
-      throw new Error("Everyone in this chat needs to open Messages before you can invite more contacts.");
+      throw new Error("Everyone in this chat needs to open Chats before you can invite more contacts.");
     }
 
     const inviteeKeys = await Promise.all(invitees.map(async (contact) => {
@@ -1354,7 +1354,7 @@ export default function DMsPage() {
     }));
     const contactWithoutKey = inviteeKeys.find(({ hasKey }) => !hasKey)?.contact;
     if (contactWithoutKey) {
-      throw new Error(`@${contactWithoutKey.username} needs to open Messages once before joining a meetup group.`);
+      throw new Error(`@${contactWithoutKey.username} needs to open Chats once before joining a meetup group.`);
     }
 
     const usernames = [...new Set([
@@ -1373,7 +1373,7 @@ export default function DMsPage() {
       ...invitees.map((contact) => contact.id),
     ]);
     if ([...targetMemberIds].some((id) => !targetKeys.some((key) => key.userId === id))) {
-      throw new Error("Everyone in the new meetup chat needs to open Messages before the invitation can be sent.");
+      throw new Error("Everyone in the new meetup chat needs to open Chats before the invitation can be sent.");
     }
     const encryptedPayload = await encryptMessage(buildMeetupContent(meetup), targetKeys, user.id);
     await apiFetch(`/conversations/${created.conversationId}/messages`, {
@@ -1851,7 +1851,7 @@ export default function DMsPage() {
                 <button
                   type="button"
                   onClick={closeChat}
-                  aria-label="Back to Messages"
+                  aria-label="Back to Chats"
                   className="app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
                 >
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
@@ -1937,13 +1937,7 @@ export default function DMsPage() {
                 </button>
               </div>
             </div>
-            {encryptionKeysError && (
-              <p role="alert" className="mx-4 mt-2 text-xs text-red-600">Could not load conversation encryption keys.</p>
-            )}
-            {deviceKeyReady && encryptionKeys.length > 0 && !allMembersHaveKeys && !encryptionKeysError && (
-              <p role="status" className="mx-4 mt-2 text-xs text-amber-700">Waiting for everyone to open the updated InTouch.</p>
-            )}
-            <div className="relative flex min-h-0 flex-1">
+            <div className="chat-history relative flex min-h-0 flex-1">
               <div ref={messageScrollRef} onScroll={trackMessageScroll} style={conversationBackgroundStyle} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-contain [overflow-anchor:none] px-3 py-3 sm:px-[max(0.75rem,calc((100%-42rem)/2))]">
               <div ref={stackRef} className="flex min-h-full shrink-0 flex-col gap-0.5">
               {messagesQuery.isPending && (
@@ -2248,198 +2242,208 @@ export default function DMsPage() {
                 </button>
               )}
             </div>
-            {otherDrafts.length > 0 && (
-              <div className="flex shrink-0 items-center justify-between gap-2 px-4 text-sm">
-                <span role="status">{otherDrafts.length === 1 ? "One more unsent draft" : `${otherDrafts.length} more unsent drafts`}</span>
-                <button type="button" className="pressable min-h-11 font-semibold chat-unread-text" onClick={drafts.switchDraft}>
-                  {messageText || imageDraft || replyTarget || storyReplyContext || snapReplyContext ? "Switch drafts" : "Restore draft"}
-                </button>
-              </div>
-            )}
-            {messageError && <p role="alert" className="shrink-0 bg-red-50 px-4 py-1.5 text-xs text-red-700">{messageError}</p>}
-            {failedVoice && (
-              <div className="flex shrink-0 items-center gap-2 px-4 text-sm">
-                <span className="mr-auto text-gray-600">Voice · {formatDuration(failedVoice.durationMs)}</span>
-                <button type="button" className="pressable min-h-11 px-2 font-semibold chat-unread-text"
-                  aria-label="Retry voice message" disabled={voiceBusy || !allMembersHaveKeys}
-                  onClick={() => void sendVoice(failedVoice)}>{voiceBusy ? "Sending…" : "Retry"}</button>
-                <button type="button" className="pressable min-h-11 px-2 text-gray-600"
-                  aria-label="Discard voice message" disabled={voiceBusy}
-                  onClick={() => drafts.update({ failedVoice: null, messageError: null })}>Discard</button>
-              </div>
-            )}
-            {storyReplyContext && (
-              <div className="mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
-                <img
-                  src={mediaUrl(storyReplyContext.imageKey)}
-                  alt={`Story by @${storyReplyContext.authorUsername}`}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-14 w-10 shrink-0 rounded object-cover"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-semibold text-gray-800">Replying to story</span>
-                  <span className="block truncate text-xs text-gray-500">
-                    @{storyReplyContext.authorUsername} · {formatActivityTime(storyReplyContext.createdAt)}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => drafts.update({ storyReplyContext: null })}
-                  aria-label="Remove Story reply context"
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-200"
-                >
-                  ×
-                </button>
-              </div>
-            )}
-            {snapReplyContext && (
-              <div className="mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
-                <LocalBlobImage blob={snapReplyContext.image} alt={`Snap from @${snapReplyContext.authorUsername}`} className="h-14 w-10 shrink-0 rounded object-cover" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-semibold text-gray-800">Replying to Snap</span>
-                  <span className="block truncate text-xs text-gray-500">@{snapReplyContext.authorUsername} · {formatActivityTime(snapReplyContext.createdAt)}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => drafts.update({ snapReplyContext: null })}
-                  aria-label="Remove Snap reply context"
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-200"
-                >
-                  ×
-                </button>
-              </div>
-            )}
-            {imageDraft && (
-              <div className="mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
-                <LocalBlobImage blob={imageDraft.blob} alt="Photo to send" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
-                <span className="min-w-0 flex-1 truncate text-xs text-gray-600">{imageDraft.filename}</span>
-                <button type="button" onClick={() => drafts.update({ imageDraft: null })} aria-label="Remove photo" className="flex h-11 w-11 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-100">×</button>
-              </div>
-            )}
-            <div className="chat-composer shrink-0 px-2">
-              <div className="mx-auto w-full max-w-2xl lg:max-w-none lg:px-2">
-              {replyTarget && (
-                <div className="mb-2 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-                  <span className="min-w-0 flex-1 truncate">
-                    Replying to @{replyTarget.senderUsername}: {replyTarget.text}
-                  </span>
-                  <button type="button" onClick={() => setReplyTarget(null)} className="min-h-11 rounded-full px-2 py-0.5 text-emerald-800 hover:bg-emerald-100">Cancel</button>
-                </div>
-              )}
-              {recorder.recording ? (
-                <div className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-3 py-2">
-                  <span className="record-pulse h-3 w-3 shrink-0 rounded-full bg-red-500" />
-                  <span className="w-11 shrink-0 text-sm font-semibold tabular-nums text-red-700">
-                    {formatDuration(recorder.elapsedMs)}
-                  </span>
-                  <div ref={recorder.meterRef} className="recording-meter h-7 min-w-0 flex-1 gap-[2px]" aria-hidden="true">
-                    {Array.from({ length: 28 }, (_, index) => (
-                      <span
-                        key={index}
-                        style={{ transform: `scaleY(clamp(0.14, var(--voice-level, 0) * ${0.45 + index % 6 / 7}, 1))` }}
-                      />
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={recorder.cancel}
-                    aria-label="Discard recording"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-red-600 hover:bg-red-100"
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
-                    </svg>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={recorder.stop}
-                    aria-label="Send voice message"
-                    className="accent-button pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M5 12h14M13 6l6 6-6 6" />
-                    </svg>
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={(e) => void sendMessage(e)} className="chat-entry flex items-end">
-                  <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onSelectChatImage} />
-                  <button type="button" className="list-icon-action pressable" aria-label="More message options"
-                    aria-haspopup="dialog" aria-expanded={toolsOpen} onClick={() => setToolsOpen(true)}>
-                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" width="25" height="25" strokeLinecap="round">
-                      <circle cx="12" cy="12" r="9.25" /><path d="M12 7.7v8.6M7.7 12h8.6" />
-                    </svg>
-                  </button>
-                  <div className="chat-input-shell flex min-w-0 flex-1 items-end">
-                    <textarea
-                      ref={composerInputRef}
-                      value={messageText}
-                      rows={1}
-                      enterKeyHint="enter"
-                      onChange={(e) => {
-                        drafts.update({ messageText: e.target.value });
-                        onComposerInput(e.target.value);
-                      }}
-                      onKeyDown={(e) => {
-                        // Desktop: Enter sends, Shift+Enter adds a line. On touch screens Enter stays a new line.
-                        if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) {
-                          e.preventDefault();
-                          e.currentTarget.form?.requestSubmit();
-                        }
-                      }}
-                      placeholder={voiceBusy ? "Sending voice message..." : "Message"}
-                      aria-label="Message"
-                      className="chat-input max-h-32 min-w-0 flex-1 resize-none rounded-[1.4rem] px-4 py-2 text-[15px] leading-6"
-                    />
-                    {!messageText && !imageDraft && (
-                      <button type="button" onClick={() => imageInputRef.current?.click()} disabled={attachmentDisabled}
-                        aria-label="Attach photo" title="Attach photo" className="list-icon-action pressable">
-                        <PhotoIcon />
-                      </button>
-                    )}
-                  </div>
-                  {messageText.trim() || imageDraft || voiceBusy ? (
-                    <button
-                      key="send"
-                      type="submit"
-                      aria-label="Send message"
-                      disabled={!deviceKeyReady || !allMembersHaveKeys || voiceBusy || imageBusy}
-                      onPointerDown={() => { sendKeepFocusRef.current = document.activeElement === composerInputRef.current; }}
-                      onMouseDown={(event) => event.preventDefault()}
-                      className="accent-button pressable composer-btn-pop flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
-                    >
-                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12 20 4l-4 16-4.5-6.5L5 12Zm6.5 1.5L20 4" /></svg>
+            <div className="chat-draft-area">
+              <div className="chat-draft-context">
+                {encryptionKeysError && (
+                  <p role="alert" className="mx-4 mt-2 text-xs text-red-600">Could not load conversation encryption keys.</p>
+                )}
+                {deviceKeyReady && encryptionKeys.length > 0 && !allMembersHaveKeys && !encryptionKeysError && (
+                  <p role="status" className="mx-4 mt-2 text-xs text-amber-700">Waiting for everyone to open the updated InTouch.</p>
+                )}
+                {otherDrafts.length > 0 && (
+                  <div className="flex shrink-0 items-center justify-between gap-2 px-4 text-sm">
+                    <span role="status">{otherDrafts.length === 1 ? "One more unsent draft" : `${otherDrafts.length} more unsent drafts`}</span>
+                    <button type="button" className="pressable min-h-11 font-semibold chat-unread-text" onClick={drafts.switchDraft}>
+                      {messageText || imageDraft || replyTarget || storyReplyContext || snapReplyContext ? "Switch drafts" : "Restore draft"}
                     </button>
-                  ) : (
+                  </div>
+                )}
+                {messageError && <p role="alert" className="shrink-0 bg-red-50 px-4 py-1.5 text-xs text-red-700">{messageError}</p>}
+                {failedVoice && (
+                  <div className="flex shrink-0 items-center gap-2 px-4 text-sm">
+                    <span className="mr-auto text-gray-600">Voice · {formatDuration(failedVoice.durationMs)}</span>
+                    <button type="button" className="pressable min-h-11 px-2 font-semibold chat-unread-text"
+                      aria-label="Retry voice message" disabled={voiceBusy || !allMembersHaveKeys}
+                      onClick={() => void sendVoice(failedVoice)}>{voiceBusy ? "Sending…" : "Retry"}</button>
+                    <button type="button" className="pressable min-h-11 px-2 text-gray-600"
+                      aria-label="Discard voice message" disabled={voiceBusy}
+                      onClick={() => drafts.update({ failedVoice: null, messageError: null })}>Discard</button>
+                  </div>
+                )}
+                {storyReplyContext && (
+                  <div className="chat-attachment mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
+                    <img
+                      src={mediaUrl(storyReplyContext.imageKey)}
+                      alt={`Story by @${storyReplyContext.authorUsername}`}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-14 w-10 shrink-0 rounded object-cover"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-semibold text-gray-800">Replying to story</span>
+                      <span className="block truncate text-xs text-gray-500">
+                        @{storyReplyContext.authorUsername} · {formatActivityTime(storyReplyContext.createdAt)}
+                      </span>
+                    </span>
                     <button
-                      key="mic"
                       type="button"
-                      onClick={() => void recorder.start()}
-                      disabled={!deviceKeyReady || !allMembersHaveKeys || !!failedVoice}
-                      aria-label="Record a voice message"
-                      title="Voice message"
-                      className="list-icon-action pressable composer-btn-pop"
+                      onClick={() => drafts.update({ storyReplyContext: null })}
+                      aria-label="Remove Story reply context"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-200"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+                {snapReplyContext && (
+                  <div className="chat-attachment mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
+                    <LocalBlobImage blob={snapReplyContext.image} alt={`Snap from @${snapReplyContext.authorUsername}`} className="h-14 w-10 shrink-0 rounded object-cover" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-xs font-semibold text-gray-800">Replying to Snap</span>
+                      <span className="block truncate text-xs text-gray-500">@{snapReplyContext.authorUsername} · {formatActivityTime(snapReplyContext.createdAt)}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => drafts.update({ snapReplyContext: null })}
+                      aria-label="Remove Snap reply context"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-200"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+                {imageDraft && (
+                  <div className="chat-attachment mx-auto flex w-full max-w-2xl shrink-0 items-center gap-3 border-t border-gray-200 bg-white p-2 lg:max-w-none lg:px-4">
+                    <LocalBlobImage blob={imageDraft.blob} alt="Photo to send" className="h-14 w-14 shrink-0 rounded-lg object-cover" />
+                    <span className="min-w-0 flex-1 truncate text-xs text-gray-600">{imageDraft.filename}</span>
+                    <button type="button" onClick={() => drafts.update({ imageDraft: null })} aria-label="Remove photo" className="flex h-11 w-11 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-100">×</button>
+                  </div>
+                )}
+                {replyTarget && (
+                  <div className="chat-quote mx-auto flex max-w-2xl items-center gap-2 border-t border-emerald-200 bg-emerald-50 px-3 text-xs text-emerald-900">
+                    <span className="min-w-0 flex-1 truncate">
+                      Replying to @{replyTarget.senderUsername}: {replyTarget.text}
+                    </span>
+                    <button type="button" onClick={() => setReplyTarget(null)} className="min-h-11 rounded-full px-2 py-0.5 text-emerald-800 hover:bg-emerald-100">Cancel</button>
+                  </div>
+                )}
+                {recorder.error && (
+                  <div role="alert" className="mt-1 flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    <span className="min-w-0 flex-1">{recorder.error}</span>
+                    <button type="button" onClick={() => void recorder.start()} className="shrink-0 font-semibold underline">Try again</button>
+                  </div>
+                )}
+                {!isAudioRecordingSupported() && (
+                  <p className="mt-1 text-[11px] leading-4 text-gray-500">
+                    Voice recording is unavailable in this browser; encrypted text messages still work.
+                  </p>
+                )}
+              </div>
+              <div className="chat-composer shrink-0 px-2">
+                <div className="mx-auto w-full max-w-2xl lg:max-w-none lg:px-2">
+                {recorder.recording ? (
+                  <div className="flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 px-3 py-2">
+                    <span className="record-pulse h-3 w-3 shrink-0 rounded-full bg-red-500" />
+                    <span className="w-11 shrink-0 text-sm font-semibold tabular-nums text-red-700">
+                      {formatDuration(recorder.elapsedMs)}
+                    </span>
+                    <div ref={recorder.meterRef} className="recording-meter h-7 min-w-0 flex-1 gap-[2px]" aria-hidden="true">
+                      {Array.from({ length: 28 }, (_, index) => (
+                        <span
+                          key={index}
+                          style={{ transform: `scaleY(clamp(0.14, var(--voice-level, 0) * ${0.45 + index % 6 / 7}, 1))` }}
+                        />
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={recorder.cancel}
+                      aria-label="Discard recording"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-red-600 hover:bg-red-100"
                     >
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="9" y="3" width="6" height="12" rx="3" />
-                        <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+                        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" />
                       </svg>
                     </button>
-                  )}
-                </form>
-              )}
-              {recorder.error && (
-                <div role="alert" className="mt-1 flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  <span className="min-w-0 flex-1">{recorder.error}</span>
-                  <button type="button" onClick={() => void recorder.start()} className="shrink-0 font-semibold underline">Try again</button>
+                    <button
+                      type="button"
+                      onClick={recorder.stop}
+                      aria-label="Send voice message"
+                      className="accent-button pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={(e) => void sendMessage(e)} className="chat-entry flex items-end">
+                    <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={onSelectChatImage} />
+                    <button type="button" className="list-icon-action pressable" aria-label="More message options"
+                      aria-haspopup="dialog" aria-expanded={toolsOpen} onClick={() => setToolsOpen(true)}>
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" width="25" height="25" strokeLinecap="round">
+                        <circle cx="12" cy="12" r="9.25" /><path d="M12 7.7v8.6M7.7 12h8.6" />
+                      </svg>
+                    </button>
+                    <div className="chat-input-shell flex min-w-0 flex-1 items-end">
+                      <textarea
+                        ref={composerInputRef}
+                        value={messageText}
+                        rows={1}
+                        enterKeyHint="enter"
+                        onChange={(e) => {
+                          drafts.update({ messageText: e.target.value });
+                          onComposerInput(e.target.value);
+                        }}
+                        onKeyDown={(e) => {
+                          // Desktop: Enter sends, Shift+Enter adds a line. On touch screens Enter stays a new line.
+                          if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) {
+                            e.preventDefault();
+                            e.currentTarget.form?.requestSubmit();
+                          }
+                        }}
+                        placeholder={voiceBusy ? "Sending voice message..." : "Message"}
+                        aria-label="Message"
+                        className="chat-input max-h-32 min-w-0 flex-1 resize-none rounded-[1.4rem] px-4 py-2 text-[15px] leading-6"
+                      />
+                      {!messageText && !imageDraft && (
+                        <button type="button" onClick={() => imageInputRef.current?.click()} disabled={attachmentDisabled}
+                          aria-label="Attach photo" title="Attach photo" className="list-icon-action pressable">
+                          <PhotoIcon />
+                        </button>
+                      )}
+                    </div>
+                    {messageText.trim() || imageDraft || voiceBusy ? (
+                      <button
+                        key="send"
+                        type="submit"
+                        aria-label="Send message"
+                        disabled={!deviceKeyReady || !allMembersHaveKeys || voiceBusy || imageBusy}
+                        onPointerDown={() => { sendKeepFocusRef.current = document.activeElement === composerInputRef.current; }}
+                        onMouseDown={(event) => event.preventDefault()}
+                        className="accent-button pressable composer-btn-pop flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-50"
+                      >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12 20 4l-4 16-4.5-6.5L5 12Zm6.5 1.5L20 4" /></svg>
+                      </button>
+                    ) : (
+                      <button
+                        key="mic"
+                        type="button"
+                        onClick={() => void recorder.start()}
+                        disabled={!deviceKeyReady || !allMembersHaveKeys || !!failedVoice}
+                        aria-label="Record a voice message"
+                        title="Voice message"
+                        className="list-icon-action pressable composer-btn-pop"
+                      >
+                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="9" y="3" width="6" height="12" rx="3" />
+                          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+                        </svg>
+                      </button>
+                    )}
+                  </form>
+                )}
                 </div>
-              )}
-              {!isAudioRecordingSupported() && (
-                <p className="mt-1 text-[11px] leading-4 text-gray-500">
-                  Voice recording is unavailable in this browser; encrypted text messages still work.
-                </p>
-              )}
               </div>
             </div>
           </section>

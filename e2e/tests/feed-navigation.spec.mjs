@@ -196,7 +196,7 @@ test("authors see who viewed their story and nobody else can", async ({ page, co
 });
 
 for (const viewport of [{ width: 390, height: 664 }, { width: 900, height: 840 }]) {
-  test(`browser Back returns to the same place in Friends at ${viewport.width}px`, async ({ page }) => {
+  test(`browser Back returns to the same place in Forum at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
     const now = Date.now();
@@ -501,7 +501,7 @@ for (const platform of ["bluesky", "mastodon", "youtube"]) {
       await expect(page.getByRole("switch", { name: "Bluesky", exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Feed settings", exact: true }).click();
       const sources = page.getByRole("dialog", { name: "Feed settings", exact: true });
-      await sources.getByText("Platforms in Friends", { exact: true }).click();
+      await sources.getByText("Platforms in Forum", { exact: true }).click();
       await expect(sources.getByText("Always on", { exact: true })).toBeVisible();
       await sources.getByRole("button", { name: "Close", exact: true }).click();
       await page.goto("/settings/appearance");
@@ -512,7 +512,7 @@ for (const platform of ["bluesky", "mastodon", "youtube"]) {
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       await page.reload();
       await expect(toggle).toHaveAttribute("aria-checked", "false");
-      await page.getByRole("region", { name: "Friends sources", exact: true }).scrollIntoViewIfNeeded();
+      await page.getByRole("region", { name: "Forum sources", exact: true }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: `screenshots/${info.project.name}/feed-sources-${platform}.png`, animations: "disabled" });
     } finally {
       if (block) await database.blockedUser.deleteMany({ where: { id: block.id } });
@@ -569,7 +569,7 @@ test("a repost-only first page paginates beyond twenty posts", async ({ context,
   }
 });
 
-test("Friends stays in publication order across native posts, reposts and Bluesky posts", async ({ page, context }) => {
+test("Forum stays in publication order across native posts, reposts and Bluesky posts", async ({ page, context }) => {
   const leo = await database.user.findUniqueOrThrow({ where: { username: "leo" } });
   const mia = await database.user.findUniqueOrThrow({ where: { username: "mia" } });
   const originalPreferences = await (await context.request.get(`${API}/external/preferences`)).json();
@@ -598,7 +598,7 @@ test("Friends stays in publication order across native posts, reposts and Bluesk
     const browserFeed = page.waitForRequest((request) => new URL(request.url()).pathname === "/feed");
     await page.goto("/");
     expect(new URL((await browserFeed).url()).searchParams.get("view")).toBe("friends");
-    await expect(page.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Forum", exact: true })).toBeVisible();
     const seen = [];
     let cursor = null;
     for (let index = 0; index < 4; index += 1) {
@@ -743,7 +743,7 @@ test("mobile navigation stays at viewport bottom, outside transformed content, a
 
 test("horizontal feed swipes change tabs without taking over vertical or edge gestures", async ({ page }) => {
   await page.goto("/");
-  const source = page.getByRole("heading", { name: "Friends", exact: true });
+  const source = page.getByRole("heading", { name: "Forum", exact: true });
   const friendsFeed = page.locator("[data-feed-mode]");
   await expect(source).toBeVisible();
   async function swipe(surface, x, y, endX, endY) {
@@ -867,9 +867,9 @@ test("mobile dock keeps its original section colors in both appearances", async 
   await page.emulateMedia({ reducedMotion: "reduce" });
   const dock = page.getByRole("navigation", { name: "Primary navigation", exact: true });
   const sections = [
-    ["/", "Friends", "rgb(27, 101, 147)", "rgb(123, 197, 243)"],
+    ["/", "Forum", "rgb(27, 101, 147)", "rgb(123, 197, 243)"],
     ["/snaps", "Snaps", "rgb(143, 107, 0)", "rgb(255, 225, 77)"],
-    ["/dms", "Messages", "rgb(17, 122, 67)", "rgb(85, 219, 135)"],
+    ["/dms", "Chats", "rgb(17, 122, 67)", "rgb(85, 219, 135)"],
     ["/notifications", "Alerts", "rgb(162, 28, 118)", "rgb(240, 161, 213)"],
   ];
   await page.goto("/");
@@ -911,6 +911,63 @@ test("mobile dock keeps its original section colors in both appearances", async 
   }
 });
 
+test("mobile dock slides through colors and opens only the released destination", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "Primary navigation" });
+  const bar = nav.locator(".mobile-dock-surface");
+  const lens = bar.locator(".mobile-dock-indicator");
+  const camera = nav.getByRole("button", { name: "Open camera" });
+  const dialog = page.getByRole("dialog", { name: "Camera", exact: true });
+  await expect(bar).toBeVisible();
+  const bounds = await bar.boundingBox();
+  const shutter = await camera.boundingBox();
+  expect(shutter.width).toBeGreaterThanOrEqual(58);
+  expect(bounds.y - shutter.y).toBeGreaterThan(5);
+  expect(bounds.y - shutter.y).toBeLessThan(16);
+
+  const y = bounds.y + bounds.height / 2;
+  const x = (index) => bounds.x + (index + 0.5) * bounds.width / 5;
+  const grab = async (slot) => {
+    await page.mouse.move(x(slot), y);
+    await page.mouse.down();
+  };
+  const drag = async (slot, target) => {
+    await page.mouse.move(x(slot), y);
+    await expect(bar.locator("[data-preview]")).toHaveCount(1);
+    expect(await bar.locator("[data-preview]").evaluate(node => node.getAttribute("href") || "camera")).toBe(target);
+    const spot = await lens.boundingBox();
+    expect(Math.abs(spot.x + spot.width / 2 - x(slot))).toBeLessThan(2);
+    await expect(dialog).toHaveCount(0);
+    return lens.evaluate(node => getComputedStyle(node, "::before").backgroundColor);
+  };
+  await grab(0);
+  const colors = new Set();
+  for (const [slot, target] of [[0.2, "/"], [0.65, "/snaps"], [1, "/snaps"], [1.35, "/snaps"], [2, "camera"], [2.4, "camera"], [3, "/dms"]]) {
+    colors.add(await drag(slot, target));
+    await expect(page).toHaveURL(WEB + "/");
+  }
+  expect(colors.size).toBe(7);
+  await page.mouse.up();
+  await expect(page).toHaveURL(WEB + "/dms");
+  await expect(nav.getByRole("link", { name: /Chats/ })).toHaveAttribute("aria-current", "page");
+  await grab(3);
+  await drag(1, "/snaps");
+  await page.mouse.move(x(1), y - 120);
+  await page.mouse.up();
+  await expect(bar.locator("[data-preview]")).toHaveCount(0);
+  await expect(page).toHaveURL(WEB + "/dms");
+  await grab(3);
+  await drag(2, "camera");
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close camera", exact: true }).tap();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(WEB + "/dms");
+  await page.goBack();
+  await expect(nav.getByRole("link", { name: /Forum/ })).toHaveAttribute("aria-current", "page");
+});
+
 test("primary tabs animate the loaded page in dock order", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.addInitScript(() => {
@@ -932,7 +989,7 @@ test("primary tabs animate the loaded page in dock order", async ({ page }) => {
 
   try {
     await page.goto("/");
-    await expect(header.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
+    await expect(header.getByRole("heading", { name: "Forum", exact: true })).toBeVisible();
     const mountedDock = await dock.elementHandle();
     const initial = await dock.boundingBox();
     await tab("Snaps").click();
@@ -943,11 +1000,11 @@ test("primary tabs animate the loaded page in dock order", async ({ page }) => {
     await expect(header.getByRole("heading", { name: "Snaps", exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.__tabOffsets)).toEqual(["8px"]);
 
-    await tab("Messages").click();
+    await tab("Chats").click();
     await expect(header.getByRole("heading", { name: "Chats", exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.__tabOffsets)).toEqual(["8px", "8px"]);
-    await tab("Friends").click();
-    await expect(header.getByRole("heading", { name: "Friends", exact: true })).toBeVisible();
+    await tab("Forum").click();
+    await expect(header.getByRole("heading", { name: "Forum", exact: true })).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.__tabOffsets)).toEqual(["8px", "8px", "-8px"]);
     expect(await mountedDock.evaluate((element) => element.isConnected)).toBe(true);
     expect(await dock.boundingBox()).toEqual(initial);
@@ -1051,12 +1108,12 @@ test("primary navigation and page edges align across laptop and phone layouts", 
     expect(nav.y).toBeGreaterThanOrEqual(-1);
     expect(nav.y + nav.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    if (columns.has(width)) expect(sameColumn(content, columns.get(width)), `${title} at ${width}px aligns with Friends`).toBe(true);
+    if (columns.has(width)) expect(sameColumn(content, columns.get(width)), `${title} at ${width}px aligns with Forum`).toBe(true);
     else columns.set(width, content);
   }
 
   await page.goto("/");
-  for (const width of widths) await checkLayout("Friends", width);
+  for (const width of widths) await checkLayout("Forum", width);
   const routes = [
     ["/news", "News"], ["/dms", "Chats"], ["/snaps", "Snaps"],
     ["/notifications", "Notifications"], ["/u/leo", "Profile"], ["/people", "Find people"],

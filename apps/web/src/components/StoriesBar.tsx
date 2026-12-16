@@ -608,7 +608,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
       if (!user) throw new Error("Please sign in to reply");
       await registerDeviceEncryptionKey(user.id);
       const { keys } = await apiFetch<{ keys: PublicEncryptionKey[] }>(`/conversations/${result.conversationId}/encryption-keys`);
-      if (!keys.some((key) => key.userId === viewing.author.id)) throw new Error("Your friend needs to open Messages once to enable encrypted replies.");
+      if (!keys.some((key) => key.userId === viewing.author.id)) throw new Error("Your friend needs to open Chats once to enable encrypted replies.");
       const encryptedPayload = await encryptMessage(JSON.stringify({ type: "story_reply", text: message, story: {
         storyId: story.id, imageKey: story.imageKey, authorUsername: viewing.author.username, createdAt: story.createdAt,
       } }), keys, user.id);
