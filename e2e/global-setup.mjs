@@ -41,4 +41,5 @@ export default async function globalSetup() {
   mkdirSync(".auth", { recursive: true });
   await saveSession("leo");
   await saveSession("mia");
+  await saveSession("ivy");
 }

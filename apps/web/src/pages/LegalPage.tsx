@@ -4,7 +4,6 @@ import { useAuth } from "../auth/AuthContext.js";
 import { apiFetch } from "../lib/api.js";
 import { btnPrimary, card } from "../lib/ui.js";
 import LegalLinks from "../components/LegalLinks.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 
 interface LegalDetails {
@@ -35,10 +34,7 @@ export default function LegalPage({ section }: { section: Section }) {
 
   return (
     <main className="app-content app-page">
-      {user ? <>
-        <PageHeader title={title} />
-        <NavBar />
-      </> : <Link to="/login" className="mb-4 inline-flex min-h-11 items-center text-sm font-semibold">InTouch</Link>}
+      {user ? <PageHeader title={title} /> : <Link to="/login" className="mb-4 inline-flex min-h-11 items-center text-sm font-semibold">InTouch</Link>}
       <article className={`${card} space-y-4 break-words text-sm leading-6`}>
         {!user && <h1 className="page-title">{title}</h1>}
         {section === "privacy" && german && (

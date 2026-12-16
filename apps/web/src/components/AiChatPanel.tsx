@@ -9,6 +9,7 @@ import type {
 } from "@app/shared";
 import { apiFetch, ApiError } from "../lib/api.js";
 import AiMarkdown from "./AiMarkdown.js";
+import PostOptions from "./PostOptions.js";
 
 function Reasoning() {
   return (
@@ -52,12 +53,14 @@ export default function AiChatPanel({
   externalPost,
   leading,
   actions,
+  options,
   compact = false,
 }: {
   postId?: string;
   externalPost?: ExternalFeedPost;
   leading?: ReactNode;
   actions?: ReactNode;
+  options?: (close: () => void) => ReactNode;
   compact?: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -73,6 +76,7 @@ export default function AiChatPanel({
   } = useQuery({
     queryKey: ["ai-providers"],
     queryFn: fetchProviders,
+    enabled: !compact || expanded,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -208,19 +212,15 @@ export default function AiChatPanel({
         {leading}
         <div className={`ml-auto flex shrink-0 items-center ${compact ? "gap-0.5" : "gap-2"}`}>
           {actions}
-          <button
-            type="button"
-            onClick={() => setExpanded((value) => !value)}
-            aria-expanded={expanded}
-            aria-label={compact ? "AI Tools" : undefined}
-            title={compact ? "AI Tools" : undefined}
-            aria-controls={`ai-modes-${panelKey}`}
-            className={compact
-              ? "feed-card-action pressable"
-              : "flex h-9 shrink-0 items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition-[background-color,transform] hover:bg-gray-50 active:scale-95"}
-          >
-            {compact ? <span className="feed-ai-label" aria-hidden="true">AI</span> : <>AI Tools <span aria-hidden="true" className="text-gray-400">{expanded ? "−" : "+"}</span></>}
-          </button>
+          {compact ? (
+            <PostOptions postId={postId} expanded={expanded} onToggleTools={() => setExpanded(!expanded)} options={options} />
+          ) : (
+            <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
+              aria-controls={`ai-modes-${panelKey}`}
+              className="flex h-9 shrink-0 items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition-[background-color,transform] hover:bg-gray-50 active:scale-95">
+              AI Tools <span aria-hidden="true" className="text-gray-400">{expanded ? "−" : "+"}</span>
+            </button>
+          )}
         </div>
       </div>
       <div

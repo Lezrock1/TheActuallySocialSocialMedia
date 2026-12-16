@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { testDatabaseUrl, WEB } from "../testEnvironment.mjs";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API } from "../seed.mjs";
 import { readFile } from "node:fs/promises";
 
-const database = new PrismaClient({ datasourceUrl: "postgresql://app:app@localhost:5432/e2e" });
+const database = new PrismaClient({ datasourceUrl: testDatabaseUrl() });
 test.afterAll(() => database.$disconnect());
 test.beforeEach(async ({ context }, info) => {
   await context.setExtraHTTPHeaders({ "x-forwarded-for": `203.0.113.${info.testId.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) % 240 + 1}` });
@@ -13,7 +14,7 @@ test.beforeEach(async ({ context }, info) => {
 for (const theme of ["light", "dark"]) {
   test(`${theme} feed contains long clickable external links, an invites shortcut and borderless story previews`, async ({ page, context }, info) => {
     await page.addInitScript((value) => localStorage.setItem("intouch:theme", value), theme);
-    const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
+    const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
     const image = await readFile(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url));
     await page.route(/\/media\/story-thumb/, (route) => route.fulfill({ contentType: "image/png", body: image }));
     const url = `https://example.test/@404mediaco/1175083025053424006?source=${"long-link-".repeat(35)}`;
@@ -194,37 +195,40 @@ test("authors see who viewed their story and nobody else can", async ({ page, co
   }
 });
 
-test("browser Back returns to the same place in Friends", async ({ page }, info) => {
-  test.skip(info.project.name !== "android", "Mocked cross-origin /feed responses are not applied in the WebKit project");
-  const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
-  const now = Date.now();
-  const external = (n) => ({ type: "external", id: `external:scroll-${n}`, createdAt: new Date(now - n * 60_000).toISOString(), external: {
-    platform: "mastodon", externalId: `scroll-${n}`, authorHandle: `scroll${n}@example.test`, authorName: `Scroll ${n}`, authorAvatarUrl: null,
-    profileUrl: "https://example.test/profile", text: `Scroll item ${n}`, mediaUrl: null, thumbnailUrl: null, url: `https://example.test/${n}`, publishedAt: new Date(now - n * 60_000).toISOString(),
-  } });
-  const chunk = (start, next) => ({ items: Array.from({ length: 12 }, (_, index) => external(start + index)), nextCursor: next, caughtUp: false, boundaryIndex: null });
-  await page.route(/\/feed\?/, (route) => {
-    const cursor = new URL(route.request().url()).searchParams.get("cursor");
-    return route.fulfill({ headers, json: cursor === "c2" ? chunk(24, null) : cursor === "c1" ? chunk(12, "c2") : chunk(0, "c1") });
+for (const viewport of [{ width: 390, height: 664 }, { width: 900, height: 840 }]) {
+  test(`browser Back returns to the same place in Friends at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
+    const now = Date.now();
+    const external = (n) => ({ type: "external", id: `external:scroll-${n}`, createdAt: new Date(now - n * 60_000).toISOString(), external: {
+      platform: "mastodon", externalId: `scroll-${n}`, authorHandle: `scroll${n}@example.test`, authorName: `Scroll ${n}`, authorAvatarUrl: null,
+      profileUrl: "https://example.test/profile", text: `Scroll item ${n}`, mediaUrl: null, thumbnailUrl: null, url: `https://example.test/${n}`, publishedAt: new Date(now - n * 60_000).toISOString(),
+    } });
+    const chunk = (start, next) => ({ items: Array.from({ length: 12 }, (_, index) => external(start + index)), nextCursor: next, caughtUp: false, boundaryIndex: null });
+    await page.route(/\/feed\?/, (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      return route.fulfill({ headers, json: cursor === "c2" ? chunk(24, null) : cursor === "c1" ? chunk(12, "c2") : chunk(0, "c1") });
+    });
+    await page.goto("/");
+    await expect(page.getByText("Scroll item 0", { exact: true })).toBeVisible();
+    for (let step = 0; step < 12; step++) {
+      await page.evaluate(() => window.scrollBy(0, 1200));
+      await page.waitForTimeout(250);
+      if (await page.getByText("Scroll item 30", { exact: true }).count()) break;
+    }
+    await expect(page.getByText(/Scroll item (2[4-9]|3\d)$/).first()).toBeAttached();
+    const target = await page.evaluate(() => Math.round(scrollY));
+    expect(target).toBeGreaterThan(3000);
+    const alerts = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /\bAlerts\b/ });
+    await expect(alerts).toBeInViewport({ ratio: 0.9 });
+    await alerts.click();
+    await expect(page).toHaveURL(/\/notifications/);
+    await expect(alerts).toHaveAttribute("aria-current", "page");
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect.poll(() => page.evaluate((y) => Math.abs(scrollY - y), target)).toBeLessThan(150);
   });
-  await page.goto("/");
-  await expect(page.getByText("Scroll item 0", { exact: true })).toBeVisible();
-  let target = 0;
-  for (let step = 0; step < 12; step++) {
-    await page.evaluate(() => window.scrollBy(0, 1200));
-    await page.waitForTimeout(250);
-    if (await page.getByText("Scroll item 30", { exact: true }).count()) break;
-  }
-  await expect(page.getByText(/Scroll item (2[4-9]|3\d)$/).first()).toBeAttached();
-  target = await page.evaluate(() => Math.round(scrollY));
-  expect(target).toBeGreaterThan(3000);
-  await page.locator('a[href="/notifications"]:visible').first().click();
-  await expect(page).toHaveURL(/\/notifications/);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/$/);
-  await expect.poll(() => page.evaluate(() => Math.round(scrollY)), { timeout: 5000 }).toBeGreaterThan(target - 150);
-  expect(await page.evaluate(() => Math.round(scrollY))).toBeLessThan(target + 150);
-});
+}
 
 test("Story viewer follows a downward swipe and closes past the threshold", async ({ page, context }, info) => {
   const media = await context.request.post(`${API}/media`, { multipart: { file: { name: "story.png", mimeType: "image/png", buffer: await readFile(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url)) } } });
@@ -275,7 +279,9 @@ test("a new Snap appears in the list live without reloading", async ({ page, bro
 test("typing @ in a post or comment suggests people and inserts the choice", async ({ page, context }) => {
   const list = page.getByRole("listbox", { name: "Mention suggestions" });
   await page.goto("/");
-  const composer = page.locator("form textarea").first();
+  await page.getByRole("button", { name: "Write a post", exact: true }).click();
+  const composer = page.getByRole("textbox", { name: "Write a post" });
+  await expect(composer).toBeFocused();
   await composer.click();
   await composer.pressSequentially("Hi @mi");
   await expect(list.getByRole("option", { name: /@mia/ })).toBeVisible();
@@ -377,7 +383,7 @@ test("app feels native: offline bar, detail slide, tab re-tap and sheet drag", a
 
 for (const platform of ["bluesky", "mastodon", "youtube"]) {
   test(`${platform} feed posts translate into the preferred language and toggle the result`, async ({ page }, info) => {
-    const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+    const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
     await page.route(/\/users\/me\/preferences$/, (route) => route.fulfill({ headers, json: { translationLanguage: "fr" } }));
     await page.route(/\/feed\?/, (route) => route.fulfill({ headers, json: {
       items: [{ type: "external", id: "external:test", createdAt: new Date().toISOString(), external: {
@@ -612,7 +618,7 @@ test("dashboard total sums all recorded buckets and fits mobile", async ({ page,
 });
 
 test("following suggestions smoothly replaces them until no candidates remain", async ({ page }, info) => {
-  const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
   let candidates = Array.from({ length: 4 }, (_, index) => ({ id: `candidate-${index}`, username: `candidate${index}`, displayName: `Candidate ${index}`, avatarKey: null, createdAt: new Date().toISOString(), mutualCount: 0 }));
   await page.route(/\/users\/suggestions$/, (route) => route.fulfill({ headers, json: { users: candidates.slice(0, 3) } }));
   await page.route(/\/users\/candidate\d\/follow$/, (route) => {
@@ -682,14 +688,20 @@ test("mobile navigation stays at viewport bottom, outside transformed content, a
   expect(surface.bottomPadding).toBeGreaterThanOrEqual(12);
   expect(surface.inset).toBeGreaterThanOrEqual(11);
   expect(surface.width).toBeLessThan(page.viewportSize().width);
-  const field = page.getByRole("textbox").first();
+  await page.getByRole("button", { name: "Write a post", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Write a post" });
   await field.focus();
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport, "height", { configurable: true, value: window.innerHeight - 300 });
     window.visualViewport.dispatchEvent(new Event("resize"));
   });
   await expect(nav).not.toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "New post" });
+  const keyboardTop = page.viewportSize().height - 300;
+  await expect.poll(async () => { const box = await dialog.boundingBox(); return box.y + box.height; }).toBeLessThanOrEqual(keyboardTop + 1);
   await field.blur();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport, "height", { configurable: true, value: window.innerHeight });
     window.visualViewport.dispatchEvent(new Event("resize"));
@@ -739,7 +751,7 @@ test("horizontal feed swipes change tabs without taking over vertical or edge ge
 
 test("caught-up section stays hidden when every post was already seen", async ({ page }) => {
   await page.route(/\/feed\?/, (route) => route.fulfill({ headers: {
-    "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true",
+    "access-control-allow-origin": WEB, "access-control-allow-credentials": "true",
   }, json: { items: [{ type: "follow", id: "follow-demo", createdAt: new Date().toISOString(),
     follower: { id: "first", username: "mia", displayName: "Mia", avatarKey: null, createdAt: new Date().toISOString() },
     followee: { id: "second", username: "leo", displayName: "Leo", avatarKey: null, createdAt: new Date().toISOString() } }],
@@ -752,7 +764,7 @@ test("caught-up section stays hidden when every post was already seen", async ({
 test("caught-up section appears once only after scrolling through new entries", async ({ page }, info) => {
   const createdAt = new Date().toISOString();
   await page.route(/\/feed\?/, (route) => route.fulfill({ headers: {
-    "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true",
+    "access-control-allow-origin": WEB, "access-control-allow-credentials": "true",
   }, json: { items: Array.from({ length: 25 }, (_, index) => ({ type: "follow", id: `follow-${index}`, createdAt,
     follower: { id: "first", username: "mia", displayName: "Mia", avatarKey: null, createdAt },
     followee: { id: "second", username: "leo", displayName: "Leo", avatarKey: null, createdAt } })),
@@ -803,6 +815,15 @@ test("hashtag links open exact, case-insensitive results and preserve private/ci
   }
 });
 
+// The layout viewport and the visual viewport resize in separate frames during rotation.
+async function resizeAndSettle(page, viewport) {
+  await page.setViewportSize(viewport);
+  await page.waitForFunction(({ width, height }) =>
+    window.innerWidth === width && window.innerHeight === height &&
+    Math.abs(window.visualViewport.width - width) < 1, viewport, { timeout: 3500 });
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
 test("mobile dock keeps its original section colors in both appearances", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -818,6 +839,7 @@ test("mobile dock keeps its original section colors in both appearances", async 
     await page.evaluate((value) => localStorage.setItem("intouch:theme", value), theme);
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(dock.locator(".mobile-dock-surface")).toHaveCSS("transition-property", "none");
     for (const section of sections) {
       const [path, name] = section;
       const link = dock.getByRole("link", { name: new RegExp(name) });
@@ -826,9 +848,16 @@ test("mobile dock keeps its original section colors in both appearances", async 
       await expect(link).toHaveAttribute("aria-current", "page");
       await expect(link).toHaveCSS("color", section[index]);
       const indicator = dock.locator(".mobile-dock-indicator");
-      await expect(indicator).toHaveCSS("color", section[index]);
-      const [spot, tab] = await Promise.all([indicator.boundingBox(), link.boundingBox()]);
-      expect(Math.abs(spot.x + spot.width / 2 - (tab.x + tab.width / 2))).toBeLessThan(1);
+      for (const viewport of [{ width: 390, height: 800 }, { width: 844, height: 390 }]) {
+        await resizeAndSettle(page, viewport);
+        await expect(link).toBeInViewport({ ratio: 1 });
+        await expect(indicator).toHaveCSS("color", section[index]);
+        const [spot, tab] = await Promise.all([indicator.boundingBox(), link.boundingBox()]);
+        expect(Math.abs(spot.x + spot.width / 2 - (tab.x + tab.width / 2))).toBeLessThan(1);
+        expect(Math.abs(spot.y + spot.height / 2 - (tab.y + tab.height / 2))).toBeLessThan(1);
+        expect(tab.width, `${name} at ${viewport.width}px`).toBeGreaterThanOrEqual(44);
+        expect(tab.height).toBeGreaterThanOrEqual(44);
+      }
     }
     await expect(dock.getByRole("button", { name: "Open camera", exact: true }))
       .toHaveCSS("background-image", /rgb\(206, 58, 203\)/);
@@ -951,19 +980,19 @@ test("camera uses one transition across the download and permission prompt", asy
 
 test("primary navigation and page edges align across laptop and phone layouts", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const webOrigin = process.env.E2E_WEB ?? "http://localhost:5173";
+  const webOrigin = WEB;
   await page.route(`${API}/auth/community-rules`, (route) => route.fulfill({
     headers: { "access-control-allow-origin": webOrigin, "access-control-allow-credentials": "true" },
     json: { required: true, version: "2026-12-15" },
   }));
-  const widths = [1366, 900, 390, 320];
+  const widths = [1366, 900, 640, 390, 320];
   const columns = new Map();
   const header = page.locator(".app-page-header");
   const notice = page.getByRole("complementary", { name: "Community rules", exact: true });
   const navigation = page.getByRole("navigation", { name: "Primary navigation", exact: true });
 
   async function checkLayout(title, width) {
-    await page.setViewportSize({ width, height: width < 640 ? 680 : 850 });
+    await resizeAndSettle(page, { width, height: width < 640 ? 680 : 850 });
     await expect(header.getByRole("heading", { name: title, exact: true, level: 1 })).toBeVisible();
     await expect(notice).toBeVisible();
     await expect(navigation).toHaveCount(1);
@@ -971,7 +1000,9 @@ test("primary navigation and page edges align across laptop and phone layouts", 
     const [content, rules, nav] = await Promise.all([header.boundingBox(), notice.boundingBox(), navigation.boundingBox()]);
     const sameColumn = (first, second) => Math.abs(first.x - second.x) < 1 && Math.abs(first.width - second.width) < 1;
     expect(sameColumn(content, rules), `${title} at ${width}px aligns with rules`).toBe(true);
-    expect(width >= 1152 ? nav.x + nav.width <= content.x : width >= 640 ? sameColumn(content, nav) : nav.y > content.y).toBe(true);
+    expect(width >= 640 ? nav.x + nav.width <= content.x : nav.y > content.y, `${title} at ${width}px clears the dock`).toBe(true);
+    expect(nav.y).toBeGreaterThanOrEqual(-1);
+    expect(nav.y + nav.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (columns.has(width)) expect(sameColumn(content, columns.get(width)), `${title} at ${width}px aligns with Friends`).toBe(true);
     else columns.set(width, content);

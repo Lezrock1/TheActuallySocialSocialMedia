@@ -2,10 +2,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import { API, PASSWORD, email } from "../seed.mjs";
 import { fileURLToPath } from "node:url";
+import { WEB } from "../testEnvironment.mjs";
 
 test.use({ actionTimeout: 12_000 });
 
-const WEB = process.env.E2E_WEB ?? "http://localhost:5173";
 const image = fileURLToPath(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url));
 const problem = {
   status: 503,
@@ -107,6 +107,112 @@ test("public registration, first follow and chat start recover from failed respo
   } finally {
     await guest.close();
   }
+});
+
+test.describe("Drafts", () => {
+  // Each browser context creates a new device key. Keep the sender's slots for the delivery tests.
+  test.use({ storageState: ".auth/ivy.json" });
+
+  test("post editor restores a dismissed draft, recovers from failure and accepts one retry", async ({ page, context, browserName }) => {
+    await page.setViewportSize({ width: 390, height: 664 });
+    const caption = `Morning walk ${browserName} ${Date.now()}`;
+    let submissions = 0;
+    let uploaded = 0;
+    let postId;
+    page.on("request", (request) => {
+      if (request.method() === "POST" && request.url() === `${API}/media`) uploaded++;
+    });
+    await page.route(`${API}/posts`, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      if (++submissions === 1) return route.fulfill(problem);
+      const saved = await route.fetch();
+      postId = (await saved.json()).post.id;
+      await route.fulfill({ response: saved });
+    });
+
+    await page.goto("/");
+    const trigger = page.getByRole("button", { name: "Write a post", exact: true });
+    const dialog = page.getByRole("dialog", { name: "New post" });
+    const draft = dialog.getByRole("textbox", { name: "Write a post" });
+    await trigger.focus();
+    await trigger.press("Enter");
+    await expect(draft).toBeFocused();
+    await draft.fill(caption);
+    await dialog.locator('input[type="file"]').setInputFiles(image);
+    await expect(dialog.getByRole("img", { name: "Post preview" })).toBeVisible();
+    await dialog.getByLabel("Who can see this").selectOption("close_friends");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(trigger).toHaveAttribute("data-marked", "true");
+    await trigger.click();
+    await expect(draft).toHaveValue(caption);
+    await expect(dialog.getByLabel("Who can see this")).toHaveValue("close_friends");
+    await expect(dialog.getByRole("img", { name: "Post preview" })).toBeVisible();
+    await dialog.getByLabel("Who can see this").selectOption("public");
+    await dialog.getByRole("button", { name: "Post", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText("Try again in a moment");
+    await expect(draft).toHaveValue(caption);
+    await expect(dialog.getByRole("img", { name: "Post preview" })).toBeVisible();
+    try {
+      await dialog.getByRole("button", { name: "Retry", exact: true }).evaluate((button) => {
+        button.click();
+        button.click();
+      });
+      await expect(dialog).toHaveCount(0);
+      const post = page.locator("article").filter({ hasText: caption });
+      await expect(post).toHaveCount(1);
+      expect(submissions).toBe(2);
+      expect(uploaded).toBe(1);
+      // A one-line photo post should leave its controls above the floating navigation.
+      const actions = post.locator(".feed-card-action");
+      const dock = page.locator(".mobile-dock-surface");
+      await expect.poll(async () => {
+        const top = (await dock.boundingBox())?.y ?? 0;
+        const buttons = await actions.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
+        return buttons.length >= 2 && buttons.every(({ bottom, height, width }) => bottom <= top && height >= 44 && width >= 44);
+      }).toBe(true);
+      await post.getByRole("button", { name: "Post options" }).click();
+      const options = page.getByRole("dialog", { name: "Post options" });
+      await expect(options.getByRole("link", { name: "Open post" })).toHaveAttribute("href", `/post/${postId}`);
+      await expect(options.getByRole("button", { name: "Delete" })).toBeVisible();
+    } finally {
+      if (postId) await context.request.delete(`${API}/posts/${postId}`);
+    }
+  });
+
+  test("camera keeps the draft, selected people and caption limits when switching destinations", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+        getUserMedia: async () => { throw new DOMException("Test permission denied", "NotAllowedError"); },
+      } });
+    });
+    await page.goto("/snaps?camera=1&snapTo=mia");
+    const camera = page.getByRole("dialog", { name: "Camera", exact: true });
+    await expect(camera.getByRole("heading", { name: "Camera access is off" })).toBeVisible();
+    await expect(camera.getByRole("button", { name: "Take photo, or hold to record video" })).toHaveCount(0);
+    await camera.locator("#camera-file-picker").setInputFiles(image);
+    const destination = camera.getByRole("group", { name: "Share to" });
+    await expect(destination.getByRole("button", { name: "Snap" })).toHaveAttribute("aria-pressed", "true");
+    await expect(camera.getByAltText("Photo preview")).toBeVisible();
+    await destination.getByRole("button", { name: "Post" }).click();
+    const caption = camera.getByPlaceholder("Add a caption…");
+    const text = "a".repeat(501);
+    await caption.fill(text);
+    await destination.getByRole("button", { name: "Story" }).click();
+    await expect(camera.getByRole("button", { name: "Share story" })).toBeDisabled();
+    await expect(caption).toHaveValue(text);
+    await caption.fill("See you soon");
+    await destination.getByRole("button", { name: "Snap" }).click();
+    await expect(caption).toHaveValue("See you soon");
+    await camera.getByPlaceholder("Search friends").fill("no-such-person");
+    const send = camera.getByRole("button", { name: "Send Snap", exact: true });
+    await expect(send).toBeEnabled();
+    await expect(send).toContainText("@mia");
+    await expect(send).toHaveAccessibleDescription("@mia");
+    await camera.getByRole("button", { name: "Close camera", exact: true }).click();
+    await expect(camera).toHaveCount(0);
+  });
 });
 
 test("Story retry keeps the draft, reuses the upload and publishes once", async ({ page, context, browserName }) => {

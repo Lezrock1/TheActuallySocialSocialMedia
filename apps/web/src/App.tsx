@@ -29,7 +29,7 @@ const HashtagPage = lazy(() => import("./pages/HashtagPage.js"));
 const LegalPage = lazy(() => import("./pages/LegalPage.js"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage.js"));
 const ModerationPage = lazy(() => import("./pages/ModerationPage.js"));
-import { DesktopNav, MobileNav } from "./components/NavBar.js";
+import NavBar from "./components/NavBar.js";
 import { CameraProvider } from "./components/camera/CameraProvider.js";
 import DeviceSetupPrompt from "./components/DeviceSetupPrompt.js";
 import LocalMeetupReminderProvider from "./components/LocalMeetupReminderProvider.js";
@@ -337,7 +337,7 @@ function AppRoutes() {
   const layout = !user && location.pathname === "/dashboard" ? "dashboard" : undefined;
   return (
     <div className="app-layout" data-layout={layout} data-sidebar={showNavigation ? "" : undefined}>
-    {showNavigation && <DesktopNav />}
+    {showNavigation && <NavBar />}
     <div className="app-stage">
     <NewUpdateNotice />
     <OfflineBanner />
@@ -478,7 +478,6 @@ function AppRoutes() {
       </Suspense>
     </div>
     </div>
-    {showNavigation && <MobileNav />}
     {showNavigation && <DeviceSetupPrompt />}
     </div>
   );

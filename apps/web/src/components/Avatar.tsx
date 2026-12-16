@@ -1,5 +1,17 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import { mediaUrl } from "../lib/upload.js";
+
+// Initials keep the same contrast and color across every surface, including image failures.
+const swatches = [
+  ["#dceaff", "#214d83"], ["#f6e1d7", "#7d3e2e"], ["#eee5fd", "#5a3b8f"],
+  ["#d7f0e5", "#1a5e48"], ["#fce5ef", "#8c315a"], ["#f7ebc7", "#71500b"],
+];
+
+function initialsPalette(username: string) {
+  let index = 0;
+  for (const letter of username.toLowerCase()) index = (index * 31 + letter.charCodeAt(0)) >>> 0;
+  return swatches[index % swatches.length];
+}
 
 // Images are protected from drag/save/long-press (deterrent only; the browser still receives the file).
 function Avatar({
@@ -11,11 +23,14 @@ function Avatar({
   username: string;
   size?: number;
 }) {
-  if (avatarKey) {
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  if (avatarKey && unavailable !== avatarKey) {
     return (
       <img
         ref={(image) => { if (image?.complete && image.naturalWidth > 0) image.dataset.loaded = "1"; }}
         onLoad={(event) => { event.currentTarget.dataset.loaded = "1"; event.currentTarget.dataset.animate = "1"; }}
+        key={avatarKey}
+        onError={() => setUnavailable(avatarKey)}
         src={mediaUrl(avatarKey)}
         alt={username}
         loading="eager"
@@ -30,13 +45,15 @@ function Avatar({
       />
     );
   }
+  const [backgroundColor, color] = initialsPalette(username);
   return (
-    <div
-      style={{ width: size, height: size }}
-      className="flex shrink-0 select-none items-center justify-center rounded-full bg-gradient-to-br from-gray-700 to-gray-900 text-xs font-semibold text-white"
+    <span
+      aria-hidden="true"
+      style={{ width: size, height: size, backgroundColor, color, fontSize: Math.max(10, Math.round(size * 0.37)) }}
+      className="inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold tracking-tight"
     >
-      {username.slice(0, 2).toUpperCase()}
-    </div>
+      {Array.from(username).slice(0, 2).join("").toUpperCase()}
+    </span>
   );
 }
 

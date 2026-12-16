@@ -13,17 +13,10 @@ function ThemePreview({ option, selected }: { option: typeof options[number][0];
   const background = option === "auto"
     ? `linear-gradient(90deg, ${THEME_BACKGROUND.light} 50%, ${THEME_BACKGROUND.dark} 50%)`
     : THEME_BACKGROUND[option];
-  const surface = option === "auto"
-    ? "linear-gradient(90deg, #fffefd 50%, #221f27 50%)"
-    : option === "light" ? "#fffefd" : "#221f27";
   return (
-    <span aria-hidden="true" data-selected={selected} style={{ background }}
-      className="theme-preview block w-full min-w-0 overflow-hidden rounded-lg border border-[color:var(--surface-border)] p-2">
-      <span className="mb-1.5 block h-1 w-2/5 rounded-full bg-[#819388]" />
-      <span className="block rounded-md p-1.5" style={{ background: surface }}>
-        <span className="mb-1 block h-1 w-3/5 rounded-full bg-[#819388]" />
-        <span className="block h-1 w-2/5 rounded-full bg-[#819388]/60" />
-      </span>
+    <span aria-hidden="true" data-selected={selected} data-theme-option={option} style={{ background }} className="theme-preview">
+      <span>Aa</span>
+      {option === "auto" && <span>Aa</span>}
     </span>
   );
 }
@@ -53,7 +46,7 @@ export default function AppearanceSettingsPage() {
             const selected = currentOption === option;
             return (
               <button key={option} type="button" aria-label={label} aria-pressed={selected}
-                className="pressable min-w-0 rounded-lg text-left"
+                className="pressable min-w-0 rounded-xl text-left"
                 onClick={() => option === "auto" ? chooseAuto() : setTheme(option)}>
                 <ThemePreview option={option} selected={selected} />
                 <span className="flex min-h-8 flex-wrap items-center justify-between gap-1 px-1 text-sm font-medium">
@@ -65,7 +58,7 @@ export default function AppearanceSettingsPage() {
             );
           })}
         </div>
-        <p className="mt-2 text-sm leading-5 text-gray-500">Auto uses dark mode from sunset to sunrise. The theme is saved on this device.</p>
+        <p className="mt-2 text-sm leading-5 text-gray-500">Auto switches to dark mode at sunset and back at sunrise.</p>
       </section>
       <ThemeScheduleSettings />
       <BackgroundSettings />

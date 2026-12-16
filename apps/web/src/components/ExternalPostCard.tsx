@@ -1,5 +1,5 @@
 import type { ExternalFeedPost } from "@app/shared";
-import { getTimeZone } from "../lib/theme.js";
+import PostTime from "./PostTime.js";
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -37,17 +37,7 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
       await queryClient.invalidateQueries({ queryKey: ["feed"] });
     },
   });
-  const publishedAt = (
-    <time dateTime={item.publishedAt} className={compact ? "shrink-0" : "shrink-0 text-[11px] text-gray-400"}>
-      {new Date(item.publishedAt).toLocaleString("en-US", {
-        timeZone: getTimeZone(),
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })}
-    </time>
-  );
+  const publishedAt = <PostTime value={item.publishedAt} compact={compact} />;
   const repostControl = item.platform !== "twitch" && (
     <button
       type="button"

@@ -24,8 +24,10 @@ import { getSocket } from "../lib/socket.js";
 import { downloadMediaBlob, mediaUrl, resizeImageForUpload, uploadMedia } from "../lib/upload.js";
 import { useConversationBackground } from "../lib/pageBackground.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
+import SearchField from "../components/SearchField.js";
+import Sheet from "../components/Sheet.js";
+import { EmptyState } from "../components/StateMessage.js";
 import { getTimeZone } from "../lib/theme.js";
 import Avatar from "../components/Avatar.js";
 import EncryptionNotice from "../components/EncryptionNotice.js";
@@ -295,7 +297,6 @@ export default function DMsPage() {
     };
   }, [queryClient]);
   const call = useCalls();
-  const friendPickerRef = useRef<HTMLDivElement>(null);
   const friendSearchInputRef = useRef<HTMLInputElement>(null);
   const openedChatButtonRef = useRef<HTMLButtonElement | null>(null);
   const messageScrollRef = useRef<HTMLDivElement>(null);
@@ -330,6 +331,7 @@ export default function DMsPage() {
   const startingDirectChat = useRef(false);
   const [startingConversation, setStartingConversation] = useState(false);
   const [chatStartError, setChatStartError] = useState<string | null>(null);
+  const [groupStartError, setGroupStartError] = useState(false);
   const [messageText, setMessageText] = useState("");
   const [imageDraft, setImageDraft] = useState<ChatImageDraft | null>(null);
   const [imageBusy, setImageBusy] = useState(false);
@@ -935,18 +937,6 @@ export default function DMsPage() {
     typingTimersRef.current.clear();
   }, []);
 
-  useEffect(() => {
-    if (!friendPickerOpen) return;
-    friendSearchInputRef.current?.focus();
-    function closeOnOutsidePointer(event: PointerEvent) {
-      if (event.target instanceof Node && !friendPickerRef.current?.closest("form")?.contains(event.target)) {
-        setFriendPickerOpen(false);
-      }
-    }
-    document.addEventListener("pointerdown", closeOnOutsidePointer);
-    return () => document.removeEventListener("pointerdown", closeOnOutsidePointer);
-  }, [friendPickerOpen]);
-
   useEffect(() => () => {
     if (longPressRef.current !== null) {
       window.clearTimeout(longPressRef.current);
@@ -1033,18 +1023,34 @@ export default function DMsPage() {
   }
 
   async function startGroup() {
-    if (selectedGroupUsernames.length === 0) return;
-    const res = await apiFetch<{ conversationId: string }>("/conversations/group", {
-      method: "POST",
-      body: JSON.stringify({ name: groupName || undefined, usernames: selectedGroupUsernames }),
-    });
-    setGroupName("");
-    setSelectedGroupUsernames([]);
-    setFriendSearch("");
-    setFriendPickerOpen(false);
-    setMessageView("chats");
-    await queryClient.invalidateQueries({ queryKey: ["conversations"] });
-    setActiveId(res.conversationId);
+    if (!selectedGroupUsernames.length || startingDirectChat.current) return;
+    startingDirectChat.current = true;
+    setStartingConversation(true);
+    setGroupStartError(false);
+    try {
+      const res = await apiFetch<{ conversationId: string }>("/conversations/group", {
+        method: "POST",
+        body: JSON.stringify({ name: groupName || undefined, usernames: selectedGroupUsernames }),
+      });
+      setGroupName("");
+      setSelectedGroupUsernames([]);
+      setFriendSearch("");
+      setFriendPickerOpen(false);
+      setMessageView("chats");
+      setActiveId(res.conversationId);
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    } catch {
+      setGroupStartError(true);
+    } finally {
+      startingDirectChat.current = false;
+      setStartingConversation(false);
+    }
+  }
+
+  function showNewChat() {
+    setChatStartError(null);
+    setGroupStartError(false);
+    setFriendPickerOpen(true);
   }
 
   function chooseFriend(friend: PublicUser) {
@@ -1525,36 +1531,53 @@ export default function DMsPage() {
         if (activeId) refreshes.push(queryClient.invalidateQueries({ queryKey: ["messages", activeId] }));
         await Promise.all(refreshes);
       }} />
-      <PageHeader title="Chats" />
-      <NavBar />
+      <PageHeader title="Chats" titleAction={!activeId && (
+        <button type="button" className="live-view-toggle pressable" aria-pressed={messageView === "live_rooms"}
+          onClick={() => setMessageView(messageView === "live_rooms" ? "chats" : "live_rooms")}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <path d="M3 10v4m4-8v12m5-15v18m5-13v8m4-6v4" />
+          </svg>
+          <span className={hasJoinableLiveRoom ? "live-tab-pulse" : undefined}>Live<span className="hidden min-[380px]:inline"> Rooms</span></span>
+        </button>
+      )} />
       {encryptionError && <p role="alert" className="mb-3 text-xs text-red-600">{encryptionError}</p>}
 
       <div>
         <div hidden={!!activeId}>
-          <div role="tablist" aria-label="Messages view" className="mb-3 inline-flex max-w-full gap-1 border-b border-gray-200 pb-2">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={messageView === "chats" || groupMode}
-              onClick={() => {
-                setMessageView("chats");
-                setSelectedGroupUsernames([]);
-              }}
-              className="chat-view-tab pressable min-h-11 rounded-xl px-3 text-sm font-semibold"
-            >
-              Chats
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={messageView === "live_rooms"}
-              onClick={() => setMessageView("live_rooms")}
-              className="chat-view-tab pressable min-h-11 rounded-xl px-3 text-sm font-semibold"
-            >
-              <span className={hasJoinableLiveRoom ? "live-tab-pulse" : undefined}>Live Rooms</span>
-            </button>
-          </div>
-          {messageView !== "live_rooms" && (groupMode || friendPickerOpen) && <form
+          <Sheet open={!activeId && friendPickerOpen && messageView !== "live_rooms"} title="New chat" closeLabel="Close new chat"
+            initialFocus={friendSearchInputRef}
+            header={(
+              <div role="group" aria-label="Conversation type" className="segmented-control flex-1">
+                <button type="button" disabled={startingConversation} aria-pressed={!groupMode}
+                  onClick={() => { setMessageView("chats"); setSelectedGroupUsernames([]); setGroupStartError(false); }}
+                  aria-label="Direct message" className="segmented-option">Direct<span className="hidden min-[380px]:inline">&nbsp;message</span></button>
+                <button type="button" disabled={startingConversation} aria-pressed={groupMode}
+                  onClick={() => { setMessageView("create_group"); setChatStartError(null); }}
+                  className="segmented-option">New group</button>
+              </div>
+            )}
+            footer={groupMode && (
+              <div className="space-y-2 pb-1">
+                {selectedGroupUsernames.length > 0 && (
+                  <p className="truncate text-sm text-gray-500" aria-live="polite">
+                    {selectedGroupUsernames.map((username) => `@${username}`).join(", ")}
+                  </p>
+                )}
+                {groupStartError && <p role="alert" className="text-sm text-red-600">Could not create the group. Try again.</p>}
+                <button type="submit" form="new-chat" disabled={!selectedGroupUsernames.length || startingConversation} className={`${btnPrimary} w-full`}>
+                  {startingConversation ? "Creating…" : groupStartError ? "Try again" : "Create a Group"}
+                </button>
+              </div>
+            )}
+            onClose={() => {
+              setMessageView("chats");
+              setFriendPickerOpen(false);
+              setChatStartError(null);
+              setSelectedGroupUsernames([]);
+              setGroupName("");
+              setFriendSearch("");
+            }}>
+          <form id="new-chat"
             onSubmit={(event) => {
               event.preventDefault();
               if (groupMode) void startGroup();
@@ -1563,11 +1586,6 @@ export default function DMsPage() {
             className="mb-3 flex flex-col gap-3"
             aria-busy={startingConversation}
           >
-            <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
-              <button type="button" aria-pressed={!groupMode} onClick={() => { setMessageView("chats"); setSelectedGroupUsernames([]); setFriendPickerOpen(true); }} className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${!groupMode ? "bg-emerald-50 text-emerald-800" : "text-gray-500"}`}>Direct message</button>
-              <button type="button" aria-pressed={groupMode} onClick={() => { setMessageView("create_group"); setFriendPickerOpen(true); }} className={`min-h-11 flex-1 rounded-lg px-3 text-sm font-semibold ${groupMode ? "bg-emerald-50 text-emerald-800" : "text-gray-500"}`}>New group</button>
-              <button type="button" aria-label="Close new chat" className="list-icon-action" onClick={() => { setMessageView("chats"); setFriendPickerOpen(false); setChatStartError(null); setSelectedGroupUsernames([]); }}>×</button>
-            </div>
             {groupMode && (
               <input
                 value={groupName}
@@ -1576,8 +1594,21 @@ export default function DMsPage() {
                 className={input}
               />
             )}
-            <div ref={friendPickerRef} className="relative">
-              <input
+            <div className="chat-picker" onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || startingConversation) return;
+              if (groupMode && event.key === "Enter" && event.target === friendSearchInputRef.current) {
+                event.preventDefault();
+                if (friendSearch.trim() && matchingFriends[0]) chooseFriend(matchingFriends[0]);
+                return;
+              }
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+              const index = options.indexOf(event.target as HTMLButtonElement);
+              event.preventDefault();
+              if (event.key === "ArrowUp" && index === 0) friendSearchInputRef.current?.focus();
+              else options[event.key === "ArrowDown" ? index + 1 : index < 0 ? options.length - 1 : index - 1]?.focus();
+            }}>
+              <SearchField
                 ref={friendSearchInputRef}
                 value={friendSearch}
                 onFocus={() => setFriendPickerOpen(true)}
@@ -1586,8 +1617,9 @@ export default function DMsPage() {
                   setChatStartError(null);
                   setFriendPickerOpen(true);
                 }}
-                placeholder={groupMode ? "Search friends to add" : "Search friends by name or @username"}
-                className={`${input} w-full rounded-full px-4`}
+                placeholder={groupMode ? "Search friends to add" : "Name or @username"}
+                autoComplete="off"
+                aria-label="Search friends"
                 role="combobox"
                 aria-expanded={friendPickerOpen && !chatStartError && !startingConversation}
                 aria-controls="message-friend-results"
@@ -1598,7 +1630,8 @@ export default function DMsPage() {
                   id="message-friend-results"
                   role="listbox"
                   aria-label={normalizedFriendSearch ? "Matching followed accounts" : "Followed accounts"}
-                  className="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg"
+                  aria-multiselectable={groupMode || undefined}
+                  className="mt-2"
                 >
                   {friendsLoading ? (
                     <div aria-hidden="true" className="space-y-3 px-3 py-3">
@@ -1614,7 +1647,9 @@ export default function DMsPage() {
                     </div>
                   ) : matchingFriends.length === 0 ? (
                     <p className="px-3 py-3 text-sm text-gray-500">
-                      {followedUsers.length ? "No followed accounts match that name." : "Follow someone first to message them."}
+                      {followedUsers.length ? "No followed accounts match that name." : (
+                        <>Follow someone first to message them. <Link className="empty-action" to="/people">Find friends</Link></>
+                      )}
                     </p>
                   ) : matchingFriends.map((friend) => {
                     const selected = selectedGroupUsernames.includes(friend.username);
@@ -1626,16 +1661,16 @@ export default function DMsPage() {
                         aria-selected={selected}
                         onClick={() => chooseFriend(friend)}
                         disabled={startingConversation}
-                        className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-gray-50 focus:bg-gray-50 focus:outline-none disabled:opacity-60"
+                        className="recipient-row flex w-full items-center gap-3 text-left disabled:opacity-60"
                       >
-                        <Avatar avatarKey={friend.avatarKey} username={friend.username} size={36} />
+                        <Avatar avatarKey={friend.avatarKey} username={friend.username} size={44} />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-gray-900">
                             {friend.displayName || `@${friend.username}`}
                           </span>
                           {friend.displayName && <span className="block truncate text-xs text-gray-500">@{friend.username}</span>}
                         </span>
-                        {groupMode && <span className={`flex h-5 w-5 items-center justify-center rounded-full border text-xs ${selected ? "border-black bg-black text-white" : "border-gray-300 text-transparent"}`}>✓</span>}
+                        {groupMode && <span aria-hidden="true" className="recipient-check">{selected && "✓"}</span>}
                       </button>
                     );
                   })}
@@ -1649,49 +1684,20 @@ export default function DMsPage() {
                 <button type="button" className={btnSecondary} onClick={() => void startConversation(chatStartError)}>Try again</button>
               </div>
             )}
-            {groupMode && selectedGroupUsernames.length > 0 && (
-              <p className="text-xs text-gray-500">
-                Selected: {selectedGroupUsernames.map((username) => `@${username}`).join(", ")}
-              </p>
-            )}
-            {groupMode && (
-              <button disabled={!selectedGroupUsernames.length} className={btnSecondary}>
-                Create a Group
-              </button>
-            )}
-            {!groupMode && friendSearch.trim() && matchingFriends.length > 0 && (
-              <button type="submit" disabled={startingConversation} className={`${btnSecondary} self-start`}>
-                {startingConversation ? "Opening..." : `Message @${matchingFriends[0].username}`}
-              </button>
-            )}
-          </form>}
-          {messageView === "chats" && (
-            <div className="mb-3 space-y-2">
+          </form>
+          </Sheet>
+          {messageView !== "live_rooms" && (
+            <div className="inbox-tools">
               <div className="flex items-center gap-2">
-                <label htmlFor="chat-search" className="sr-only">Search chats</label>
-                <input
-                  id="chat-search"
-                  value={chatSearch}
-                  onChange={(e) => setChatSearch(e.target.value)}
-                  placeholder="Search"
-                  type="search"
-                  className="app-search chat-search min-w-0 flex-1"
-                />
-                <button
-                  type="button"
-                  aria-label="New chat"
-                  title="New chat"
-                  onClick={() => {
-                    setChatStartError(null);
-                    setFriendPickerOpen(true);
-                    friendSearchInputRef.current?.focus();
-                  }}
-                  className="chat-new-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-2xl font-medium"
-                >
-                  <span aria-hidden="true">+</span>
+                <SearchField value={chatSearch} onChange={(event) => setChatSearch(event.target.value)} aria-label="Search chats" placeholder="Search chats" />
+                <button type="button" aria-label="New chat" title="New chat" aria-haspopup="dialog"
+                  onClick={showNewChat} className="chat-new-action pressable grid h-11 w-11 shrink-0 place-items-center rounded-full">
+                  <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h9a4 4 0 0 0 4-4v-4M18 2l4 4-10 10-5 1 1-5Z" />
+                  </svg>
                 </button>
               </div>
-              <div className="list-filters pb-1">
+              <div className="list-filters" role="group" aria-label="Filter chats">
                 <button
                   type="button"
                   onClick={() => setChatFilter("all")}
@@ -1720,7 +1726,7 @@ export default function DMsPage() {
               </div>
             </div>
           )}
-          {messageView === "chats" && <section aria-label="Chat list" className="chat-list lg:max-h-[calc(100dvh-19rem)] lg:overflow-y-auto lg:overscroll-contain">
+          {messageView !== "live_rooms" && <section aria-label="Chat list" className="chat-list">
             {conversationsLoading && <ChatListSkeleton />}
             {conversationsFailed && <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600"><span>Could not load chats.</span><button type="button" onClick={() => void retryConversations()} className="min-h-11 shrink-0 px-2 font-semibold">Retry</button></div>}
             {visibleConversations.map((c, rowIndex) => (
@@ -1736,15 +1742,16 @@ export default function DMsPage() {
                   className="flex min-w-0 flex-1 items-center gap-3 text-left"
                 >
                   {c.isGroup ? (
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-700">
+                    <span className="inbox-avatar group-avatar">
+                      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="9" cy="8" r="4" /><path d="M2 20a7 6 0 0 1 14 0m0-16q6 4 0 8m2 3q4 1 4 5" /></svg>
                       {c.members.length}
                     </span>
                   ) : (
-                    <span className={`relative z-[1] flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white ${c.otherMember && onlineUserIds.has(c.otherMember.id) ? "ring-2 ring-emerald-500 ring-offset-1" : ""}`}>
+                    <span className="inbox-avatar" data-online={!!c.otherMember && onlineUserIds.has(c.otherMember.id)}>
                       <Avatar
                         avatarKey={c.otherMember?.avatarKey ?? null}
                         username={c.otherMember?.username ?? "?"}
-                        size={c.otherMember && onlineUserIds.has(c.otherMember.id) ? 40 : 44}
+                        size={52}
                       />
                     </span>
                   )}
@@ -1765,15 +1772,15 @@ export default function DMsPage() {
                           <svg viewBox="0 0 24 24" fill="none" className="h-2.5 w-2.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
                         </span>
                       )}
-                      <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${c.unreadCount > 0 ? "font-medium text-gray-800" : "text-gray-500"}`}>
+                      <span className={`min-w-0 flex-1 truncate text-sm leading-5 ${c.unreadCount > 0 ? "font-medium text-gray-800" : "text-gray-500"}`}>
                         {chatPreview(c.lastMessage)}
                       </span>
                       </>)}
                     </span>
                   </span>
-                  <span className="flex w-14 shrink-0 flex-col items-end gap-1.5 self-center">
+                  <span className="flex shrink-0 flex-col items-end gap-1.5 self-center">
                     {c.lastMessage && (
-                      <time dateTime={c.lastMessage.createdAt} className={`text-[11px] ${c.unreadCount > 0 ? "font-semibold chat-unread-text" : "text-gray-400"}`}>{formatActivityTime(c.lastMessage.createdAt)}</time>
+                      <time dateTime={c.lastMessage.createdAt} className={`text-xs tabular-nums ${c.unreadCount > 0 ? "font-semibold chat-unread-text" : "text-gray-400"}`}>{formatActivityTime(c.lastMessage.createdAt)}</time>
                     )}
                     {c.unreadCount > 0 ? (
                         <span
@@ -1805,11 +1812,15 @@ export default function DMsPage() {
               </div>
             ))}
             {visibleConversations.length === 0 && !conversationsLoading && !conversationsFailed && (
-              <p className="px-4 py-6 text-center text-sm text-gray-500">{chatSearch ? "No chats found." : chatFilter === "all" ? "No conversations yet." : "No chats in this filter."}</p>
+              <EmptyState icon={chatSearch ? "search" : "messages"} action={!chatSearch && chatFilter === "all" && (
+                <button type="button" className="empty-action pressable" onClick={showNewChat}>Start a conversation</button>
+              )}>
+                {chatSearch ? "No chats found." : chatFilter === "all" ? "No conversations yet." : "No chats in this filter."}
+              </EmptyState>
             )}
           </section>}
           {messageView === "chats" && (
-            <p className="mt-4 flex items-center justify-center gap-1.5 px-4 text-center text-[11px] leading-5 text-gray-500">
+            <p className="mt-3 flex min-h-11 items-center justify-center gap-1.5 px-2 text-center text-xs leading-5 text-gray-500">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-3 w-3 shrink-0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
               {deviceKeyReady ? "Your messages are end-to-end encrypted on this device." : "Preparing encrypted messaging for this device."}
             </p>
@@ -1855,10 +1866,10 @@ export default function DMsPage() {
                       <span className="block truncate text-[15px] font-semibold leading-5 text-gray-900">
                         {activeConversation.otherMember.displayName || `@${activeConversation.otherMember.username}`}
                       </span>
-                      <span className={`block truncate text-[11px] leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
+                      <span className={`block text-xs leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
                         {typingLabel ? <>{typingLabel}<TypingDots /></> : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError
                           ? `End-to-end encrypted${onlineUserIds.has(activeConversation.otherMember.id) ? " · Online now" : ""}`
-                          : "Not ready for encryption yet"}
+                          : "Encryption pending"}
                       </span>
                     </span>
                   </Link>
@@ -1869,10 +1880,10 @@ export default function DMsPage() {
                       ? activeConversation.name ?? activeConversation.members.map((member) => `@${member.username}`).join(", ")
                       : `@${activeConversation?.otherMember?.username ?? "Conversation"}`}
                   </h2>
-                  <p className={`truncate text-[11px] leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
+                  <p className={`text-xs leading-4 ${typingLabel ? "font-medium text-green-600" : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError ? "text-green-700" : "text-amber-700"}`}>
                     {typingLabel ? <>{typingLabel}<TypingDots /></> : deviceKeyReady && allMembersHaveKeys && !encryptionKeysError
                       ? (activeConversation?.isGroup ? `${activeConversation.members.length} members · end-to-end encrypted` : "End-to-end encrypted")
-                      : "Not ready for encryption yet"}
+                      : "Encryption pending"}
                   </p>
                 </div>
                 <button

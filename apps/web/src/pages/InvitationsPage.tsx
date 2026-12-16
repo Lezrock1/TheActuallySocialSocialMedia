@@ -2,7 +2,6 @@ import { useState } from "react";
 import { getTimeZone } from "../lib/theme.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import { InlineSkeletonText } from "../components/LoadingSkeleton.js";
 import { card, input, btnPrimary } from "../lib/ui.js";
@@ -64,7 +63,6 @@ export default function InvitationsPage() {
   return (
     <div className="app-content app-page">
       <PageHeader title="Invite friends" />
-      <NavBar />
 
       <section className={`${card} flex flex-col gap-3`}>
         <p className="text-sm text-gray-600">

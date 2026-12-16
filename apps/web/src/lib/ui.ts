@@ -4,11 +4,11 @@ export const activityList = "activity-list overflow-hidden";
 export const activityRow =
   "flex w-full min-w-0 items-center gap-3 border-b border-gray-100 px-4 py-3 text-left transition-[background-color,transform] duration-200 last:border-b-0 hover:bg-gray-50 active:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#007AFF]";
 export const input =
-  "app-field px-3 py-2.5 text-sm disabled:opacity-60";
+  "app-field px-3.5 py-2.5 text-base disabled:opacity-60";
 export const btnPrimary =
-  "accent-button pressable min-h-11 rounded-[0.625rem] px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50";
+  "accent-button pressable min-h-11 rounded-[0.875rem] px-4 py-2 text-[0.9375rem] font-semibold disabled:cursor-not-allowed disabled:opacity-50";
 export const btnSecondary =
-  "secondary-button pressable rounded-[0.625rem] px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
+  "secondary-button pressable min-h-11 rounded-[0.875rem] px-3 py-1.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50";
 export const btnDanger = "text-xs font-medium text-red-600 hover:underline";
 export const pill = "rounded-full px-2.5 py-0.5 text-[11px] font-medium";
 

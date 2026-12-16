@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { testDatabaseUrl, WEB } from "../testEnvironment.mjs";
 import { readFile } from "node:fs/promises";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API, email, PASSWORD } from "../seed.mjs";
 
-const database = new PrismaClient({ datasourceUrl: "postgresql://app:app@localhost:5432/e2e" });
+const database = new PrismaClient({ datasourceUrl: testDatabaseUrl() });
 test.afterAll(async () => database.$disconnect());
 test.beforeEach(async ({ context }, info) => {
   await context.setExtraHTTPHeaders({ "x-forwarded-for": `192.0.2.${info.testId.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) % 240 + 1}` });
@@ -45,7 +46,7 @@ async function prepare(context, username) {
 }
 
 async function friend(browser, username = "mia") {
-  return browser.newContext({ baseURL: "http://localhost:5173", storageState: `.auth/${username}.json`, permissions: ["camera", "microphone"], extraHTTPHeaders: { "x-forwarded-for": "198.51.100.20" } });
+  return browser.newContext({ baseURL: WEB, storageState: `.auth/${username}.json`, permissions: ["camera", "microphone"], extraHTTPHeaders: { "x-forwarded-for": "198.51.100.20" } });
 }
 
 async function uploadImage(context) {
@@ -124,7 +125,7 @@ test("Chat sends encrypted photos and selfie replies to a message", async ({ bro
 test("Chat forwards an encrypted photo to a selected conversation", async ({ browser, context }) => {
   const mia = await friend(browser, "mia");
   const noah = await browser.newContext({
-    baseURL: "http://localhost:5173",
+    baseURL: WEB,
     permissions: ["camera", "microphone"],
     extraHTTPHeaders: { "x-forwarded-for": "198.51.100.91" },
   });
@@ -174,7 +175,7 @@ test("Chat forwards an encrypted photo to a selected conversation", async ({ bro
 test("Meetups invite contacts, share attendee names, and export a calendar file", async ({ browser, context }) => {
   const mia = await friend(browser, "mia");
   const noah = await browser.newContext({
-    baseURL: "http://localhost:5173",
+    baseURL: WEB,
     permissions: ["camera", "microphone"],
     extraHTTPHeaders: { "x-forwarded-for": "198.51.100.92" },
   });
@@ -711,7 +712,7 @@ test("Moments wait for the shared drop, then unlock friends after posting", asyn
 test("Music suggestion selection and corrections keep all service links accurate", async ({ context }, info) => {
   await context.request.post(`${API}/users/me/update-notice/acknowledge`);
   const page = await context.newPage();
-  const corsHeaders = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const corsHeaders = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
   await page.route(/\/music\/search\?/, (route) => route.fulfill({ headers: corsHeaders, json: { tracks: [
     { id: "1", title: "One More Time", artist: "Daft Punk", appleUrl: "https://music.apple.com/us/album/one-more-time/1" },
   ] } }));

@@ -7,13 +7,12 @@ import type { NewsEdition, NewsEditionPage, NewsScheduleInput, NewsSource } from
 import { useAuth } from "../auth/AuthContext.js";
 import FeedViews, { useFeedSwipe } from "../components/FeedViews.js";
 import { CardListSkeleton } from "../components/LoadingSkeleton.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
-import { ErrorState } from "../components/StateMessage.js";
+import { EmptyState, ErrorState } from "../components/StateMessage.js";
 import { apiFetch } from "../lib/api.js";
 import { getTimeZone } from "../lib/theme.js";
-import { btnPrimary, btnSecondary, card, input } from "../lib/ui.js";
+import { btnPrimary, btnSecondary, input } from "../lib/ui.js";
 
 function formatTime(minute: number): string {
   return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
@@ -118,7 +117,7 @@ function NewsSourceForm({ source, userId, initiallyOpen = false }: { source: New
         {save.isError && <p role="alert" className="text-sm text-red-600">Could not save your schedule. Try again.</p>}
         {save.isSuccess && !draft && <p role="status" className="text-sm text-gray-600">Schedule saved.</p>}
         {!draft && source.nextAt && (
-          <p className="text-xs text-gray-500">Next edition due {new Intl.DateTimeFormat(undefined, {
+          <p className="text-xs text-gray-500">Next edition due {new Intl.DateTimeFormat("en-US", {
             dateStyle: "medium", timeStyle: "short", timeZone: source.timeZone,
           }).format(new Date(source.nextAt))}</p>
         )}
@@ -128,7 +127,10 @@ function NewsSourceForm({ source, userId, initiallyOpen = false }: { source: New
 }
 
 function EditionCard({ edition }: { edition: NewsEdition }) {
-  const when = new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "short", timeZone: getTimeZone() });
+  const instant = new Date(edition.scheduledAt);
+  const timeZone = getTimeZone();
+  const day = new Intl.DateTimeFormat("en-US", { timeZone, month: "long", day: "numeric", year: "numeric" }).format(instant);
+  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(instant);
   const firstBySource = new Map<string, NewsEdition["items"][number]>();
   for (const item of edition.items) {
     if (!firstBySource.has(item.source)) firstBySource.set(item.source, item);
@@ -139,12 +141,17 @@ function EditionCard({ edition }: { edition: NewsEdition }) {
   const moreItems = edition.items.filter(({ id }) => !previewIds.has(id));
   function renderItem(item: NewsEdition["items"][number]) {
     return (
-      <li key={item.id} className="py-3 last:pb-0">
-        <p className="text-sm font-semibold text-gray-900">{item.source}</p>
-        {item.excerpt && <p className="mt-1 break-words text-sm leading-6 text-gray-700">{item.excerpt}</p>}
-        <a href={item.url} target="_blank" rel="noopener noreferrer"
-          className="mt-1 inline-flex min-h-10 items-center text-sm font-medium underline underline-offset-2">
-          Open original<span className="sr-only"> from {item.source}</span> <span aria-hidden="true" className="ml-1">↗</span>
+      <li key={item.id}>
+        <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open original from ${item.source}`}
+          className="news-story">
+          <span className="news-source">
+            <span>{item.source}</span>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6 18 18 6M6 6h12v12" />
+            </svg>
+          </span>
+          {item.excerpt && <span className="news-excerpt">{item.excerpt}</span>}
         </a>
       </li>
     );
@@ -152,7 +159,9 @@ function EditionCard({ edition }: { edition: NewsEdition }) {
   return (
     <section className="news-edition">
       <h2 className="news-edition-date">
-        <time dateTime={edition.scheduledAt}>{when.format(new Date(edition.scheduledAt))}</time>
+        <time dateTime={edition.scheduledAt}>
+          <span>{day}</span><span className="news-edition-time">{time}</span>
+        </time>
       </h2>
       <ul className="news-edition-items">{firstItems.map(renderItem)}</ul>
       {moreItems.length > 0 && (
@@ -168,9 +177,11 @@ function EditionCard({ edition }: { edition: NewsEdition }) {
 export default function NewsPage() {
   const userId = useAuth().user!.id;
   const feedSwipe = useFeedSwipe();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const [showSchedule, setShowSchedule] = useState(false);
   const editionId = params.get("edition");
   const scheduleId = params.get("schedule");
+  const scheduleOpen = showSchedule || !!scheduleId;
   const sources = useQuery({
     queryKey: ["news", userId, "sources"],
     queryFn: () => apiFetch<{ sources: NewsSource[] }>("/news/sources"),
@@ -201,8 +212,19 @@ export default function NewsPage() {
         if (editionId) await selected.refetch();
         else await Promise.all([sources.refetch(), editions.refetch()]);
       }} />
-      <PageHeader title="News" leading={<FeedViews />} />
-      <NavBar />
+      <PageHeader title="News" leading={<FeedViews />} tools={!editionId && (
+        <button type="button" className="news-schedule-button pressable" aria-expanded={scheduleOpen}
+          aria-controls="delivery-schedule" aria-label="Delivery schedule"
+          onClick={() => {
+            if (scheduleId) setParams({}, { replace: true });
+            setShowSchedule(!scheduleOpen);
+          }}>
+          <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+            <circle cx="12" cy="12" r="9.5" /><path d="M12 6.5V12l3.5 2" />
+          </svg>
+          Schedule
+        </button>
+      )} />
       {editionId ? (
         <div className="space-y-3">
           <Link to="/news" className={`${btnSecondary} pressable inline-flex min-h-11 items-center`}>All editions</Link>
@@ -211,15 +233,8 @@ export default function NewsPage() {
           {selected.data && <EditionCard edition={selected.data.edition} />}
         </div>
       ) : (
-        <div className="space-y-4">
-          <details className="news-schedule" open={!!scheduleId || list.length === 0}>
-            <summary className="pressable">
-              <span>Delivery schedule</span>
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="news-schedule-chevron h-4 w-4 text-gray-500"
-                stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m9 6 6 6-6 6" />
-              </svg>
-            </summary>
+        <div className="news-content">
+          <section id="delivery-schedule" aria-label="Delivery schedule" className="news-schedule" hidden={!scheduleOpen}>
             {sources.isLoading && <p role="status" className="mt-2 text-sm text-gray-500">Loading sources…</p>}
             {sources.isError && <ErrorState onRetry={() => void sources.refetch()}>Could not load your sources.</ErrorState>}
             {sources.data && (
@@ -236,11 +251,22 @@ export default function NewsPage() {
                 </div>
               </>
             )}
-          </details>
+          </section>
           {editions.isLoading && <CardListSkeleton rows={1} />}
           {editions.isError && <ErrorState onRetry={() => void editions.refetch()}>Could not load News editions.</ErrorState>}
-          {editions.isSuccess && !list.length && anyScheduled && (
-            <p className={`${card} text-sm text-gray-600`}>Your first edition will appear here when a scheduled source has new posts.</p>
+          {!scheduleOpen && editions.isSuccess && !list.length && sources.isSuccess && (
+            <EmptyState icon="posts"
+              hint={anyScheduled ? "New posts will appear here at your next scheduled time." : "Choose the accounts you follow and when you want to read their latest posts."}
+              action={sources.data.sources.length > 0
+                ? <button type="button" className="empty-action pressable" onClick={() => setShowSchedule(true)}>
+                  {anyScheduled ? "View schedule" : "Choose delivery times"}
+                </button>
+                : <Link className="empty-action pressable" to="/people?source=bluesky">Find Bluesky accounts</Link>}>
+              {anyScheduled ? "Your first edition is on its way" : "News on your schedule"}
+            </EmptyState>
+          )}
+          {!scheduleOpen && editions.isSuccess && !list.length && sources.isError && (
+            <ErrorState onRetry={() => void sources.refetch()}>Could not load your sources.</ErrorState>
           )}
           {list.map((edition) => <EditionCard key={edition.id} edition={edition} />)}
           {editions.hasNextPage && (

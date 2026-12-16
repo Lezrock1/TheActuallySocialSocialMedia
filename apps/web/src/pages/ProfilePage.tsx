@@ -6,7 +6,6 @@ import type { FeedItem, PublicUser, UserProfile } from "@app/shared";
 import { apiFetch, ApiError } from "../lib/api.js";
 import { mediaUrl, uploadMedia } from "../lib/upload.js";
 import { useAuth } from "../auth/AuthContext.js";
-import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import PostCard from "../components/PostCard.js";
@@ -14,6 +13,8 @@ import ExternalPostCard from "../components/ExternalPostCard.js";
 import FilterChips from "../components/FilterChips.js";
 import type { FilterChip } from "../components/FilterChips.js";
 import Avatar from "../components/Avatar.js";
+import CameraIcon from "../components/CameraIcon.js";
+import PostComposer from "../components/PostComposer.js";
 import InvitationBadge from "../components/InvitationBadge.js";
 import ReportButton from "../components/ReportButton.js";
 import AppDialog from "../components/AppDialog.js";
@@ -24,7 +25,7 @@ import { useCircles } from "../lib/circles.js";
 import type { PublicEncryptionKey } from "../lib/encryption.js";
 import { CardListSkeleton, PersonRowsSkeleton, ProfileSkeleton } from "../components/LoadingSkeleton.js";
 import { EmptyState, ErrorState } from "../components/StateMessage.js";
-import { card, input, btnPrimary, btnSecondary } from "../lib/ui.js";
+import { input, btnPrimary, btnSecondary } from "../lib/ui.js";
 import MusicControls, { MusicIcon } from "../components/music/MusicControls.js";
 
 async function fetchProfile(username: string): Promise<UserProfile> {
@@ -36,10 +37,10 @@ type ProfileFilter = "all" | "intouch" | "bluesky" | "mastodon" | "youtube";
 
 const PROFILE_FILTERS: FilterChip<ProfileFilter>[] = [
   { value: "all", label: "All" },
-  { value: "intouch", label: "InTouch posts" },
-  { value: "bluesky", label: "Bluesky reposts" },
-  { value: "mastodon", label: "Mastodon reposts" },
-  { value: "youtube", label: "YouTube reposts" },
+  { value: "intouch", label: "InTouch posts", shortLabel: "Posts" },
+  { value: "bluesky", label: "Bluesky reposts", shortLabel: "Bluesky" },
+  { value: "mastodon", label: "Mastodon reposts", shortLabel: "Mastodon" },
+  { value: "youtube", label: "YouTube reposts", shortLabel: "YouTube" },
 ];
 
 async function fetchUserTimeline(
@@ -57,10 +58,13 @@ const profileButton = `${btnSecondary} ${profileButtonLayout}`;
 
 export default function ProfilePage() {
   const { username = "" } = useParams();
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, updateUser } = useAuth();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [editing, setEditing] = useState(false);
+  const [picture, setPicture] = useState<{ file: File; preview: string } | null>(null);
+  const [timelineError, setTimelineError] = useState(false);
+  useEffect(() => () => { if (picture) URL.revokeObjectURL(picture.preview); }, [picture]);
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [saving, setSaving] = useState(false);
@@ -134,6 +138,8 @@ export default function ProfilePage() {
     setNextCursor(null);
     setPostsLoaded(false);
     setFilter("all");
+    setEditing(false);
+    setPicture(null);
   }, [username]);
 
   const profileReady = !!profileQuery.data;
@@ -142,13 +148,14 @@ export default function ProfilePage() {
     if (!profileReady) return;
     let cancelled = false;
     setPostsLoaded(false);
+    setTimelineError(false);
     fetchUserTimeline(username, filter, null)
       .then((res) => {
         if (cancelled) return;
         setItems(res.items);
         setNextCursor(res.nextCursor);
       })
-      .catch(() => undefined)
+      .catch(() => { if (!cancelled) setTimelineError(true); })
       .finally(() => { if (!cancelled) setPostsLoaded(true); });
     return () => { cancelled = true; };
   }, [profileReady, followedByMe, username, filter, reloadKey]);
@@ -164,36 +171,31 @@ export default function ProfilePage() {
     if (!profileQuery.data) return;
     setDisplayName(profileQuery.data.displayName ?? "");
     setBio(profileQuery.data.bio ?? "");
+    setError(null);
+    setPicture(null);
     setEditing(true);
   }
 
   async function saveProfile() {
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
-      await apiFetch("/users/me", {
+      const avatarKey = picture ? await uploadMedia(picture.file) : undefined;
+      const { user } = await apiFetch<{ user: PublicUser }>("/users/me", {
         method: "PATCH",
-        body: JSON.stringify({ displayName, bio }),
+        body: JSON.stringify({ displayName, bio, avatarKey }),
       });
+      updateUser(user);
       setEditing(false);
-      await queryClient.invalidateQueries({ queryKey: ["profile", username] });
+      setPicture(null);
+      void queryClient.invalidateQueries({ queryKey: ["profile", username] });
+      void queryClient.invalidateQueries({ queryKey: ["feed"] });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not save changes");
+      setError(err instanceof ApiError ? err.message : "Could not save your profile. Try again.");
     } finally {
       setSaving(false);
     }
-  }
-
-  async function onAvatarSelected(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    const avatarKey = await uploadMedia(file);
-    await apiFetch("/users/me", {
-      method: "PATCH",
-      body: JSON.stringify({ avatarKey }),
-    });
-    await queryClient.invalidateQueries({ queryKey: ["profile", username] });
   }
 
   async function toggleFollow() {
@@ -273,51 +275,42 @@ export default function ProfilePage() {
     <main className="app-content app-page">
       <PullToRefresh onRefresh={async () => { setReloadKey((key) => key + 1); await profileQuery.refetch(); }} />
       <PageHeader title="Profile" />
-      <NavBar />
       {profileQuery.isLoading && <ProfileSkeleton />}
       {profileQuery.isError && <ErrorState onRetry={() => void profileQuery.refetch()}>Could not load this profile.</ErrorState>}
       {profile && (
         <>
           <div className="profile-intro content-enter">
-            <div className="flex items-center gap-4">
-              <div className="shrink-0">
-                {profile.isMe && editing ? (
-                  <button
-                    type="button"
-                    aria-label="Change profile picture"
-                    title="Change profile picture"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="group relative block rounded-full focus:outline-none focus:ring-2 focus:ring-black focus:ring-offset-2"
-                  >
-                    <Avatar avatarKey={profile.avatarKey} username={profile.username} size={80} />
-                    <span className="absolute bottom-0 right-0 flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-black text-sm text-white shadow">
-                      📷
-                    </span>
-                  </button>
-                ) : (
-                  <Avatar avatarKey={profile.avatarKey} username={profile.username} size={80} />
-                )}
-                {profile.isMe && (
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => void onAvatarSelected(e)}
-                  />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                {profile.displayName && <p className="profile-display-name min-w-0 [overflow-wrap:anywhere]">{profile.displayName}</p>}
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <h2 className={`min-w-0 leading-tight [overflow-wrap:anywhere] ${profile.displayName ? "text-sm font-medium text-gray-600" : "profile-display-name"}`}>@{profile.username}</h2>
-                  {profile.joinedByInvitation && <InvitationBadge />}
+            <div className="profile-identity">
+              <Avatar avatarKey={profile.avatarKey} username={profile.username} size={86} />
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-1">
+                  {profile.displayName && <p className="profile-display-name min-w-0">{profile.displayName}</p>}
+                  {profile.displayName && profile.joinedByInvitation && <InvitationBadge />}
                 </div>
-                {profile.bio && <p className="profile-bio mt-1.5 break-words text-sm leading-5">{profile.bio}</p>}
+                <div className="flex min-w-0 items-center gap-1">
+                  <h2 className={profile.displayName ? "profile-handle" : "profile-display-name"}>@{profile.username}</h2>
+                  {!profile.displayName && profile.joinedByInvitation && <InvitationBadge />}
+                </div>
+                <div className="profile-stats grid grid-cols-3">
+                  <div className="flex flex-col justify-center">
+                    <span className="block text-lg font-semibold leading-6 tabular-nums text-gray-900">{profile.postCount}</span>
+                    <span className="block text-xs text-gray-500">Posts</span>
+                  </div>
+                  {(["followers", "following"] as const).map((kind) => {
+                    const count = kind === "followers" ? profile.followerCount : profile.followingCount;
+                    return (
+                      <button key={kind} type="button" onClick={() => setConnectionList(kind)} className="pressable min-h-11 rounded-lg text-left">
+                        <span className="block text-lg font-semibold leading-6 tabular-nums text-gray-900">{count}</span>
+                        <span className="block text-xs text-gray-500">{kind === "followers" ? "Followers" : "Following"}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
+            {profile.bio && <p className="profile-bio">{profile.bio}</p>}
 
-            <div className="mt-4 grid grid-cols-2 gap-2">
+            <div className="profile-actions mt-4 grid grid-cols-2 gap-2">
               {profile.isMe ? (
                 <>
                   <button type="button" onClick={startEditing} className={profileButton}>
@@ -361,22 +354,6 @@ export default function ProfilePage() {
               )}
             </div>
 
-            <div className="profile-stats mt-4 grid grid-cols-3 py-2 text-center">
-              <div className="px-2">
-                <span className="block text-lg font-semibold leading-6 tabular-nums text-gray-900">{profile.postCount}</span>
-                <span className="block text-xs text-gray-500">Posts</span>
-              </div>
-              {(["followers", "following"] as const).map((kind) => {
-                const count = kind === "followers" ? profile.followerCount : profile.followingCount;
-                return (
-                  <button key={kind} type="button" onClick={() => setConnectionList(kind)} className="pressable min-h-11 rounded-lg px-2">
-                    <span className="block text-lg font-semibold leading-6 tabular-nums text-gray-900">{count}</span>
-                    <span className="block text-xs text-gray-500">{kind === "followers" ? "Followers" : "Following"}</span>
-                  </button>
-                );
-              })}
-            </div>
-
             {!profile.isMe && (
               <div className="mt-1 flex justify-end gap-4 text-xs text-gray-500">
                 <button type="button" onClick={() => setBlockDialogOpen(true)} className="min-h-11 hover:underline">
@@ -387,7 +364,7 @@ export default function ProfilePage() {
             )}
           </div>
 
-          <details className="music-disclosure group mb-4">
+          <details className="music-disclosure group mb-2">
             <summary>
               <span className="music-disclosure-icon"><MusicIcon /></span>
               <span className="flex-1 text-[15px] font-semibold">Music</span>
@@ -400,54 +377,62 @@ export default function ProfilePage() {
 
           {profileActionError && <p role="alert" className="mb-3 text-sm text-red-600">{profileActionError}</p>}
 
-          {editing && (
-            <div className={`${card} mb-6 flex flex-col gap-2`}>
-              <input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Display name"
-                className={input}
-              />
-              <textarea
-                value={bio}
-                onChange={(e) => setBio(e.target.value)}
-                placeholder="Bio"
-                className={input}
-                rows={3}
-              />
-              {error && <p className="text-xs text-red-600">{error}</p>}
-              <div className="flex justify-end gap-2">
-                <button onClick={() => setEditing(false)} className={btnSecondary}>
-                  Cancel
+          {profile.isMe && (
+            <Sheet open={editing} title="Edit profile" onClose={() => {
+              if (!saving) { setEditing(false); setPicture(null); }
+            }}>
+              <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); void saveProfile(); }}>
+                <button type="button" className="profile-photo-edit pressable" disabled={saving}
+                  aria-label="Change profile picture" onClick={() => fileInputRef.current?.click()}>
+                  {picture ? <img src={picture.preview} alt="" className="h-24 w-24 rounded-full object-cover" />
+                    : <Avatar avatarKey={profile.avatarKey} username={profile.username} size={96} />}
+                  <span><CameraIcon /></span>
                 </button>
-                <button onClick={() => void saveProfile()} disabled={saving} className={btnPrimary}>
-                  Save
-                </button>
-              </div>
-            </div>
+                <input ref={fileInputRef} type="file" accept="image/*" className="hidden"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) setPicture({ file, preview: URL.createObjectURL(file) });
+                  }} />
+                <label className="auth-field">Display name
+                  <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Display name" className={input} />
+                </label>
+                <label className="auth-field">Bio
+                  <textarea value={bio} onChange={(event) => setBio(event.target.value)} placeholder="Bio" className={`${input} font-normal`} rows={3} />
+                </label>
+                {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+                <button type="submit" disabled={saving} className={btnPrimary}>{saving ? "Saving…" : "Save"}</button>
+              </form>
+            </Sheet>
           )}
 
-          <FilterChips
-            label="Show on this profile"
-            chips={PROFILE_FILTERS}
-            isActive={(value) => value === filter}
-            onSelect={setFilter}
-          />
+          <div className="profile-sources">
+            <FilterChips label="Show on this profile" chips={PROFILE_FILTERS}
+              isActive={(value) => value === filter} onSelect={setFilter} />
+          </div>
           <div className={`flex flex-col gap-3 transition-opacity duration-200 ${postsLoaded || items.length === 0 ? "opacity-100" : "opacity-50"}`}>
             {items.map((item) => item.type === "post" ? (
               <PostCard
                 key={item.id}
                 post={item.post}
                 currentUserId={currentUser?.id}
+                compact
                 onDeleted={onPostDeleted}
               />
             ) : item.type === "external" ? (
               <ExternalPostCard key={item.id} item={item.external} onRepostChanged={() => setReloadKey((key) => key + 1)} />
             ) : null)}
             {items.length === 0 && !postsLoaded && <CardListSkeleton rows={2} />}
-            {items.length === 0 && postsLoaded && (
-              <EmptyState>
-                {filter === "all" ? "Nothing here yet." : filter === "intouch" ? "No posts yet." : "No reposts yet."}
+            {timelineError && <ErrorState onRetry={() => setReloadKey((key) => key + 1)}>Could not load posts.</ErrorState>}
+            {!timelineError && items.length === 0 && postsLoaded && (
+              <EmptyState icon="posts" action={profile.isMe && (filter === "all" || filter === "intouch") && (
+                <PostComposer prompt="Write a post" onPublished={() => {
+                  setReloadKey((key) => key + 1);
+                  void profileQuery.refetch();
+                  void queryClient.invalidateQueries({ queryKey: ["feed", "first"] });
+                }} />
+              )}>
+                {filter === "all" || filter === "intouch" ? "No posts yet." : "No reposts yet."}
               </EmptyState>
             )}
           </div>

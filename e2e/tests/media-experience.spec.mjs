@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { API } from "../seed.mjs";
+import { WEB } from "../testEnvironment.mjs";
 
-const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
 const createdAt = new Date().toISOString();
 const person = (username) => ({ id: username, username, displayName: username, avatarKey: null, createdAt });
 const summary = { status: "open", serverNow: createdAt, startsAt: createdAt, windowEndsAt: new Date(Date.now() + 180_000).toISOString(), myPost: null, currentStreak: 0, bestStreak: 0 };

@@ -75,29 +75,29 @@ function FailurePanel({
   const copy = {
     denied: {
       title: "Camera access is off",
-      text: "Allow the camera for InTouch: on iPhone open Settings › Safari › Camera, on Android tap the lock icon in the address bar › Permissions. Then try again.",
+      text: "Allow camera access for InTouch in your browser’s site settings, then try again.",
     },
     unavailable: { title: "No camera found", text: "This device has no camera available right now. You can still pick a photo." },
     unsupported: { title: "Camera unavailable here", text: "Your browser blocks the camera on this page. Pick a photo instead." },
     error: { title: "The camera could not start", text: "Another app might be using it. Close it and try again." },
   }[failure];
   return (
-    <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 px-8 text-center">
+    <div className="camera-unavailable absolute inset-0 flex flex-col items-center gap-3 overflow-y-auto px-6 text-center">
       <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/10 text-white">
         <svg {...iconProps} className="h-8 w-8">
           <path d="M3 3l18 18M9.5 5h5L16 7h3a2 2 0 0 1 2 2v8M5 7H4a1 1 0 0 0-1 1v10a2 2 0 0 0 2 2h13" />
           <path d="M10 10a3.5 3.5 0 0 0 4 5" />
         </svg>
       </span>
-      <h3 className="text-lg font-semibold text-white">{copy.title}</h3>
+      <h3 className="text-[1.3125rem] font-semibold tracking-tight text-white">{copy.title}</h3>
       <p className="max-w-xs text-sm leading-6 text-white/70">{copy.text}</p>
-      <div className="flex flex-wrap justify-center gap-2">
+      <div className="mt-2 flex w-full max-w-[17rem] flex-col gap-2">
         {failure !== "unsupported" && (
-          <button type="button" onClick={onRetry} className="min-h-11 rounded-full bg-white px-5 text-sm font-semibold text-black active:scale-95">
+          <button type="button" onClick={onRetry} className="pressable min-h-12 rounded-2xl bg-white px-5 text-[0.9375rem] font-semibold text-black">
             Try again
           </button>
         )}
-        <button type="button" onClick={onPickFile} className="min-h-11 rounded-full border border-white/40 px-5 text-sm font-semibold text-white active:scale-95">
+        <button type="button" onClick={onPickFile} className="pressable min-h-12 rounded-2xl bg-white/10 px-5 text-[0.9375rem] font-semibold text-white">
           Choose a photo
         </button>
       </div>
@@ -664,7 +664,7 @@ export default function CameraCapture({
   return (
     <div className="absolute inset-0 flex flex-col bg-black">
       <div
-        className="relative min-h-0 flex-1 touch-none overflow-hidden [container-type:size]"
+        className={`relative min-h-0 flex-1 overflow-hidden [container-type:size] ${failure ? "" : "touch-none"}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -719,7 +719,7 @@ export default function CameraCapture({
           <IconButton label="Close camera" onClick={onClose} disabled={recording}>
             <svg {...iconProps}><path d="M6 6l12 12M18 6 6 18" /></svg>
           </IconButton>
-          <div className={`flex flex-col items-center gap-2 ${recording ? "invisible" : ""}`}>
+          <div className={`flex flex-col items-center gap-2 ${recording || failure ? "invisible" : ""}`}>
             <IconButton label="Dual camera" active={dual} disabled={!ready || countdown !== null} onClick={() => {
               setUseUltraWide(false);
               setSwapped(false);
@@ -769,7 +769,7 @@ export default function CameraCapture({
         )}
       </div>
 
-      <footer className="px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3">
+      {!failure && <footer className="px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3">
         <p className="mb-3 text-center text-[11px] font-medium tracking-wide text-white/60" aria-live="polite">
           {recording ? "Release to finish · Slide up to zoom" : isVideoRecordingSupported() ? "Tap for photo · Hold for video · Pinch to zoom" : "Tap for photo · Pinch to zoom"}
         </p>
@@ -833,7 +833,7 @@ export default function CameraCapture({
             </svg>
           </button>
         </div>
-      </footer>
+      </footer>}
       {!ready && !failure && <CameraPreparing />}
     </div>
   );

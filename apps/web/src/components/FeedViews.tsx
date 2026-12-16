@@ -1,9 +1,9 @@
 import { useRef } from "react";
-import type { TouchEvent } from "react";
+import type { ReactNode, TouchEvent } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { preloadRoute } from "../lib/prefetch.js";
 
-export default function FeedViews({ onLeaveFriends }: { onLeaveFriends?: () => void }) {
+export default function FeedViews({ onLeaveFriends, children }: { onLeaveFriends?: () => void; children?: ReactNode }) {
   return (
     <nav aria-label="Feed views" className="feed-view-switch">
       <NavLink to="/" end className="feed-view-link pressable" state={{ preserveFeedPosition: true, feedDirection: -1 }}
@@ -14,6 +14,7 @@ export default function FeedViews({ onLeaveFriends }: { onLeaveFriends?: () => v
         onFocus={() => preloadRoute("/news")} onPointerDown={() => preloadRoute("/news")} onClick={onLeaveFriends}>
         {({ isActive }) => isActive ? <h1 className="page-title">News</h1> : <span>News</span>}
       </NavLink>
+      {children}
     </nav>
   );
 }

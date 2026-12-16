@@ -1,6 +1,6 @@
 import { recordQualityRetry } from "../lib/quality.js";
 import { memo, useEffect, useRef, useState } from "react";
-import { getTimeZone } from "../lib/theme.js";
+import PostTime from "./PostTime.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { TRANSLATION_LANGUAGES } from "@app/shared";
@@ -123,41 +123,43 @@ function PostCard({
     }
   }
 
-  const publishedAt = (
-    <time dateTime={post.createdAt} className={compact ? "block text-xs text-gray-500" : "shrink-0 text-[11px] text-gray-400"}>
-      {new Date(post.createdAt).toLocaleString("en-US", {
-        timeZone: getTimeZone(),
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      })}
-    </time>
-  );
+  const publishedAt = <PostTime value={post.createdAt} compact={compact} />;
   const translationLabel = translationLoading ? "Translating…" : translationVisible ? "Hide translation" : `Translate to ${languageLabel}`;
-  const translationToggle = canTranslate && (
+  const translationToggle = (close?: () => void) => canTranslate && (
     <button
       type="button"
-      onClick={() => void onTranslate()}
+      onClick={() => { close?.(); void onTranslate(); }}
       disabled={translationLoading}
       aria-expanded={translationVisible}
       aria-label={translationLabel}
-      className={compact ? "feed-card-action pressable disabled:opacity-50" : "text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-50"}
+      className={close ? "disabled:opacity-50" : "text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-50"}
     >
-      {compact && !translationVisible && !translationLoading ? "Translate" : translationLabel}
+      {close && <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h12M9 3v3m3 0c0 5-4 9-9 10m2-7c1 2 3 4 5 5m2 7 4.5-12L21 21m-7-4h5" /></svg>}
+      {translationLabel}
     </button>
   );
   const commentProps = { postId: post.id, commentCount, onCommentAdded: () => setCommentCount((count) => count + 1) };
   const report = !isOwn && currentUserId && (
-    <ReportButton type="post" id={post.id} iconOnly={compact} className={compact ? "feed-card-action pressable shrink-0" : "pressable min-h-9 rounded-full px-3 text-xs font-medium text-gray-500 hover:bg-gray-100"} />
+    <ReportButton type="post" id={post.id} withIcon={compact} className={compact ? "text-red-600" : "pressable min-h-9 rounded-full px-3 text-xs font-medium text-gray-500 hover:bg-gray-100"} />
+  );
+
+  const selfieButton = (
+    <button type="button" onClick={() => setSelfieOpen(true)} aria-label="React with a selfie" title="React with a selfie"
+      className={compact ? "feed-card-action pressable" : "pressable flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 text-gray-500 hover:bg-gray-50"}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="22" height="22" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="12" cy="12" r="9.5" />
+        <path d="M9 10h.1m5.8 0h.1M8.5 14a4.2 4.2 0 0 0 7 0" />
+      </svg>
+      {compact && <span>Selfie</span>}
+    </button>
   );
 
   const caption = post.text && (
     <div className={compact ? "feed-caption" : undefined}>
       <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}><LinkedMentions text={post.text} /></p>
-      {canTranslate && (!compact || translationError || (translation && translationVisible)) && (
+      {canTranslate && (!compact || translationLoading || translationError || (translation && translationVisible)) && (
         <div className="mt-2">
-          {!compact && translationToggle}
+          {translationToggle()}
           {translationError && (
             <p role="alert" className="mt-1 text-xs text-red-600">
               {translationError} <Link to="/settings/ai" className="font-medium underline">AI Tools</Link>
@@ -179,22 +181,19 @@ function PostCard({
       data-post-format={compact && !post.imageKey && !post.pollId ? "text" : undefined}>
       <div className={compact ? "feed-entry-header gap-2" : "mb-2 flex items-center justify-between"}>
         <div className="flex min-w-0 items-center gap-2">
-          <Avatar avatarKey={post.author.avatarKey} username={post.author.username} size={compact ? 40 : undefined} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1 text-sm">
-              <Link
-                to={`/u/${post.author.username}`}
-                onPointerDown={() => warmProfile(queryClient, post.author.username)}
-                onMouseEnter={() => warmProfile(queryClient, post.author.username)}
-                className={`truncate hover:underline ${compact ? "feed-byline" : "font-semibold"}`}
-                title={`@${post.author.username}`}
-              >
-                {compact ? post.author.displayName || `@${post.author.username}` : `@${post.author.username}`}
-              </Link>
-              {post.author.joinedByInvitation && <InvitationBadge />}
-            </div>
-            {compact && publishedAt}
-          </div>
+          <Link to={`/u/${post.author.username}`} title={`@${post.author.username}`}
+            onPointerDown={() => warmProfile(queryClient, post.author.username)}
+            onMouseEnter={() => warmProfile(queryClient, post.author.username)}
+            className="pressable flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg text-sm">
+            <Avatar avatarKey={post.author.avatarKey} username={post.author.username} size={compact ? 39 : 36} />
+            <span className="min-w-0">
+              <span className="flex items-center gap-1">
+                <span className={compact ? "feed-byline truncate" : "truncate font-semibold"}>{compact && post.author.displayName || `@${post.author.username}`}</span>
+                {post.author.joinedByInvitation && <InvitationBadge />}
+              </span>
+              {compact && post.author.displayName && <span className="block truncate text-[13px] text-gray-500">@{post.author.username}</span>}
+            </span>
+          </Link>
           {post.visibility === "close_friends" && (
             <span className="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-800">
               Close friends
@@ -206,11 +205,9 @@ function PostCard({
             </span>
           )}
         </div>
-        {isOwn ? (
-          <button onClick={() => setDeleteDialogOpen(true)} className={compact ? `${btnDanger} pressable min-h-11 shrink-0 px-2` : btnDanger}>
-            Delete
-          </button>
-        ) : !compact && report}
+        {compact ? publishedAt : isOwn ? (
+          <button onClick={() => setDeleteDialogOpen(true)} className={btnDanger}>Delete</button>
+        ) : report}
       </div>
       {(!compact || !post.imageKey) && caption}
       {post.pollId && <PollCard pollId={post.pollId} />}
@@ -226,29 +223,24 @@ function PostCard({
       <AiChatPanel
         postId={post.id}
         compact={compact}
-        leading={compact ? <div className="flex items-center gap-0.5">
-          <FeedPostComments {...commentProps} />
-          {translationToggle}
-        </div> : publishedAt}
-        actions={
+        leading={compact ? (
+          <div className="flex items-center gap-2">
+            <FeedPostComments {...commentProps} />
+            {selfieButton}
+          </div>
+        ) : publishedAt}
+        actions={!compact && selfieButton}
+        options={(close) => (
           <>
-            <button
-              type="button"
-              onClick={() => setSelfieOpen(true)}
-              aria-label="React with a selfie"
-              title="React with a selfie"
-              className={compact ? "feed-card-action pressable" : "flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 text-gray-500 transition-[background-color,transform] hover:bg-gray-50 active:scale-90"}
-            >
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="8.5" />
-                <circle cx="9" cy="10" r="0.4" fill="currentColor" />
-                <circle cx="15" cy="10" r="0.4" fill="currentColor" />
-                <path d="M8.5 14.5c.9 1.2 2.1 1.8 3.5 1.8s2.6-.6 3.5-1.8" />
-              </svg>
-            </button>
-            {compact && report}
+            {translationToggle(close)}
+            {isOwn ? (
+              <button type="button" className="text-red-600" onClick={() => { close(); setDeleteDialogOpen(true); }}>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7" /></svg>
+                Delete
+              </button>
+            ) : report}
           </>
-        }
+        )}
       />
       {selfieOpen && (
         <SelfieReaction

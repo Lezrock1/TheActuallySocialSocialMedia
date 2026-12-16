@@ -233,8 +233,6 @@ export default function AccountSettingsPage() {
 
   return (
     <SettingsPage title="Account">
-      <p className="text-sm leading-5 text-gray-500">Manage the details you use to sign in.</p>
-      <TranslationLanguageSettings />
 
       {accountQuery.isLoading && <SettingsSkeleton sections={2} />}
       {accountQuery.isError && <ErrorState onRetry={() => void accountQuery.refetch()}>Could not load account settings.</ErrorState>}
@@ -244,7 +242,7 @@ export default function AccountSettingsPage() {
           <form onSubmit={(event) => void saveAccount(event)} className="settings-section flex flex-col gap-4">
             <div>
               <h2 className="text-base font-semibold text-gray-900">Email and username</h2>
-              <p className="mt-1 text-xs leading-5 text-gray-500">Your username is unique, regardless of capitalization. A new email takes effect immediately. Confirm with your current password to save changes.</p>
+              <p className="mt-1 text-xs leading-5 text-gray-500">Confirm changes with your current password. Your new email takes effect immediately.</p>
             </div>
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-gray-800">
@@ -297,6 +295,7 @@ export default function AccountSettingsPage() {
             </button>
           </form>
 
+          <TranslationLanguageSettings />
           <section aria-labelledby="export-title" className="settings-section">
             <div className="flex items-start gap-3">
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600">

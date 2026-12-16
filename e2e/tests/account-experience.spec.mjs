@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { testDatabaseUrl, WEB } from "../testEnvironment.mjs";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API, PASSWORD, email } from "../seed.mjs";
 import { runInNewContext } from "node:vm";
 
-const database = new PrismaClient({ datasourceUrl: process.env.CI ? process.env.DATABASE_URL : "postgresql://app:app@localhost:5432/e2e" });
+const database = new PrismaClient({ datasourceUrl: testDatabaseUrl() });
 test.afterAll(() => database.$disconnect());
 test.beforeEach(async ({ context }) => {
   await context.setExtraHTTPHeaders({ "x-forwarded-for": `203.0.113.${Math.floor(Math.random() * 240) + 10}` });
@@ -103,7 +104,7 @@ test("push subscriptions recover after loss and network failures without overrid
     } };
     Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { register: async () => registration, ready: Promise.resolve(registration), getRegistration: async () => registration, addEventListener() {}, removeEventListener() {} } });
   });
-  const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true", "access-control-allow-methods": "GET,PUT,DELETE", "access-control-allow-headers": "content-type" };
+  const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true", "access-control-allow-methods": "GET,PUT,DELETE", "access-control-allow-headers": "content-type" };
   await page.route(/\/notifications\/push\/config$/, (route) => route.fulfill({ headers, json: { enabled: true, publicKey: "AQID" } }));
   let fail = false;
   await page.route(/\/notifications\/push\/subscription$/, (route) => fail && route.request().method() === "PUT" ? route.abort("internetdisconnected") : route.fulfill({ headers, status: 204 }));
@@ -179,6 +180,20 @@ test("Chats keep filters and pins when opening and closing a conversation on mob
   await page.getByRole("button", { name: "New chat", exact: true }).click();
   await page.getByRole("button", { name: "New group", exact: true }).click();
   await expect(page.getByPlaceholder("Group name (optional)")).toBeVisible();
+  const picker = page.getByRole("dialog", { name: "New chat" });
+  const friendSearch = picker.getByRole("combobox");
+  await friendSearch.fill("mia");
+  const mia = picker.getByRole("option", { name: /mia/i });
+  await expect(mia).toBeVisible();
+  await friendSearch.press("ArrowDown");
+  await expect(mia).toBeFocused();
+  await mia.press("Enter");
+  await expect(mia).toHaveAttribute("aria-selected", "true");
+  await mia.press("ArrowUp");
+  await expect(friendSearch).toBeFocused();
+  await friendSearch.press("Enter");
+  await expect(mia).toHaveAttribute("aria-selected", "false");
+  await friendSearch.fill("");
   await page.screenshot({ path: `screenshots/${info.project.name}/new-group-mobile.png`, fullPage: true, animations: "disabled" });
   await page.getByRole("button", { name: "Close new chat", exact: true }).click();
   await row.getByRole("button").first().click();
@@ -299,7 +314,7 @@ test("notification center clears completed tags without showing another notifica
 });
 
 test("Story alerts include emoji, respect ownership and disappear after completion", async ({ browser, page, context }) => {
-  const mia = await browser.newContext({ baseURL: "http://localhost:5173", storageState: ".auth/mia.json", serviceWorkers: "block" });
+  const mia = await browser.newContext({ baseURL: WEB, storageState: ".auth/mia.json", serviceWorkers: "block" });
   const imageKey = await upload(context);
   const created = await context.request.post(`${API}/stories`, { data: { imageKey } });
   expect(created.status()).toBe(201);
@@ -348,7 +363,7 @@ test("Alerts unread toggle keeps read and completed states distinct", async ({ p
 test("Snap friends support unread and streak filters, search and direct chat", async ({ page, context }, info) => {
   const mia = await database.user.findUniqueOrThrow({ where: { username: "mia" } });
   const imageKey = await upload(context);
-  const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
   const friend = { id: mia.id, username: mia.username, displayName: mia.displayName, avatarKey: mia.avatarKey, createdAt: mia.createdAt.toISOString() };
   await page.route(/\/snaps\/inbox$/, (route) => route.fulfill({ headers, json: { snaps: [{ id: "list-snap", sender: friend, imageKey, text: null, isEncrypted: false, createdAt: new Date().toISOString(), viewedAt: null }], recentlyViewed: [] } }));
   await page.route(/\/snaps\/streaks$/, (route) => route.fulfill({ headers, json: { streaks: [{ friend, currentStreak: 4, bestStreak: 6, waitingForYou: true, waitingForThem: false, lastExchangeAt: new Date().toISOString() }] } }));
@@ -356,7 +371,7 @@ test("Snap friends support unread and streak filters, search and direct chat", a
   await page.goto("/snaps");
   const list = page.getByRole("region", { name: "Received Snaps" });
   await expect(list.getByRole("heading", { name: "Friends", exact: true })).toHaveCount(0);
-  await expect(page.getByLabel("Search Snap friends")).toHaveCSS("background-color", "rgb(255, 254, 253)");
+  await expect(page.getByLabel("Search Snap friends")).toHaveCSS("background-color", "rgb(243, 245, 248)");
   await page.getByRole("tab", { name: /New Snaps/ }).click();
   await expect(page.getByRole("tab", { name: /New Snaps/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tab", { name: "All", exact: true })).toHaveAttribute("aria-selected", "false");
@@ -379,9 +394,11 @@ test("Snap friends support unread and streak filters, search and direct chat", a
 
 test("feed music controls preserve the post draft and expose all music features", async ({ page }, info) => {
   await page.goto("/");
-  const draft = page.locator("textarea").first();
+  await page.getByRole("button", { name: "Write a post", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "New post" });
+  const draft = editor.getByRole("textbox", { name: "Write a post" });
   await draft.fill("Keep this post draft while choosing music");
-  const musicButton = page.getByRole("button", { name: "Open music", exact: true });
+  const musicButton = editor.getByRole("button", { name: "Open music", exact: true });
   const order = await musicButton.evaluate((button) => {
     const photo = button.previousElementSibling;
     const post = button.nextElementSibling;
@@ -538,7 +555,7 @@ test("every refresh bird visibly animates its wing while pulled", async ({ page 
 
 test("sent Snaps show Delivered and update to Opened when the recipient views them", async ({ browser, page, context }) => {
   const mia = await browser.newContext({
-    baseURL: "http://localhost:5173",
+    baseURL: WEB,
     storageState: ".auth/mia.json",
     extraHTTPHeaders: { "x-forwarded-for": "198.51.100.96" },
   });
@@ -611,14 +628,14 @@ test("mobile list preferences persist and chat ordering lives in Settings", asyn
     await expect(snapLink.locator("svg")).toHaveCSS("color", accent);
     const search = page.getByLabel("Search Snap friends");
     await search.focus();
-    await expect(search).toHaveCSS("outline-color", theme === "light" ? "rgb(103, 69, 120)" : "rgb(210, 175, 217)");
+    await expect(search).toHaveCSS("outline-color", theme === "light" ? "rgb(34, 87, 216)" : "rgb(141, 180, 255)");
     await page.screenshot({ path: `screenshots/${info.project.name}/snaps-contrast-${theme}.png`, animations: "disabled" });
   }
 });
 
 test("Alerts omit the caught-up status when no notifications are unread", async ({ page }) => {
   await page.route(/\/notifications\?/, (route) => route.fulfill({
-    headers: { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" },
+    headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" },
     json: { notifications: [], unreadCount: 0, nextCursor: null },
   }));
   await page.goto("/notifications");
@@ -643,7 +660,7 @@ test("saved dark appearance survives direct message entry and page resume", asyn
     window.dispatchEvent(new Event("pageshow"));
   });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#1a181e");
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute("content", "#0e1014");
   await page.goto("/snaps");
   await expect(page.getByLabel("Search Snap friends")).toHaveClass(/app-search/);
   await expect(page.getByLabel("All Snap streaks", { exact: true })).toHaveCount(0);
@@ -651,7 +668,7 @@ test("saved dark appearance survives direct message entry and page resume", asyn
 });
 
 test("Story rings persist as soon as media is viewed and reopen at the first unseen Story", async ({ browser, page, context }) => {
-  const mia = await browser.newContext({ baseURL: "http://localhost:5173", storageState: ".auth/mia.json", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.77" } });
+  const mia = await browser.newContext({ baseURL: WEB, storageState: ".auth/mia.json", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.77" } });
   const created = [];
   try {
     const imageKey = await upload(mia);
@@ -695,8 +712,8 @@ test("Story rings persist as soon as media is viewed and reopen at the first uns
 });
 
 test("Story rings survive failed saves and refresh, synchronize devices and reveal new uploads live", async ({ browser, page, context }) => {
-  const mia = await browser.newContext({ baseURL: "http://localhost:5173", storageState: ".auth/mia.json", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.78" } });
-  const otherDevice = await browser.newContext({ baseURL: "http://localhost:5173", storageState: ".auth/leo.json", serviceWorkers: "block", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.79" } });
+  const mia = await browser.newContext({ baseURL: WEB, storageState: ".auth/mia.json", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.78" } });
+  const otherDevice = await browser.newContext({ baseURL: WEB, storageState: ".auth/leo.json", serviceWorkers: "block", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.79" } });
   const created = [];
   try {
     const imageKey = await upload(mia);
@@ -796,7 +813,7 @@ test("invites last thirty days and consumed links are not falsely reported as ex
 });
 
 test("an invalid invite link can be dismissed without losing the signup draft", async ({ browser, browserName }) => {
-  const web = process.env.E2E_WEB ?? "http://localhost:5173";
+  const web = WEB;
   const context = await browser.newContext({ baseURL: web, serviceWorkers: "block" });
   try {
     const page = await context.newPage();
