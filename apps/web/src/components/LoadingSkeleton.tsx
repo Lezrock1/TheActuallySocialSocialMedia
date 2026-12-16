@@ -20,10 +20,11 @@ function PostCardSkeleton({ media = false, lines = 2, compact = false }: { media
           <Bone className="h-2.5 w-20" />
         </div>
       </div>
+      {media && compact && <Bone className="feed-card-media feed-image-frame" />}
       <div className="space-y-2">
         {Array.from({ length: lines }, (_, line) => <Bone key={line} className="h-3" style={line === lines - 1 ? { width: "62%" } : undefined} />)}
       </div>
-      {media && <Bone className={compact ? "feed-card-media aspect-[4/3] w-full" : "mt-3 h-44 w-full rounded-lg sm:h-56"} />}
+      {media && !compact && <Bone className="mt-3 h-44 w-full rounded-lg sm:h-56" />}
       <div className="mt-3 flex gap-5">
         <Bone className="h-4 w-10" />
         <Bone className="h-4 w-10" />
@@ -125,21 +126,19 @@ export function StoriesRowSkeleton() {
 export function ProfileHeaderSkeleton() {
   return (
     <div aria-hidden="true" className="profile-intro">
-      <div className="flex items-center gap-4">
+      <div className="profile-identity">
         <Bone className="skeleton-round h-20 w-20 shrink-0" />
         <div className="min-w-0 flex-1 space-y-2.5">
           <Bone className="h-5 w-36" />
           <Bone className="h-3 w-24" />
-          <Bone className="h-3 w-full" />
-          <Bone className="h-3 w-2/3" />
+          <div className="profile-stats grid grid-cols-3">
+            {["posts", "followers", "following"].map((item) => <Bone key={item} className="h-10 w-12" />)}
+          </div>
         </div>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-2">
         <Bone className="h-11 rounded-lg" />
         <Bone className="h-11 rounded-lg" />
-      </div>
-      <div className="profile-stats mt-4 grid grid-cols-3 justify-items-center py-3">
-        {["posts", "followers", "following"].map((item) => <Bone key={item} className="h-9 w-10" />)}
       </div>
     </div>
   );
@@ -204,14 +203,15 @@ export function InlineSkeletonText({ width: widthClass = "w-32" }: { width?: str
 
 function HeaderSkeleton({ feed = false }: { feed?: boolean }) {
   return (
-    <div aria-hidden="true" className="app-page-header flex items-center justify-between gap-1" data-feed={feed ? "" : undefined}>
-      <div className="flex min-w-0 items-center gap-2">
-        <Bone className="page-brand h-5 w-6" />
-        <Bone className={feed ? "h-7 w-24" : "h-6 w-24"} />
+    <div aria-hidden="true" className="app-page-header" data-feed={feed ? "" : undefined}>
+      <Bone className={feed ? "page-brand h-7 w-32" : "h-7 w-24"} />
+      <div className="app-header-actions">
+        {["search", "profile", "menu"].map((item) => <span key={item} className="grid h-11 w-11 place-items-center"><Bone className="skeleton-round h-6 w-6" /></span>)}
       </div>
-      <div className="flex shrink-0 items-center">
-        {["profile", "search", "settings"].map((item) => <span key={item} className="grid h-11 w-11 place-items-center"><Bone className="skeleton-round h-6 w-6" /></span>)}
-      </div>
+      {feed && <div className="feed-masthead min-h-11">
+        <Bone className="h-5 w-32" />
+        <Bone className="h-5 w-16" />
+      </div>}
     </div>
   );
 }
@@ -237,7 +237,6 @@ function routeBody(pathname: string) {
     return (
       <>
         <StoriesRowSkeleton />
-        <Bone className="mb-2 h-11 w-full rounded-lg" />
         <CardListSkeleton rows={3} compact />
       </>
     );
@@ -250,30 +249,18 @@ function routeBody(pathname: string) {
       </>
     );
   }
-  if (pathname.startsWith("/snaps")) {
+  if (pathname.startsWith("/snaps") || pathname.startsWith("/dms")) {
+    const chats = pathname.startsWith("/dms");
     return (
       <>
-        <Bone className="mb-2 h-11 w-full rounded-lg" />
-        <div className="list-filters mb-4">
-          {[44, 85, 68].map((width) => <Bone key={width} className="h-11 rounded-lg" style={{ width }} />)}
-        </div>
-        <ConversationRowsSkeleton rows={6} />
-      </>
-    );
-  }
-  if (pathname.startsWith("/dms")) {
-    return (
-      <>
-        <div className="mb-3 flex gap-2 border-b border-[color:var(--glass-line)] pb-2">
-          <Bone className="h-11 w-16 rounded-xl" />
-          <Bone className="h-11 w-24 rounded-xl" />
-        </div>
-        <div className="mb-2 flex gap-2">
-          <Bone className="h-11 min-w-0 flex-1 rounded-[0.625rem]" />
-          <Bone className="h-11 w-11 rounded-xl" />
-        </div>
-        <div className="list-filters mb-3 pb-1">
-          {[44, 61, 59, 57].map((width) => <Bone key={width} className="h-11 rounded-lg" style={{ width }} />)}
+        <div className="inbox-tools">
+          <div className="flex gap-2">
+            <Bone className="h-11 min-w-0 flex-1 rounded-xl" />
+            {chats && <Bone className="skeleton-round h-11 w-11" />}
+          </div>
+          <div className="list-filters min-h-11 items-center">
+            {(chats ? [32, 52, 48, 46] : [32, 82, 54]).map((width) => <Bone key={width} className="h-4" style={{ width }} />)}
+          </div>
         </div>
         <ConversationRowsSkeleton rows={6} />
       </>
@@ -311,7 +298,7 @@ function routeBody(pathname: string) {
   if (pathname.startsWith("/settings")) {
     return (
       <>
-        <div className="list-filters settings-sections">
+        <div className="settings-sections">
           {[68, 87, 94, 66, 64, 65].map((width) => <Bone key={width} className="h-11 rounded-lg" style={{ width }} />)}
         </div>
         <SettingsSkeleton sections={2} />
@@ -326,7 +313,7 @@ function routeBody(pathname: string) {
 export function RouteSkeleton() {
   const { pathname } = useLocation();
   return (
-    <div aria-busy="true" className="app-content app-page">
+    <div aria-busy="true" className="app-content app-page" data-feed-mode={pathname === "/" ? "classic" : undefined}>
       <HeaderSkeleton feed={pathname === "/" || pathname === "/news"} />
       <DesktopNavSkeleton />
       {routeBody(pathname)}

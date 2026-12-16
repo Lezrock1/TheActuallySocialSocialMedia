@@ -226,7 +226,7 @@ export default function NotificationsPage() {
           <Avatar avatarKey={activity.follower.avatarKey} username={activity.follower.username} size={40} />
           <span className="min-w-0 flex-1 text-sm"><Link className="font-semibold" to={`/u/${activity.follower.username}`}>@{activity.follower.username}</Link>{" followed "}<Link className="font-semibold" to={`/u/${activity.followee.username}`}>@{activity.followee.username}</Link><time className="mt-1 block text-xs text-gray-500">{formatActivityTime(activity.createdAt)}</time></span>
         </div>)}</div>
-        {friendsActivity.isSuccess && !friendsActivity.data.pages[0]?.activities.length && <EmptyState icon="👥">No recent friends activity.</EmptyState>}
+        {friendsActivity.isSuccess && !friendsActivity.data.pages[0]?.activities.length && <EmptyState icon="people">No recent friends activity.</EmptyState>}
         {friendsActivity.hasNextPage && <button type="button" disabled={friendsActivity.isFetchingNextPage} onClick={() => void friendsActivity.fetchNextPage()} className={`${btnSecondary} mt-4 w-full`}>{friendsActivity.isFetchingNextPage ? "Loading..." : "Load more activity"}</button>}
       </section>}
       {filter !== "friends" && query.isLoading && <NotificationRowsSkeleton rows={6} />}
@@ -292,7 +292,7 @@ export default function NotificationsPage() {
       </div>
 
       {filter !== "friends" && !query.isLoading && !query.isError && filteredNotifications.length === 0 && (
-        <EmptyState icon="🔔" hint={filter === "all" ? "Comments, replies and new followers show up here." : undefined}>
+        <EmptyState icon="alerts" hint={filter === "all" ? "Comments, replies and new followers show up here." : undefined}>
           {filter === "all" ? "No notifications yet." : "No notifications match this filter."}
         </EmptyState>
       )}

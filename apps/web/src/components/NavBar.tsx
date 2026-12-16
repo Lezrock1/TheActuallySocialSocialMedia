@@ -7,6 +7,9 @@ import { apiFetch } from "../lib/api.js";
 import { warmTab } from "../lib/prefetch.js";
 import { getSocket } from "../lib/socket.js";
 import BrandMark from "./BrandMark.js";
+import Avatar from "./Avatar.js";
+import { HeaderMenu } from "./PageHeader.js";
+import { useAuth } from "../auth/AuthContext.js";
 import CameraIcon from "./CameraIcon.js";
 import { useCamera } from "./camera/CameraProvider.js";
 
@@ -18,14 +21,25 @@ function TabIcon({ name }: { name: "feed" | "snaps" | "messages" | "alerts" }) {
       fill="none"
       className="dock-icon"
       stroke="currentColor"
-      strokeWidth="1.8"
+      strokeWidth="1.85"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {name === "feed" && <><path d="m3 10 9-7 9 7" /><path d="M5 9v11h14V9M9 20v-6h6v6" /></>}
-      {name === "snaps" && <><rect x="3" y="6" width="18" height="15" rx="3" /><path d="m8 6 1.5-3h5L16 6" /><circle cx="12" cy="13.5" r="3.5" /></>}
-      {name === "messages" && <path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5a7.5 7.5 0 1 1 17.5-3Z" />}
-      {name === "alerts" && <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" /><path d="M10 21h4" /></>}
+      {name === "feed" && <path d="M3.3 10.6c0-1 .4-1.6 1.1-2.2l6-5a2.45 2.45 0 0 1 3.2 0l6 5c.7.6 1.1 1.3 1.1 2.2v7.9a2.6 2.6 0 0 1-2.6 2.6h-3.5v-6a1 1 0 0 0-1-1h-3.2a1 1 0 0 0-1 1v6H5.9a2.6 2.6 0 0 1-2.6-2.6Z" />}
+      {name === "snaps" && <>
+        <path d="M4.6 16.8 3.1 7.1a2.7 2.7 0 0 1 2.3-3.2l8.4-1.3c1.4-.2 2.2.2 2.8 1.1" />
+        <rect x="7.5" y="6.8" width="13.8" height="14.6" rx="3" />
+        <path className="dock-detail" d="m8 18 2.6-2.8a1.5 1.5 0 0 1 2.2 0l1 1 2.4-2.7a1.6 1.6 0 0 1 2.4 0l2.2 2.3" />
+        <circle className="dock-detail" cx="12" cy="11.5" r=".55" />
+      </>}
+      {name === "messages" && <>
+        <path d="M21.7 11.6c0 5.2-4.4 9.1-9.7 9.1a11 11 0 0 1-4.4-.9l-5 1.6L4 16.8a9 9 0 0 1-1.7-5.2C2.3 6.5 6.7 2.5 12 2.5s9.7 4 9.7 9.1Z" />
+        <path className="dock-detail" d="M8.2 11.7h.1m3.65 0h.1m3.65 0h.1" strokeWidth="2.4" />
+      </>}
+      {name === "alerts" && <>
+        <path d="M18.8 9.1a6.8 6.8 0 1 0-13.6 0c0 3-1.1 4.7-2 6.3a1.6 1.6 0 0 0 1.4 2.4h14.8a1.6 1.6 0 0 0 1.4-2.4c-.9-1.6-2-3.3-2-6.3Z" />
+        <path d="M9.6 20.7a3.7 3.7 0 0 0 4.8 0" />
+      </>}
     </svg>
   );
 }
@@ -104,7 +118,7 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
   ] as const;
 
   return (
-    <div className={mobile ? "mobile-dock-surface" : mode === "rail" ? "desktop-rail-tabs" : "desktop-dock-tabs"}
+    <div className={mobile ? "mobile-dock-surface glass-surface" : mode === "rail" ? "desktop-rail-tabs" : "desktop-dock-tabs"}
       data-section={activeTab !== -1 ? items[activeTab]?.icon : undefined}>
       {mobile && <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
         style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />}
@@ -127,6 +141,15 @@ function NavigationTabs({ mode = "inline" }: { mode?: "mobile" | "inline" | "rai
           {!mobile && <span>Camera</span>}
         </button>
       ))}
+      {mode === "rail" && (
+        <Link to="/people" className="dock-link pressable" aria-label="Search friends"
+          aria-current={pathname === "/people" ? "page" : undefined} data-selected={pathname === "/people"}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="23" height="23" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round">
+            <circle cx="10.6" cy="10.6" r="7.3" /><path d="m16.1 16.1 4.7 4.7" />
+          </svg>
+          Search
+        </Link>
+      )}
     </div>
   );
 }
@@ -141,12 +164,27 @@ export default function NavBar() {
 
 export function DesktopNav() {
   const tab = useTabProps();
+  const { user } = useAuth();
+  const { pathname } = useLocation();
   return (
     <nav aria-label="Primary navigation" className="desktop-rail">
       <Link to="/" state={{ preserveFeedPosition: true }} className="desktop-brand pressable" {...tab("/")}>
         <BrandMark />
       </Link>
       <NavigationTabs mode="rail" />
+      <div className="desktop-rail-account">
+        {user && (
+          <Link className="rail-profile pressable" to={`/u/${user.username}`} aria-label={`Your profile: @${user.username}`}
+            aria-current={pathname === `/u/${user.username}` ? "page" : undefined}>
+            <Avatar avatarKey={user.avatarKey} username={user.username} size={38} />
+            <span className="min-w-0">
+              <strong className="block truncate">{user.displayName || "Profile"}</strong>
+              <span className="block truncate text-[13px] text-gray-500">@{user.username}</span>
+            </span>
+          </Link>
+        )}
+        <HeaderMenu rail />
+      </div>
     </nav>
   );
 }

@@ -718,9 +718,12 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
           className="pressable flex shrink-0 flex-col items-center gap-1"
         >
           <span className="friends-story-tile friends-story-create">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="h-6 w-6">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            {user && <Avatar username={user.username} avatarKey={user.avatarKey} size={62} />}
+            <span className="friends-story-plus">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" width="17" height="17">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </span>
           </span>
           <span className="friends-story-name font-medium text-gray-600">Add story</span>
         </button>
@@ -779,7 +782,9 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
               <span data-unseen={unseenCount > 0} className="friends-story-tile">
                 <StoryThumbnail key={group.stories[0].imageKey} imageKey={group.stories[0].imageKey} username={group.author.username} />
               </span>
-              <span className="friends-story-name truncate font-medium text-gray-600">{group.author.displayName || group.author.username}</span>
+              <span className="friends-story-name truncate font-medium" title={group.author.displayName || group.author.username}>
+                {group.author.displayName?.trim().split(/\s+/)[0] || group.author.username}
+              </span>
             </button>
           );
         })}

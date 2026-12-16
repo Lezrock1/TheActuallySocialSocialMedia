@@ -27,7 +27,7 @@ export default function HashtagPage() {
       {query.isPending && <CardListSkeleton rows={3} />}
       {query.isError && <ErrorState onRetry={() => void query.refetch()}>Could not load this hashtag.</ErrorState>}
       <div className="content-enter space-y-3">{posts.map((post) => <PostCard key={post.id} post={post} currentUserId={user?.id} onDeleted={() => void query.refetch()} />)}</div>
-      {query.isSuccess && !posts.length && <EmptyState icon="#️⃣">No posts with this hashtag yet.</EmptyState>}
+      {query.isSuccess && !posts.length && <EmptyState icon="tag">No posts with this hashtag yet.</EmptyState>}
       {query.hasNextPage && <button type="button" disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()} className="mt-5 w-full rounded-lg border border-gray-200 py-3 text-sm font-semibold disabled:opacity-50">{query.isFetchingNextPage ? "Loading..." : "Load more"}</button>}
     </main>
   );

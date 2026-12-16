@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import SearchField from "../components/SearchField.js";
+import { EmptyState } from "../components/StateMessage.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InboxSnap, PublicUser, SentSnapReceipt, SnapStreakSummary } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
@@ -398,9 +400,9 @@ export default function SnapsPage() {
       <PageHeader title="Snaps" />
       <NavBar />
 
-      <div className="flex min-w-0 flex-col gap-4">
-          <section aria-label="Snap filters" className="space-y-3">
-            <input type="search" aria-label="Search Snap friends" placeholder="Search friends" value={friendSearch} onChange={(event) => setFriendSearch(event.target.value)} className="app-search w-full" />
+      <div className="flex min-w-0 flex-col">
+          <section aria-label="Snap filters" className="inbox-tools">
+            <SearchField aria-label="Search Snap friends" placeholder="Search friends" value={friendSearch} onChange={(event) => setFriendSearch(event.target.value)} />
             <div role="tablist" aria-label="Snap list" className="list-filters">
               {([ ["all", "All"], ["unread", "New Snaps"], ["streaks", "Streaks"] ] as const).map(([value, label]) => <button key={value} role="tab" type="button" aria-selected={listFilter === value} onClick={() => setListFilter(value)} className="list-filter pressable">{label}{value === "unread" && snaps.length ? ` (${snaps.length})` : ""}</button>)}
             </div>
@@ -418,7 +420,7 @@ export default function SnapsPage() {
                     : seen ? "opened" : streak?.waitingForThem ? "delivered" : "chat";
                 const activityAt = snap?.createdAt || sentSnap?.createdAt || seen?.viewedAt || seen?.createdAt;
                 return (
-                <div key={friend.id} style={{ animationDelay: `${Math.min(rowIndex, 5) * 12}ms` }} className="conversation-row snap-row-enter">
+                <div key={friend.id} style={{ animationDelay: `${Math.min(rowIndex, 5) * 12}ms` }} className="conversation-row snap-row-enter" data-incoming={!!snap}>
                 <button
                   onClick={() => snap ? void openSnap(snap) : void openFriendChat(friend.username)}
                   onPointerDown={() => { if (snap) warmSnap(snap); }}
@@ -426,28 +428,26 @@ export default function SnapsPage() {
                   aria-busy={!!snap && openingSnapId === snap.id}
                   className="pressable flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
                 >
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white p-0.5">
-                    <Avatar avatarKey={friend.avatarKey} username={friend.username} size={44} />
+                  <span className="inbox-avatar" data-new={!!snap}>
+                    <Avatar avatarKey={friend.avatarKey} username={friend.username} size={52} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-[15px] text-gray-900 ${snap ? "font-bold" : "font-semibold"}`}>{friend.displayName || `@${friend.username}`}</span>
-                    <span className={`mt-1 flex items-center gap-1.5 text-xs ${snap ? "font-semibold text-red-600" : "text-gray-500"}`}>
-                      <svg aria-hidden="true" viewBox="0 0 16 16" className={`h-4 w-4 shrink-0 ${status === "chat" ? "text-sky-600" : "text-red-500"}`} fill={status === "new" || status === "sent-delivered" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round">
-                        {status === "new" && <rect x="3" y="3" width="10" height="10" rx="2" />}
-                        {status === "opened" && <rect x="3" y="3" width="10" height="10" rx="2" />}
-                        {status === "delivered" && <path d="M2.5 8h10m-3.5-3.5L12.5 8 9 11.5" />}
-                        {(status === "sent-delivered" || status === "sent-opened") && <path d="M2.25 5.8H7.8Q9.15 5.8 9.15 4.45V2.65Q9.15 2.2 9.5 2.5L14.65 7.6Q15.05 8 14.65 8.4L9.5 13.5Q9.15 13.8 9.15 13.35V11.55Q9.15 10.2 7.8 10.2H2.25Q1.75 10.2 1.75 9.7V6.3Q1.75 5.8 2.25 5.8Z" />}
-                        {status === "chat" && <rect x="3" y="3" width="10" height="10" rx="2" />}
-                      </svg>
+                    <span className={`block truncate text-base ${snap ? "font-bold" : "font-semibold"}`}>{friend.displayName || `@${friend.username}`}</span>
+                    <span className={`mt-0.5 flex items-center gap-1.5 text-sm ${snap ? "font-semibold text-[color:var(--section-color)]" : "text-gray-500"}`}>
+                      {status !== "chat" && (
+                        <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill={status === "new" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+                          {status === "new" || status === "opened" ? <rect x="2.5" y="2.5" width="11" height="11" rx="3" /> : <path d="M2.5 8h10m-3.5-3.5L12.5 8 9 11.5" />}
+                        </svg>
+                      )}
                       <span className="truncate">
                         {snap ? `New Snap · ${snaps.filter((item) => item.sender.id === friend.id).length}`
                           : sentSnap ? sentSnap.viewedAt ? "Opened" : "Sent"
-                          : seen ? "Opened" : streak?.waitingForThem ? "Delivered" : "Tap to chat"}
+                          : seen ? "Opened" : streak?.waitingForThem ? "Delivered" : friend.displayName ? `@${friend.username}` : "Chat"}
                       </span>
                     </span>
                     {snap?.isEncrypted && <span className="sr-only">End-to-end encrypted</span>}
                   </span>
-                  <span className="flex w-14 shrink-0 flex-col items-end gap-1 whitespace-nowrap text-[11px] text-gray-500">
+                  {(activityAt || !!streak?.currentStreak) && <span className="snap-time flex shrink-0 flex-col items-end gap-1 whitespace-nowrap text-xs tabular-nums text-gray-500">
                     {activityAt && <time dateTime={activityAt}>{formatActivityTime(activityAt)}</time>}
                     {!!streak?.currentStreak && (
                       <span
@@ -458,30 +458,35 @@ export default function SnapsPage() {
                         🔥 {streak.currentStreak}{streak.atRisk && <span className="animate-pulse motion-reduce:animate-none"> ⌛</span>}
                       </span>
                     )}
-                  </span>
+                  </span>}
                   {snap && openingSnapId === snap.id ? (
                     <span aria-label="Opening" className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-yellow-500 border-t-transparent" />
                   ) : (
                     <span className="sr-only">{snap ? "Unopened" : "Open chat"}</span>
                   )}
                 </button>
-                <button type="button" aria-label={`Chat with @${friend.username}`} title={`Chat with @${friend.username}`} disabled={!!openingChat} onClick={() => void openFriendChat(friend.username)} className="list-icon-action"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5A8.5 8.5 0 0 1 9.5 3h3A8.5 8.5 0 0 1 21 11.5Z" /></svg></button>
-                <button type="button" aria-label={`Send a Snap to @${friend.username}`} title={`Send a Snap to @${friend.username}`} onClick={() => navigate(`/snaps?camera=1&snapTo=${encodeURIComponent(friend.username)}`)} className="list-icon-action"><CameraIcon /></button>
+                {snap && <button type="button" aria-label={`Chat with @${friend.username}`} title={`Chat with @${friend.username}`} disabled={!!openingChat} onClick={() => void openFriendChat(friend.username)} className="list-icon-action"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5A8.5 8.5 0 0 1 9.5 3h3A8.5 8.5 0 0 1 21 11.5Z" /></svg></button>}
+                <button type="button" aria-label={`Send a Snap to @${friend.username}`} title={`Send a Snap to @${friend.username}`} onClick={() => navigate(`/snaps?camera=1&snapTo=${encodeURIComponent(friend.username)}`)} className="list-icon-action snap-send pressable"><CameraIcon /></button>
                 </div>
                 );
               })}
               {!snapFriends.length && !followingLoading && !inboxLoading && !inboxFailed && !followingFailed && (
-                <div className="snap-row-enter flex flex-col items-center gap-2 px-4 py-10 text-center">
-                  <p className="text-sm text-gray-500">{friendSearch ? "No matching friends." : listFilter === "unread" ? "No unopened Snaps." : listFilter === "streaks" ? "No active streaks yet." : "Follow friends to start a conversation."}</p>
-                </div>
+                <EmptyState icon={friendSearch ? "search" : "snaps"}
+                  action={!friendSearch && listFilter === "all" && <Link className="empty-action pressable" to="/people">Find friends</Link>}>
+                  {friendSearch ? "No matching friends." : listFilter === "unread" ? "No unopened Snaps." : listFilter === "streaks" ? "No active streaks yet." : "Follow friends to start a conversation."}
+                </EmptyState>
               )}
 
             </div>
           </section>
 
       </div>
-      <details className="mt-4 text-[11px] leading-5 text-gray-500">
-        <summary className="w-fit cursor-pointer py-3 text-xs font-medium text-gray-500 underline decoration-gray-300 underline-offset-2">Snap privacy</summary>
+      <details className="snap-privacy mt-3 text-sm leading-5 text-gray-500">
+        <summary className="mx-auto flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 text-xs font-medium">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="15" height="15" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+          Snap privacy
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" width="15" height="15" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="m5 7 3 3 3-3" /></svg>
+        </summary>
         <p className="mt-1.5 max-w-2xl">
           When all recipient devices have keys, Snap content is encrypted on your device before upload, so the server cannot read it. The server can still see the sender, recipients, and view times.
         </p>

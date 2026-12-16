@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
+import { fitOverlayToKeyboard } from "../lib/overlayViewport.js";
 
 const CLOSE_ANIMATION_MS = 180;
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
@@ -11,17 +12,23 @@ export default function Sheet({
   title,
   onClose,
   children,
+  header,
   footer,
   tall = false,
   className = "",
+  initialFocus,
+  closeLabel = "Close",
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
+  header?: ReactNode;
   footer?: ReactNode;
   tall?: boolean;
   className?: string;
+  initialFocus?: RefObject<HTMLElement | null>;
+  closeLabel?: string;
 }) {
   const [closing, setClosing] = useState(false);
   const closingRef = useRef(false);
@@ -64,7 +71,7 @@ export default function Sheet({
     }, CLOSE_ANIMATION_MS);
   }, [resetDrag]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       closingRef.current = false;
       setClosing(false);
@@ -72,14 +79,16 @@ export default function Sheet({
     }
     const sheet = sheetRef.current;
     const previousFocus = document.activeElement;
-    if (!sheet?.contains(previousFocus)) sheet?.focus({ preventScroll: true });
+    if (!sheet?.contains(previousFocus)) (initialFocus?.current ?? sheet)?.focus({ preventScroll: true });
+
+    const stopFitting = fitOverlayToKeyboard(overlayRef.current);
 
     function onKeyDown(event: KeyboardEvent) {
       const sheets = document.querySelectorAll("[data-app-overlay] > [role='dialog']");
       if (!sheet || sheets.item(sheets.length - 1) !== sheet) return;
       if (event.target instanceof HTMLElement && event.target.getAttribute("aria-autocomplete") === "list") {
         const popup = document.getElementById(event.target.getAttribute("aria-controls") ?? "");
-        if (popup?.getAttribute("role") === "listbox") return;
+        if (popup?.getAttribute("role") === "listbox" && !sheet.contains(popup)) return;
       }
       if (event.key === "Escape") {
         event.preventDefault();
@@ -100,6 +109,7 @@ export default function Sheet({
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
+      stopFitting?.();
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = null;
       resetDrag();
@@ -108,7 +118,7 @@ export default function Sheet({
         previousFocus.focus({ preventScroll: true });
       }
     };
-  }, [open, requestClose, resetDrag]);
+  }, [open, requestClose, resetDrag, initialFocus]);
 
   function onDragStart(event: ReactPointerEvent<HTMLDivElement>) {
     if (closingRef.current || dragRef.current || event.button !== 0 ||
@@ -175,14 +185,14 @@ export default function Sheet({
         >
           <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 rounded-full bg-gray-300 sm:hidden" />
           <header className="glass-sheet-header flex items-center justify-between gap-3 px-5 pb-2 pt-2 sm:pt-4">
-            <h2 className="min-w-0 truncate text-base font-semibold text-gray-900">{title}</h2>
+            {header ?? <h2 className="min-w-0 truncate text-lg font-semibold tracking-tight">{title}</h2>}
             <button
               type="button"
               onClick={requestClose}
-              aria-label="Close"
+              aria-label={closeLabel}
               className="app-header-action pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xl"
             >
-              ×
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" width="21" height="21"><path d="M5.5 5.5l13 13m0-13-13 13" /></svg>
             </button>
           </header>
         </div>

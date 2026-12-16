@@ -1,6 +1,7 @@
 export interface FilterChip<T extends string> {
   value: T;
   label: string;
+  shortLabel?: string;
   locked?: boolean;
   activeClass?: string;
   inactiveClass?: string;
@@ -34,11 +35,12 @@ export default function FilterChips<T extends string>({
               type="button"
               aria-pressed={active}
               disabled={disabled || chip.locked}
-              title={chip.locked ? "Always on" : undefined}
+              aria-label={chip.shortLabel ? chip.label : undefined}
+              title={chip.locked ? "Always on" : chip.shortLabel ? chip.label : undefined}
               onClick={() => onSelect(chip.value)}
               className={`list-filter pressable ${(active ? chip.activeClass : chip.inactiveClass) ?? ""} ${chip.locked ? "opacity-70" : ""}`}
             >
-              {chip.label}
+              {chip.shortLabel ?? chip.label}
             </button>
           );
         })}

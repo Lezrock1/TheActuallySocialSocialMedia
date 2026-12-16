@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext.js";
 import CameraPreparing from "./CameraPreparing.js";
+import { fitOverlayToKeyboard } from "../../lib/overlayViewport.js";
 
 const loadCamera = () => import("./CameraStudio.js");
 const CameraStudio = lazy(loadCamera);
@@ -33,7 +34,9 @@ function CameraLayer({ children }: { children: ReactNode }) {
     const element = layer.current;
     const previousFocus = document.activeElement;
     element?.focus({ preventScroll: true });
+    const stopFitting = fitOverlayToKeyboard(element);
     return () => {
+      stopFitting?.();
       if (previousFocus instanceof HTMLElement && previousFocus.isConnected &&
         (document.activeElement === document.body || element?.contains(document.activeElement))) {
         previousFocus.focus({ preventScroll: true });

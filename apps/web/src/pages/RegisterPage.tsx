@@ -5,6 +5,7 @@ import { useLocation, useNavigate, Link } from "react-router-dom";
 import { useAuth, ApiError } from "../auth/AuthContext.js";
 import { input, btnPrimary } from "../lib/ui.js";
 import AuthFrame from "../components/AuthFrame.js";
+import PasswordField from "../components/PasswordField.js";
 
 export default function RegisterPage() {
   const { register, bootError } = useAuth();
@@ -71,13 +72,11 @@ export default function RegisterPage() {
         </label>
         <div className="auth-field">
           <label htmlFor="signup-password">Password</label>
-          <input
+          <PasswordField
             id="signup-password"
-            type="password"
             autoComplete="new-password" name="password" minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className={input}
             required
             aria-describedby="signup-password-hint"
           />
@@ -104,7 +103,7 @@ export default function RegisterPage() {
           {pending ? "Creating account…" : error ? "Try again" : "Create account"}
         </button>
       </form>
-      <p className="mt-4 text-sm text-gray-500">
+      <p className="auth-switch">
         Already have an account?{" "}
         <Link to="/login" className="font-semibold text-[color:var(--glass-accent-text)] hover:underline">
           Log in

@@ -301,7 +301,7 @@ export default function CirclesPage() {
         </div>
       )}
       {!circlesQuery.isLoading && circles.length === 0 && (
-        <EmptyState icon="⭕">
+        <EmptyState icon="circles">
           No circles yet. Create your first one above.
         </EmptyState>
       )}

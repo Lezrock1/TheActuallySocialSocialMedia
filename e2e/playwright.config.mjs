@@ -2,12 +2,12 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { testDatabaseUrl, WEB as web } from "./testEnvironment.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const localPnpm = join(homedir(), ".pnpm-tool/node_modules/.bin/pnpm");
 const pnpm = process.env.PNPM_BIN ?? (existsSync(localPnpm) ? localPnpm : "pnpm");
 const api = process.env.E2E_API ?? "http://localhost:4000";
-const web = process.env.E2E_WEB ?? "http://localhost:5173";
 const ci = Boolean(process.env.CI);
 export const BOOTSTRAP_INVITE_CODE = "e2e-bootstrap-invite-code-0123456789abcdef";
 
@@ -53,7 +53,7 @@ export default defineConfig({
       env: {
         BOOTSTRAP_INVITE_CODE,
         NODE_ENV: "development",
-        DATABASE_URL: ci ? process.env.DATABASE_URL : "postgresql://app:app@localhost:5432/e2e",
+        DATABASE_URL: testDatabaseUrl(),
         CORS_ORIGIN: web,
         PATH: process.env.PATH ?? "",
       },

@@ -12,7 +12,8 @@ import PullToRefresh from "../components/PullToRefresh.js";
 import { PersonRowsSkeleton } from "../components/LoadingSkeleton.js";
 import { EmptyState, ErrorState } from "../components/StateMessage.js";
 import ExternalProfileRow from "../components/ExternalProfileRow.js";
-import { activityList, activityRow, btnSecondary, input } from "../lib/ui.js";
+import { activityList, btnSecondary } from "../lib/ui.js";
+import SearchField from "../components/SearchField.js";
 import { PLATFORM_META } from "../lib/platforms.js";
 
 type SearchScope = "intouch" | ExternalPlatform;
@@ -72,7 +73,6 @@ export default function PeopleSearchPage() {
   const users: Array<PublicUser & { mutualCount?: number }> = deferredQuery
     ? searchQuery.data?.pages.flatMap((page) => page.users) ?? []
     : suggestionsQuery.data ?? [];
-  const quickPicks = (suggestionsQuery.data ?? []).slice(0, 4);
   const isLoading = deferredQuery ? searchQuery.isLoading : suggestionsQuery.isLoading;
   const isError = deferredQuery ? searchQuery.isError : suggestionsQuery.isError;
   const followMutation = useMutation({
@@ -153,45 +153,25 @@ export default function PeopleSearchPage() {
   return (
     <div className="app-content app-page">
       <PullToRefresh onRefresh={() => (deferredQuery ? searchQuery.refetch() : suggestionsQuery.refetch())} />
-      <PageHeader title="Find people" />
+      <PageHeader title="Find people" showSearch={false} />
       <NavBar />
       {fromNews && <Link to="/news" className="mb-3 inline-flex min-h-10 items-center text-sm font-medium underline">Back to News</Link>}
       {fromNews && externalFollowMutation.isSuccess && externalFollowMutation.variables.platform === "bluesky" &&
         externalFollows.some((follow) => follow.followId === externalFollowMutation.data.followId) && (
         <Link to={`/news?schedule=${encodeURIComponent(externalFollowMutation.data.followId)}`}
-          className="feed-discover pressable mb-3 flex items-center rounded-xl px-3 text-sm font-semibold">
+          className="empty-action pressable mb-3">
           Set delivery times for {externalFollowMutation.variables.displayName || externalFollowMutation.variables.handle}
         </Link>
       )}
 
-      <section className="mb-4 rounded-2xl border border-gray-200 bg-[linear-gradient(140deg,#f0f9ff_0%,#ffffff_55%,#eef2ff_100%)] p-4">
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-sky-700">Discover</p>
-        <p className="mt-1 text-sm text-gray-700">Find people by name, username, or mutual network.</p>
-        {!deferredQuery && quickPicks.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {quickPicks.map((person) => (
-              <button
-                key={person.id}
-                type="button"
-                onClick={() => setQuery(`@${person.username}`)}
-                className="rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50"
-              >
-                @{person.username}
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <div className="mb-4 flex items-center gap-2">
+      <div className="directory-search">
         <label htmlFor="people-search" className="sr-only">Search people by name or username</label>
-        <input
+        <SearchField
           ref={inputRef}
           id="people-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={scope === "intouch" ? "Search by name or @username" : `Search ${PLATFORM_META[scope].label}…`}
-          className={`${input} min-w-0 flex-1`}
+          placeholder={scope === "intouch" ? "Name or @username" : `Search ${PLATFORM_META[scope].label}…`}
           autoComplete="off"
         />
         <label htmlFor="search-scope" className="sr-only">Choose which platform to search</label>
@@ -199,7 +179,7 @@ export default function PeopleSearchPage() {
           id="search-scope"
           value={scope}
           onChange={(event) => setScope(event.target.value as SearchScope)}
-          className="h-11 shrink-0 cursor-pointer rounded-full border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-600 shadow-sm transition-colors hover:bg-gray-50 focus:border-emerald-500 focus:outline-none"
+          className="directory-select"
         >
           <option value="intouch">InTouch</option>
           <option value="bluesky">Bluesky</option>
@@ -219,39 +199,39 @@ export default function PeopleSearchPage() {
         ) : isError ? (
           <ErrorState onRetry={() => void (deferredQuery ? searchQuery.refetch() : suggestionsQuery.refetch())}>Could not load people. Try again.</ErrorState>
         ) : users.length === 0 ? (
-          <EmptyState icon="🔍">
+          <EmptyState icon="search">
             {deferredQuery ? "No matching profiles found." : "No more suggestions right now."}
           </EmptyState>
         ) : (
-          <div className={`${activityList} content-enter`}>
+          <div className="directory-results content-enter">
             {users.map((person) => (
               <div
                 key={person.id}
-                className={`${activityRow} motion-safe:animate-[menu-enter_220ms_ease-out]`}
+                className="conversation-row"
               >
                 <Link to={`/u/${person.username}`} className="flex min-w-0 flex-1 items-center gap-3">
-                <Avatar avatarKey={person.avatarKey} username={person.username} size={42} />
+                <Avatar avatarKey={person.avatarKey} username={person.username} size={52} />
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1 text-sm font-semibold text-gray-900">
+                  <span className="flex items-center gap-1 text-base font-semibold">
                     <span className="truncate">{person.displayName || `@${person.username}`}</span>
                     {person.joinedByInvitation && <InvitationBadge />}
                   </span>
                   {person.displayName && (
-                    <span className="block truncate text-xs text-gray-500">@{person.username}</span>
+                    <span className="block truncate text-sm text-gray-500">@{person.username}</span>
                   )}
-                  {person.mutualCount !== undefined && (
+                  {!!person.mutualCount && (
                     <span className="mt-0.5 block text-xs text-gray-500">
                       {person.mutualCount} mutual {person.mutualCount === 1 ? "follow" : "follows"}
                     </span>
                   )}
                 </span>
-                {deferredQuery && <span className="text-xs font-medium text-gray-500">View profile</span>}
+                {deferredQuery && <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" width="18" height="18" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 6 6 6-6 6" /></svg>}
                 </Link>
                 {!deferredQuery && <button type="button" aria-label={`Follow @${person.username}`} disabled={followMutation.isPending} onClick={() => {
                   if (following.current) return;
                   following.current = true;
                   followMutation.mutate(person);
-                }} className={`${btnSecondary} shrink-0 text-xs`}>
+                }} className="directory-follow pressable shrink-0">
                   {followMutation.isPending && followMutation.variables?.id === person.id ? "Following..." : "Follow"}
                 </button>}
               </div>

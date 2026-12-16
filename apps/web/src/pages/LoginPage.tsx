@@ -5,6 +5,7 @@ import { useLocation, useNavigate, Link } from "react-router-dom";
 import { useAuth, ApiError } from "../auth/AuthContext.js";
 import { input, btnPrimary } from "../lib/ui.js";
 import AuthFrame from "../components/AuthFrame.js";
+import PasswordField from "../components/PasswordField.js";
 
 export default function LoginPage() {
   const { login, bootError } = useAuth();
@@ -72,26 +73,18 @@ export default function LoginPage() {
             className={input}
           />
         </label>
-        <label className="auth-field">
-          <span>Password</span>
-          <input
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className={input}
-          />
-        </label>
-        <Link to="/reset-password" className="-mt-1 justify-self-end text-xs font-medium text-gray-600 hover:underline">
-          Forgot password?
-        </Link>
+        <div className="auth-field">
+          <label htmlFor="login-password">Password</label>
+          <PasswordField id="login-password" name="password" autoComplete="current-password"
+            value={password} onChange={(event) => setPassword(event.target.value)} />
+        </div>
+        <Link to="/reset-password" className="auth-recovery">Forgot password?</Link>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <button type="submit" disabled={submitting} className={`${btnPrimary} disabled:opacity-60`}>
           {submitting ? "Logging in…" : "Log in"}
         </button>
       </form>
-      <p className="mt-4 text-sm text-gray-500">
+      <p className="auth-switch">
         Don't have an account?{" "}
         <Link to="/register" className="font-semibold text-[color:var(--glass-accent-text)] hover:underline">
           Sign up

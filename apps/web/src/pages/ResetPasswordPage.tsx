@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, apiFetch } from "../lib/api.js";
 import { btnPrimary, input } from "../lib/ui.js";
 import AuthFrame from "../components/AuthFrame.js";
+import PasswordField from "../components/PasswordField.js";
 
 export default function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
@@ -70,8 +71,14 @@ export default function ResetPasswordPage() {
       ) : token ? (
         <form onSubmit={(event) => void confirmReset(event)} className="auth-form">
           <p className="mb-2 text-sm text-gray-600">Choose a password with at least 8 characters. This will sign out other devices.</p>
-          <input autoComplete="new-password" type="password" minLength={8} required placeholder="New password" value={password} onChange={(event) => setPassword(event.target.value)} className={input} />
-          <input autoComplete="new-password" type="password" minLength={8} required placeholder="Confirm new password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} className={input} />
+          <div className="auth-field">
+            <label htmlFor="next-password">New password</label>
+            <PasswordField id="next-password" autoComplete="new-password" minLength={8} required placeholder="New password" value={password} onChange={(event) => setPassword(event.target.value)} />
+          </div>
+          <div className="auth-field">
+            <label htmlFor="confirm-password">Confirm new password</label>
+            <PasswordField id="confirm-password" autoComplete="new-password" minLength={8} required placeholder="Confirm new password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} />
+          </div>
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <button type="submit" disabled={submitting} className={`${btnPrimary} disabled:opacity-60`}>{submitting ? "Updating…" : "Update password"}</button>
         </form>

@@ -1,9 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { testDatabaseUrl, WEB } from "../testEnvironment.mjs";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API } from "../seed.mjs";
 import { readFile } from "node:fs/promises";
 
-const database = new PrismaClient({ datasourceUrl: "postgresql://app:app@localhost:5432/e2e" });
+const database = new PrismaClient({ datasourceUrl: testDatabaseUrl() });
 test.afterAll(() => database.$disconnect());
 test.beforeEach(async ({ context }, info) => {
   await context.setExtraHTTPHeaders({ "x-forwarded-for": `203.0.113.${info.testId.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) % 240 + 1}` });
@@ -13,7 +14,7 @@ test.beforeEach(async ({ context }, info) => {
 for (const theme of ["light", "dark"]) {
   test(`${theme} feed contains long clickable external links, an invites shortcut and borderless story previews`, async ({ page, context }, info) => {
     await page.addInitScript((value) => localStorage.setItem("intouch:theme", value), theme);
-    const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
+    const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
     const image = await readFile(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url));
     await page.route(/\/media\/story-thumb/, (route) => route.fulfill({ contentType: "image/png", body: image }));
     const url = `https://example.test/@404mediaco/1175083025053424006?source=${"long-link-".repeat(35)}`;
@@ -196,7 +197,7 @@ test("authors see who viewed their story and nobody else can", async ({ page, co
 
 test("browser Back returns to the same place in Friends", async ({ page }, info) => {
   test.skip(info.project.name !== "android", "Mocked cross-origin /feed responses are not applied in the WebKit project");
-  const headers = { "access-control-allow-origin": process.env.E2E_WEB ?? "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
   const now = Date.now();
   const external = (n) => ({ type: "external", id: `external:scroll-${n}`, createdAt: new Date(now - n * 60_000).toISOString(), external: {
     platform: "mastodon", externalId: `scroll-${n}`, authorHandle: `scroll${n}@example.test`, authorName: `Scroll ${n}`, authorAvatarUrl: null,
@@ -275,7 +276,9 @@ test("a new Snap appears in the list live without reloading", async ({ page, bro
 test("typing @ in a post or comment suggests people and inserts the choice", async ({ page, context }) => {
   const list = page.getByRole("listbox", { name: "Mention suggestions" });
   await page.goto("/");
-  const composer = page.locator("form textarea").first();
+  await page.getByRole("button", { name: "Write a post", exact: true }).click();
+  const composer = page.getByRole("textbox", { name: "Write a post" });
+  await expect(composer).toBeFocused();
   await composer.click();
   await composer.pressSequentially("Hi @mi");
   await expect(list.getByRole("option", { name: /@mia/ })).toBeVisible();
@@ -377,7 +380,7 @@ test("app feels native: offline bar, detail slide, tab re-tap and sheet drag", a
 
 for (const platform of ["bluesky", "mastodon", "youtube"]) {
   test(`${platform} feed posts translate into the preferred language and toggle the result`, async ({ page }, info) => {
-    const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+    const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
     await page.route(/\/users\/me\/preferences$/, (route) => route.fulfill({ headers, json: { translationLanguage: "fr" } }));
     await page.route(/\/feed\?/, (route) => route.fulfill({ headers, json: {
       items: [{ type: "external", id: "external:test", createdAt: new Date().toISOString(), external: {
@@ -612,7 +615,7 @@ test("dashboard total sums all recorded buckets and fits mobile", async ({ page,
 });
 
 test("following suggestions smoothly replaces them until no candidates remain", async ({ page }, info) => {
-  const headers = { "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true" };
+  const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
   let candidates = Array.from({ length: 4 }, (_, index) => ({ id: `candidate-${index}`, username: `candidate${index}`, displayName: `Candidate ${index}`, avatarKey: null, createdAt: new Date().toISOString(), mutualCount: 0 }));
   await page.route(/\/users\/suggestions$/, (route) => route.fulfill({ headers, json: { users: candidates.slice(0, 3) } }));
   await page.route(/\/users\/candidate\d\/follow$/, (route) => {
@@ -682,14 +685,20 @@ test("mobile navigation stays at viewport bottom, outside transformed content, a
   expect(surface.bottomPadding).toBeGreaterThanOrEqual(12);
   expect(surface.inset).toBeGreaterThanOrEqual(11);
   expect(surface.width).toBeLessThan(page.viewportSize().width);
-  const field = page.getByRole("textbox").first();
+  await page.getByRole("button", { name: "Write a post", exact: true }).click();
+  const field = page.getByRole("textbox", { name: "Write a post" });
   await field.focus();
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport, "height", { configurable: true, value: window.innerHeight - 300 });
     window.visualViewport.dispatchEvent(new Event("resize"));
   });
   await expect(nav).not.toBeVisible();
+  const dialog = page.getByRole("dialog", { name: "New post" });
+  const keyboardTop = page.viewportSize().height - 300;
+  await expect.poll(async () => { const box = await dialog.boundingBox(); return box.y + box.height; }).toBeLessThanOrEqual(keyboardTop + 1);
   await field.blur();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport, "height", { configurable: true, value: window.innerHeight });
     window.visualViewport.dispatchEvent(new Event("resize"));
@@ -739,7 +748,7 @@ test("horizontal feed swipes change tabs without taking over vertical or edge ge
 
 test("caught-up section stays hidden when every post was already seen", async ({ page }) => {
   await page.route(/\/feed\?/, (route) => route.fulfill({ headers: {
-    "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true",
+    "access-control-allow-origin": WEB, "access-control-allow-credentials": "true",
   }, json: { items: [{ type: "follow", id: "follow-demo", createdAt: new Date().toISOString(),
     follower: { id: "first", username: "mia", displayName: "Mia", avatarKey: null, createdAt: new Date().toISOString() },
     followee: { id: "second", username: "leo", displayName: "Leo", avatarKey: null, createdAt: new Date().toISOString() } }],
@@ -752,7 +761,7 @@ test("caught-up section stays hidden when every post was already seen", async ({
 test("caught-up section appears once only after scrolling through new entries", async ({ page }, info) => {
   const createdAt = new Date().toISOString();
   await page.route(/\/feed\?/, (route) => route.fulfill({ headers: {
-    "access-control-allow-origin": "http://localhost:5173", "access-control-allow-credentials": "true",
+    "access-control-allow-origin": WEB, "access-control-allow-credentials": "true",
   }, json: { items: Array.from({ length: 25 }, (_, index) => ({ type: "follow", id: `follow-${index}`, createdAt,
     follower: { id: "first", username: "mia", displayName: "Mia", avatarKey: null, createdAt },
     followee: { id: "second", username: "leo", displayName: "Leo", avatarKey: null, createdAt } })),
@@ -951,7 +960,7 @@ test("camera uses one transition across the download and permission prompt", asy
 
 test("primary navigation and page edges align across laptop and phone layouts", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  const webOrigin = process.env.E2E_WEB ?? "http://localhost:5173";
+  const webOrigin = WEB;
   await page.route(`${API}/auth/community-rules`, (route) => route.fulfill({
     headers: { "access-control-allow-origin": webOrigin, "access-control-allow-credentials": "true" },
     json: { required: true, version: "2026-12-15" },

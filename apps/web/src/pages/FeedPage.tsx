@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
 import { Link, useLocation, useNavigationType } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import type { FeedItem, FeedPage as FeedPageType, FeedPost } from "@app/shared";
-import { audienceBody, PUBLIC_AUDIENCE } from "../lib/circles.js";
-import type { Audience } from "../lib/circles.js";
-import AudiencePicker from "../components/AudiencePicker.js";
+import PostComposer from "../components/PostComposer.js";
 import { apiFetch } from "../lib/api.js";
-import { mediaUrl, uploadMediaWithInfo } from "../lib/upload.js";
-import { input, btnPrimary, btnSecondary } from "../lib/ui.js";
+import { EmptyState } from "../components/StateMessage.js";
+import { btnPrimary, btnSecondary } from "../lib/ui.js";
 import { useAuth } from "../auth/AuthContext.js";
 import NavBar from "../components/NavBar.js";
 import PageHeader from "../components/PageHeader.js";
@@ -27,15 +24,8 @@ import { useFeedPreferences } from "../lib/feedPreferences.js";
 import Avatar from "../components/Avatar.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import { CardListSkeleton } from "../components/LoadingSkeleton.js";
-import MentionTextarea from "../components/MentionTextarea.js";
 import MusicControls, { MusicIcon } from "../components/music/MusicControls.js";
 import Sheet from "../components/Sheet.js";
-
-const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024;
-
-function formatMegabytes(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 function FollowActivityCard({ item }: { item: Extract<FeedItem, { type: "follow" }> }) {
   return (
@@ -113,26 +103,10 @@ export default function FeedPage() {
   const [pages, setPages] = useState<FeedPageType[]>(() => restoreRef.current?.pages ?? []);
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
-  const [text, setText] = useState("");
-  const [imageKey, setImageKey] = useState<string | null>(null);
-  const [mediaType, setMediaType] = useState<"image" | "video">("image");
-  const [mediaUploading, setMediaUploading] = useState(false);
-  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
-  const [audience, setAudience] = useState<Audience>(PUBLIC_AUDIENCE);
-  const [posting, setPosting] = useState(false);
   const [musicOpen, setMusicOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [postSuccess, setPostSuccess] = useState(false);
-  const [pollEnabled, setPollEnabled] = useState(false);
-  const [pollQuestion, setPollQuestion] = useState("");
-  const [pollOptions, setPollOptions] = useState(["", ""]);
-  const [composerError, setComposerError] = useState<string | null>(null);
-  const [postSendError, setPostSendError] = useState<string | null>(null);
-  const [composerFocused, setComposerFocused] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const postSuccessTimeoutRef = useRef<number | null>(null);
   const feedListRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -279,114 +253,24 @@ export default function FeedPage() {
     }
   }, [feedRows.length, firstPageQuery.isFetching, lastPage?.nextCursor, loadMore, loadMoreError, loadingMore, virtualRows]);
 
-  async function submitPostDraft() {
-    if (!text.trim() && !imageKey && !pollEnabled) return;
-    const normalizedOptions = pollOptions.map((option) => option.trim()).filter(Boolean);
-    if (pollEnabled && (!pollQuestion.trim() || normalizedOptions.length < 2)) {
-      setComposerError("Add a poll question and at least two answers.");
-      return;
-    }
-    if (pollEnabled && new Set(normalizedOptions.map((option) => option.toLocaleLowerCase())).size !== normalizedOptions.length) {
-      setComposerError("Poll answers must be different.");
-      return;
-    }
-    setComposerError(null);
-    setPostSendError(null);
-    if (postSuccessTimeoutRef.current !== null) {
-      window.clearTimeout(postSuccessTimeoutRef.current);
-      postSuccessTimeoutRef.current = null;
-    }
-    setPostSuccess(false);
-    setPosting(true);
-    try {
-      const created = await apiFetch<{ post: FeedPost }>("/posts", {
-        method: "POST",
-        body: JSON.stringify({
-          text: text || undefined,
-          imageKey: imageKey ?? undefined,
-          mediaType: imageKey ? mediaType : undefined,
-          ...audienceBody(audience),
-          poll: pollEnabled ? { question: pollQuestion.trim(), options: normalizedOptions } : undefined,
-        }),
+  function onPublished(post: FeedPost) {
+    const postMatchesView = !formatFiltered ||
+      (mode === "reading" ? !!post.text && !post.imageKey : !!post.imageKey);
+    if (postMatchesView) {
+      queryClient.setQueryData<FeedPageType>(["feed", "first"], (current) => current && {
+        ...current,
+        items: [{ type: "post", id: post.id, createdAt: post.createdAt, post }, ...current.items.filter((item) => !(item.type === "post" && item.id === post.id))],
+        boundaryIndex: current.boundaryIndex ? current.boundaryIndex + 1 : current.boundaryIndex,
       });
-      const postMatchesView = !formatFiltered ||
-        (mode === "reading" ? !!created?.post.text && !created.post.imageKey : !!created?.post.imageKey);
-      if (created?.post && postMatchesView) {
-        queryClient.setQueryData<FeedPageType>(["feed", "first"], (current) => current && {
-          ...current,
-          items: [{ type: "post", id: created.post.id, createdAt: created.post.createdAt, post: created.post }, ...current.items.filter((item) => !(item.type === "post" && item.id === created.post.id))],
-          boundaryIndex: current.boundaryIndex ? current.boundaryIndex + 1 : current.boundaryIndex,
-        });
-      }
-      setPostSuccess(true);
-      postSuccessTimeoutRef.current = window.setTimeout(() => {
-        setPostSuccess(false);
-        postSuccessTimeoutRef.current = null;
-      }, 2000);
-      setText("");
-      setImageKey(null);
-      setMediaType("image");
-      setMediaNotice(null);
-      setAudience(PUBLIC_AUDIENCE);
-      setPollEnabled(false);
-      setPollQuestion("");
-      setPollOptions(["", ""]);
-      setPostSendError(null);
-      setPages([]);
-      await queryClient.invalidateQueries({ queryKey: ["feed", "first"] });
-    } catch (error) {
-      setPostSendError(error instanceof Error
-        ? `${error.message} · Try again.`
-        : "Could not send your post. Try again.");
-    } finally {
-      setPosting(false);
     }
-  }
-
-  const canPost = !!text.trim() || !!imageKey || pollEnabled;
-  const composerOpen = composerFocused || canPost || posting || postSuccess;
-
-  // Collapse only on an outside tap, so native pickers inside the form never dismiss it.
-  useEffect(() => {
-    if (!composerFocused) return;
-    function onPointerDown(event: PointerEvent) {
-      if (!formRef.current?.contains(event.target as Node)) setComposerFocused(false);
-    }
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [composerFocused]);
-
-  useEffect(() => {
-    if (!text && textareaRef.current) textareaRef.current.style.height = "";
-  }, [text]);
-
-  async function onPost(e: FormEvent) {
-    e.preventDefault();
-    await submitPostDraft();
-  }
-
-  async function onSelectImage(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setComposerError(null);
-    setMediaUploading(true);
-    setMediaNotice(file.type.startsWith("video/") && file.size > MAX_VIDEO_UPLOAD_BYTES
-      ? `Compressing ${formatMegabytes(file.size)} video for upload…`
-      : null);
-    try {
-      const upload = await uploadMediaWithInfo(file);
-      setImageKey(upload.key);
-      setMediaType(file.type.startsWith("video/") ? "video" : "image");
-      setMediaNotice(upload.compressed
-        ? `Video reduced from ${formatMegabytes(upload.originalSize)} to ${formatMegabytes(upload.storedSize)} to fit the 50 MB limit.`
-        : null);
-    } catch (error) {
-      setComposerError(error instanceof Error ? error.message : "Media upload failed.");
-      setMediaNotice(null);
-    } finally {
-      setMediaUploading(false);
-    }
+    if (postSuccessTimeoutRef.current !== null) window.clearTimeout(postSuccessTimeoutRef.current);
+    setPostSuccess(true);
+    postSuccessTimeoutRef.current = window.setTimeout(() => {
+      setPostSuccess(false);
+      postSuccessTimeoutRef.current = null;
+    }, 2000);
+    setPages([]);
+    void queryClient.invalidateQueries({ queryKey: ["feed", "first"] });
   }
 
   // Advance the seen marker to the newest item shown in the feed.
@@ -431,204 +315,44 @@ export default function FeedPage() {
           queryClient.invalidateQueries({ queryKey: ["stories"] }),
         ]);
       }} />
-      <PageHeader title="Friends" leading={<FeedViews onLeaveFriends={trackScroll} />} />
+      <PageHeader title="Friends" leading={<FeedViews onLeaveFriends={trackScroll}>
+        {feedPreferences?.suggestionsEnabled && (
+          <button type="button" className="feed-view-link pressable" aria-haspopup="dialog"
+            aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>For You</button>
+        )}
+      </FeedViews>} onMusic={() => setMusicOpen(true)} tools={(
+        <div className="feed-tools">
+          <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen}
+            onClick={() => setMusicOpen(true)} className="desktop-music friends-quick-tool pressable">
+            <MusicIcon />
+          </button>
+          <button type="button" aria-label="Feed settings" title="Feed settings" aria-haspopup="dialog" aria-expanded={sourcesOpen}
+            onClick={() => setSourcesOpen(true)} data-marked={sourcesFiltered} className="friends-quick-tool pressable">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="22" height="22" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
+              <circle cx="9" cy="7" r="2.8" /><circle cx="15" cy="17" r="2.8" />
+            </svg>
+          </button>
+          <PostComposer onPublished={onPublished} musicOpen={musicOpen} onMusic={() => setMusicOpen(true)} />
+        </div>
+      )} />
       <NavBar />
       <StoriesBar showShorts={feedPreferences?.showShorts ?? true} />
-
-      <form ref={formRef} onSubmit={onPost} className="friends-compose mb-2 flex flex-col">
-        <div className="flex min-h-11 items-start gap-1">
-          <span aria-hidden="true" className="friends-compose-pencil">
-            <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M4.5 19.5 5.7 14 15.9 3.8l4.3 4.3L10 18.3l-5.5 1.2Zm9.7-14 4.3 4.3M14 20h6" />
-            </svg>
-          </span>
-          <MentionTextarea
-            ref={textareaRef}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
-            }}
-            onFocus={() => setComposerFocused(true)}
-            placeholder="Write a post…"
-            aria-label="Write a post"
-            className="friends-compose-input min-h-11 min-w-0 flex-1 resize-none border-0 bg-transparent px-0 py-2.5 text-[15px] leading-6 focus:outline-none"
-            rows={1}
-          />
-          <div className="flex shrink-0 items-center gap-0.5">
-            {!composerOpen && <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen}
-              onClick={() => setMusicOpen(true)} className="friends-quick-tool pressable">
-              <MusicIcon />
-            </button>}
-            <button type="button" aria-label="Feed settings" title="Feed settings" aria-haspopup="dialog" aria-expanded={sourcesOpen}
-              onClick={() => setSourcesOpen(true)} data-filtered={sourcesFiltered} className="friends-quick-tool pressable relative gap-1.5">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] shrink-0" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <path d="M4 7h16M7 12h10M10 17h4" />
-              </svg>
-              <span className="hidden text-xs font-semibold min-[360px]:inline">Feed</span>
-              {sourcesFiltered && <span aria-hidden="true" className="friends-filter-dot absolute right-1 top-2 h-1.5 w-1.5 rounded-full" />}
-            </button>
-          </div>
-        </div>
-        {imageKey && (mediaType === "video" ? (
-          <video src={mediaUrl(imageKey)} controls playsInline preload="metadata" className="max-h-64 w-full rounded-lg bg-black" />
-        ) : (
-          <img src={mediaUrl(imageKey)} alt="" className="max-h-48 rounded-lg object-cover" />
-        ))}
-        {mediaNotice && <p role="status" className="text-xs text-blue-700">{mediaNotice}</p>}
-        {pollEnabled && (
-          <div className="flex flex-col gap-2 rounded-lg border border-gray-200 p-3">
-            <input
-              value={pollQuestion}
-              onChange={(event) => setPollQuestion(event.target.value)}
-              placeholder="Ask a question..."
-              maxLength={180}
-              className={input}
-            />
-            {pollOptions.map((option, index) => (
-              <div key={index} className="flex items-center gap-2">
-                <input
-                  value={option}
-                  onChange={(event) => setPollOptions((current) => current.map((value, optionIndex) => optionIndex === index ? event.target.value : value))}
-                  placeholder={`Answer ${index + 1}`}
-                  maxLength={80}
-                  className={`${input} min-w-0 flex-1`}
-                />
-                {pollOptions.length > 2 && (
-                  <button
-                    type="button"
-                    onClick={() => setPollOptions((current) => current.filter((_, optionIndex) => optionIndex !== index))}
-                    aria-label={`Remove answer ${index + 1}`}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg text-gray-500 hover:bg-gray-100"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
-            {pollOptions.length < 4 && (
-              <button
-                type="button"
-                onClick={() => setPollOptions((current) => [...current, ""])}
-                className="self-start text-xs font-semibold text-blue-700 hover:underline"
-              >
-                + Add answer
-              </button>
-            )}
-          </div>
-        )}
-        {composerError && <p role="alert" className="text-xs text-red-600">{composerError}</p>}
-        <div
-          className={`grid transition-[grid-template-rows,opacity] duration-150 ease-out ${composerOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
-          aria-hidden={!composerOpen}
-          ref={(element) => { if (element) element.inert = !composerOpen; }}
-        >
-          <div className="min-h-0 overflow-hidden">
-            <div className="flex items-center gap-1.5 border-t border-gray-100 pb-5 pt-2.5">
-              <AudiencePicker value={audience} onChange={setAudience} showHint={false} stacked className="min-w-0" />
-              <button
-                type="button"
-                onClick={() => {
-                  setPollEnabled((enabled) => !enabled);
-                  setComposerError(null);
-                }}
-                aria-pressed={pollEnabled}
-                aria-label={pollEnabled ? "Remove poll" : "Add poll"}
-                title={pollEnabled ? "Remove poll" : "Add poll"}
-                className={`flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 text-xs font-semibold transition-[background-color,color,transform] active:scale-95 ${pollEnabled ? "border-blue-500 bg-blue-50 text-blue-700" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5 20V10M12 20V4M19 20v-7" />
-                </svg>
-                <span className="hidden min-[420px]:inline">{pollEnabled ? "Remove poll" : "Add poll"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={mediaUploading}
-                aria-label={imageKey ? "Change photo or video" : "Add photo or video"}
-                title={imageKey ? "Change photo or video" : "Add photo or video"}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-[background-color,color,transform] active:scale-90 disabled:opacity-50 ${imageKey ? "border-fuchsia-300 bg-fuchsia-50 text-fuchsia-700" : "border-gray-200 text-gray-600 hover:bg-gray-50"}`}
-              >
-                {mediaUploading ? (
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                ) : (
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px]" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" />
-                    <circle cx="9" cy="10" r="1.6" />
-                    <path d="m4 17 5-4.5 3.5 3L15.5 13 20 17" />
-                  </svg>
-                )}
-              </button>
-              <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen} onClick={() => setMusicOpen(true)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gray-200 text-gray-600 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
-                <MusicIcon />
-              </button>
-              <button
-                type="submit"
-                disabled={posting || mediaUploading || (!canPost && !postSuccess)}
-                aria-label={postSuccess ? "Post published" : "Post"}
-                className={`${btnPrimary} relative ml-auto h-9 w-[4.25rem] shrink-0 overflow-hidden rounded-full px-0 text-sm font-semibold transition-[background-color,opacity] duration-300 ease-in-out focus-visible:ring-2 focus-visible:ring-offset-2 ${postSuccess ? "bg-green-600 hover:bg-green-700 focus-visible:ring-green-600" : "bg-black hover:bg-gray-800 focus-visible:ring-black"} ${!canPost && !postSuccess ? "opacity-40" : ""}`}
-              >
-                <span aria-hidden="true" className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-300 ease-out ${postSuccess ? "scale-90 opacity-0" : "scale-100 opacity-100"}`}>
-                  Post
-                </span>
-                <span aria-hidden="true" className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-300 ease-out ${postSuccess ? "scale-100 opacity-100" : "scale-75 opacity-0"}`}>
-                  <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m5 12 4.5 4.5L19 7" />
-                  </svg>
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*,video/mp4,video/webm,video/quicktime"
-          disabled={mediaUploading}
-          className="hidden"
-          onChange={(e) => void onSelectImage(e)}
-        />
-      </form>
+      {postSuccess && <p role="status" className="post-published">Post published</p>}
 
       {user && <Sheet open={musicOpen} title="Music" onClose={() => setMusicOpen(false)} tall>
         <MusicControls username={user.username} isOwnProfile showFriendActivity />
       </Sheet>}
-      {user && <Sheet open={sourcesOpen} title="Feed settings" onClose={() => setSourcesOpen(false)} className="feed-panel">
+      {user && <Sheet open={sourcesOpen} title="Feed settings" onClose={() => setSourcesOpen(false)}>
         <FeedControls userId={user.id} onFeedChanged={onFeedChanged} />
       </Sheet>}
       {user && feedPreferences?.suggestionsEnabled && (
-        <>
-          <button type="button" className="feed-discover pressable mb-1 ml-auto flex w-fit items-center gap-2 rounded-lg px-2 text-left"
-            aria-haspopup="dialog" aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-[18px] w-[18px]">
-              <path d="M12 3 14.4 9.6 21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3Z" />
-            </svg>
-            <span className="text-sm font-semibold">For You</span>
-            <span aria-hidden="true" className="text-sm">›</span>
-          </button>
-          <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall className="feed-panel">
-            <FeedSuggestions userId={user.id} preferences={feedPreferences} onOpenSettings={() => {
-              setSuggestionsOpen(false);
-              setSourcesOpen(true);
-            }} />
-          </Sheet>
-        </>
-      )}
-
-      {postSendError && (
-        <div role="alert" className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          <span className="min-w-0 flex-1">{postSendError}</span>
-          <button
-            type="button"
-            onClick={() => void submitPostDraft()}
-            disabled={posting || mediaUploading}
-            className="shrink-0 rounded-lg border border-red-300 bg-white px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
-          >
-            Retry
-          </button>
-        </div>
+        <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall>
+          <FeedSuggestions userId={user.id} preferences={feedPreferences} onOpenSettings={() => {
+            setSuggestionsOpen(false);
+            setSourcesOpen(true);
+          }} />
+        </Sheet>
       )}
 
       {firstPageQuery.isLoading && <CardListSkeleton rows={3} compact />}
@@ -688,10 +412,13 @@ export default function FeedPage() {
       )}
 
       {!lastPage?.nextCursor && allPages.length > 0 && feedRows.length === 0 && (
-        <div className="py-12 text-center">
-          <p className="text-sm text-gray-500">{formatFiltered ? "No posts match this view right now." : "Posts from people you follow will appear here."}</p>
-          <Link to="/people" className={`${btnSecondary} mt-3 inline-flex items-center text-sm`}>Find friends</Link>
-        </div>
+        <EmptyState icon={formatFiltered ? "posts" : "people"}
+          hint={formatFiltered ? "Try another view to see more posts." : "Posts from people you follow will appear here."}
+          action={formatFiltered
+            ? <button type="button" className={btnSecondary} onClick={() => setSourcesOpen(true)}>Change filters</button>
+            : <Link to="/people" className={`${btnPrimary} inline-flex items-center`}>Find friends</Link>}>
+          {formatFiltered ? "No posts match this view right now." : "Start with a friend"}
+        </EmptyState>
       )}
       {!lastPage?.nextCursor && feedRows.length > 0 && (
         !hasNewFeedItems || feedRows.some((row) => row.kind === "boundary")

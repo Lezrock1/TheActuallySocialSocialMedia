@@ -218,38 +218,26 @@ export default function StoryComposer({
       />
 
       {!hasMedia && !recorder.recording && (
-        <div className="grid grid-cols-2 gap-3 py-2">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex flex-col items-center gap-2 rounded-2xl border border-gray-200 bg-gradient-to-br from-fuchsia-50 to-white px-4 py-7 text-sm font-semibold text-gray-800 transition-transform hover:border-gray-300 active:scale-[0.98]"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-8 w-8 text-fuchsia-600" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="6" width="18" height="14" rx="3" />
-              <circle cx="12" cy="13" r="3.5" />
-              <path d="m8 6 1.5-2.5h5L16 6" />
+        <div className="story-actions">
+          <p className="mb-2 text-sm text-[color:var(--secondary-text)]">Stories disappear after 24 hours.</p>
+          <button type="button" aria-label="Photo" onClick={() => fileInputRef.current?.click()}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="4" /><circle cx="9" cy="10" r="1.8" />
+              <path d="m4 17 4-3 3 2 5-5 5 5" />
             </svg>
-            Photo
+            <span>Photo<small>Choose from your library</small></span>
           </button>
-          <button
-            type="button"
-            onClick={() => void recorder.start()}
-            disabled={!isAudioRecordingSupported()}
-            className="flex flex-col items-center gap-2 rounded-2xl border border-gray-200 bg-gradient-to-br from-indigo-50 to-white px-4 py-7 text-sm font-semibold text-gray-800 transition-transform hover:border-gray-300 active:scale-[0.98] disabled:opacity-50"
-          >
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-8 w-8 text-indigo-600" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="9" y="3" width="6" height="12" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+          <button type="button" aria-label="Voice" onClick={() => void recorder.start()} disabled={!isAudioRecordingSupported()}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4" />
             </svg>
-            Voice
+            <span>Voice<small>{isAudioRecordingSupported()
+              ? `Record up to ${MAX_STORY_AUDIO_MS / 1000} seconds`
+              : "Recording unavailable in this browser"}</small></span>
           </button>
-          <p className="col-span-2 text-center text-xs leading-5 text-gray-500">
-            Stories disappear after 24 hours. Voice stories can be up to {MAX_STORY_AUDIO_MS / 1000} seconds.
-          </p>
-          <p className="col-span-2 text-center text-[11px] leading-4 text-gray-400">
-            {isAudioRecordingSupported()
-              ? "Microphone is used only while recording. Audio stories follow your audience settings but are not end-to-end encrypted; chat voice messages are."
-              : "This browser cannot record audio. Choose a photo instead. Audio stories are not end-to-end encrypted."}
+          <p className="mt-3 text-xs leading-5 text-[color:var(--secondary-text)]">
+            {isAudioRecordingSupported() && "Your microphone is only active while recording. "}
+            Voice stories follow your audience settings and aren’t end-to-end encrypted.
           </p>
         </div>
       )}
@@ -281,17 +269,22 @@ export default function StoryComposer({
 
       {hasMedia && (
         <div className="flex flex-col gap-4">
-          <div className="relative mx-auto flex aspect-[9/16] max-h-64 w-36 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-500 to-fuchsia-500">
+          <div className="relative mx-auto flex aspect-[9/16] max-h-64 w-36 items-center justify-center overflow-hidden rounded-2xl bg-[#191c22]">
             {imageUrl ? (
               <img src={imageUrl} alt="Story preview" className="h-full w-full object-cover" />
             ) : (
-              <span className="text-xs font-semibold text-white/90">Voice story</span>
+              <span className="flex flex-col items-center gap-2 text-sm font-semibold text-white/90">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="32" height="32" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                  <path d="M3 10v4m4.5-8v12M12 3v18m4.5-13v8M21 10v4" />
+                </svg>
+                Voice story
+              </span>
             )}
             <button
               type="button"
               onClick={() => { setImage(null); if (!audio) reset(); }}
               aria-label="Remove photo"
-              className={`absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white ${imageUrl ? "" : "hidden"}`}
+              className={`absolute right-1.5 top-1.5 flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white ${imageUrl ? "" : "hidden"}`}
             >
               ×
             </button>
@@ -306,7 +299,7 @@ export default function StoryComposer({
                 type="button"
                 onClick={() => { setAudio(null); setPeaks([]); }}
                 aria-label="Remove voice"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-gray-200"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-gray-500 hover:bg-gray-200"
               >
                 ×
               </button>
@@ -333,8 +326,8 @@ export default function StoryComposer({
           />
 
           <div className="flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-gray-600">Visible to</span>
-            <AudiencePicker value={audience} onChange={setAudience} />
+            <span className="shrink-0 text-sm font-medium">Visible to</span>
+            <AudiencePicker value={audience} onChange={setAudience} className="composer-audience" />
           </div>
 
           <div className="rounded-2xl border border-gray-200 p-3">
