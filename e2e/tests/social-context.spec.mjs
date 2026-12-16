@@ -205,6 +205,7 @@ test("Chat releases a late microphone grant and plays an encrypted voice message
     expect(uploads).toBe(2);
     const play = recipient.getByRole("button", { name: "Play voice message" });
     await expect(play).toBeVisible();
+    await expect(recipient.getByRole("button", { name: "Voice clip" })).toHaveCount(0);
     let attempts = 0;
     await recipient.route(/\/media\/[^/]+$/, (route) => {
       if (route.request().method() !== "GET" || attempts++ > 0) return route.continue();
@@ -344,11 +345,14 @@ test("Chat shows typing live, sends one bubble per message and swipes to reply",
     await sender.goto(`/dms?conversation=${conversationId}`);
     await recipient.goto(`/dms?conversation=${conversationId}`);
     const field = sender.getByRole("textbox", { name: "Message", exact: true });
-    await expect(recipient.getByText(/End-to-end encrypted · Online now/)).toBeVisible();
+    const header = recipient.locator(".chat-conversation-header");
+    await expect(header.locator('[data-online="true"]')).toBeVisible();
+    const restingHeight = (await header.boundingBox()).height;
     await field.pressSequentially("Hel");
     const recipientChat = recipient.getByRole("region", { name: "Conversation", exact: true });
     const typing = recipientChat.getByText("typing", { exact: true }).filter({ visible: true });
     await expect(typing).toBeVisible();
+    expect((await header.boundingBox()).height).toBe(restingHeight);
     await field.fill("");
     await expect(typing).toHaveCount(0);
 
@@ -378,6 +382,13 @@ test("Chat shows typing live, sends one bubble per message and swipes to reply",
     await recipient.mouse.up();
     await expect(recipient.getByText(/Replying to @leo/)).toBeVisible();
     await expect.poll(() => bubble.evaluate((node) => node.style.transform)).toBe("");
+    const shared = "https://example.test/coffee";
+    await field.fill(shared);
+    await sender.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect(recipientChat.getByText(shared, { exact: true })).toBeVisible();
+    await recipient.getByRole("button", { name: "More message options" }).click();
+    const links = recipient.getByRole("region", { name: "Shared links" });
+    await expect(links.getByRole("link")).toHaveAttribute("href", shared);
   } finally { await mia.close(); }
 });
 
@@ -482,6 +493,7 @@ test("Snap quick replies keep an encrypted thumbnail and identify the source in 
     await expect.poll(() => preview.evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
     await expect(replyCard.getByText("Snap reply", { exact: true })).toBeVisible();
     await expect(replyCard).toContainText("@mia");
+    await expect(page.getByRole("button", { name: "Voice clip" })).toHaveCount(0);
     await expect(page.getByText("This is my Snap reply", { exact: true })).toBeVisible();
     const messages = (await (await context.request.get(`${API}/conversations/${conversationId}/messages`)).json()).messages;
     const reply = messages.find((message) => message.mediaKey);

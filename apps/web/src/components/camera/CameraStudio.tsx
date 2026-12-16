@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createSnapSchema } from "@app/shared";
 import type { CreateSnapInput, PublicUser, SnapStreakSummary } from "@app/shared";
@@ -117,8 +117,8 @@ export default function CameraStudio({
   const dark = theme === "dark";
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
-  const [previewFailed, setPreviewFailed] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ file: File; url: string; failed: boolean } | null>(null);
+  const currentPreview = preview?.file === file ? preview : null;
   const [target, setTarget] = useState<ShareTarget>(momentMode ? "moment" : "post");
   const [caption, setCaption] = useState("");
   const [audience, setAudience] = useState<Audience>(PUBLIC_AUDIENCE);
@@ -154,13 +154,15 @@ export default function CameraStudio({
     [friends, streaks, followingData]
   );
 
-  useEffect(() => {
+  // A file replacement must never mount the previous (possibly broken) URL
+  // again. Late decode failures only apply to the preview that started them.
+  useLayoutEffect(() => {
     if (!file) {
-      setPreviewUrl(null);
+      setPreview(null);
       return;
     }
     const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
+    setPreview({ file, url, failed: false });
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
@@ -253,7 +255,6 @@ export default function CameraStudio({
     requestId.current = null;
     storyUpload.current = {};
     snapUpload.current = null;
-    setPreviewFailed(false);
     setFile(fileFromCamera);
     setError(null);
     setMissingKeys([]);
@@ -261,7 +262,7 @@ export default function CameraStudio({
 
   const captionLimit = target === "post" ? 2000 : target === "moment" ? 200 : 500;
   const tooLong = caption.length > captionLimit;
-  const mediaIssue = file && (cameraMediaIssue(file, target === "snap") ?? (previewFailed ? unreadablePhoto : null));
+  const mediaIssue = file && (cameraMediaIssue(file, target === "snap") ?? (currentPreview?.failed ? unreadablePhoto : null));
 
   async function share() {
     if (sendingLock.current || !file || mediaIssue || tooLong || (target === "snap" && recipients.length === 0)) return;
@@ -431,10 +432,12 @@ export default function CameraStudio({
 
           <div className={snap ? "flex items-center gap-3" : "flex flex-col gap-3"}>
             <div className={snap ? "camera-thumbnail" : "camera-preview"}>
-              {previewFailed && <span className="text-sm text-[color:var(--secondary-text)]">No preview</span>}
-              {previewUrl && !previewFailed && (isVideo
-                ? <video src={previewUrl} autoPlay loop muted playsInline controls aria-label="Video preview" />
-                : <img src={previewUrl} alt="Photo preview" onError={() => setPreviewFailed(true)} />)}
+              {currentPreview?.failed && <span className="text-sm text-[color:var(--secondary-text)]">No preview</span>}
+              {currentPreview && !currentPreview.failed && (isVideo
+                ? <video key={currentPreview.url} src={currentPreview.url} autoPlay loop muted playsInline controls aria-label="Video preview" />
+                : <img key={currentPreview.url} src={currentPreview.url} alt="Photo preview" onError={() => {
+                    setPreview((latest) => latest === currentPreview ? { ...currentPreview, failed: true } : latest);
+                  }} />)}
             </div>
             <label className="flex min-w-0 flex-1 flex-col gap-1">
               <span className="sr-only">Caption</span>
