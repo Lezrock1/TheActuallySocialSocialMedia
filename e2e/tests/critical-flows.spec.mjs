@@ -213,12 +213,14 @@ test.describe("Drafts", () => {
     const choose = page.waitForEvent("filechooser");
     await camera.getByRole("button", { name: "Choose another file" }).click();
     await (await choose).setFiles(image);
+    const replacement = camera.getByAltText("Photo preview");
+    await expect(replacement).toBeVisible();
+    await expect.poll(() => replacement.evaluate((photo) => photo.complete && photo.naturalWidth > 0)).toBe(true);
     await expect(camera.getByRole("alert")).toHaveCount(0);
     await expect(camera.getByPlaceholder("Add a caption…")).toHaveValue("Keep this caption");
     expect(uploadAttempts).toBe(0);
     const destination = camera.getByRole("group", { name: "Share to" });
     await expect(destination.getByRole("button", { name: "Snap" })).toHaveAttribute("aria-pressed", "true");
-    await expect(camera.getByAltText("Photo preview")).toBeVisible();
     await destination.getByRole("button", { name: "Post" }).click();
     const caption = camera.getByPlaceholder("Add a caption…");
     const text = "a".repeat(501);
