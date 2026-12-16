@@ -903,8 +903,17 @@ html[data-theme="dark"] :is(.mobile-dock-surface, .dock-link, .app-page)[data-se
 .dock-camera { background: #80329a; color: #fff; }
 .dock-camera:hover { background-color: #6f238c; }
 .desktop-dock {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding-block: max(0.45rem, env(safe-area-inset-top)) 0.45rem;
   border-bottom: 1px solid var(--glass-line);
-  padding-block-end: 0.45rem;
+  background: var(--page-background);
+}
+@media (min-width: 640px) and (max-width: 1151px) {
+  /* Restrict the sticky clearance to content so focusing a tab leaves the feed in place. */
+  .desktop-dock ~ :is(:focus, :target),
+  .desktop-dock ~ * :is(:focus, :target) { scroll-margin-top: calc(4rem + env(safe-area-inset-top)); }
 }
 .desktop-dock-tabs {
   display: flex;

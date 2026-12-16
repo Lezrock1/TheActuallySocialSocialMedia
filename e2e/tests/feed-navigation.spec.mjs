@@ -195,37 +195,40 @@ test("authors see who viewed their story and nobody else can", async ({ page, co
   }
 });
 
-test("browser Back returns to the same place in Friends", async ({ page }, info) => {
-  test.skip(info.project.name !== "android", "Mocked cross-origin /feed responses are not applied in the WebKit project");
-  const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
-  const now = Date.now();
-  const external = (n) => ({ type: "external", id: `external:scroll-${n}`, createdAt: new Date(now - n * 60_000).toISOString(), external: {
-    platform: "mastodon", externalId: `scroll-${n}`, authorHandle: `scroll${n}@example.test`, authorName: `Scroll ${n}`, authorAvatarUrl: null,
-    profileUrl: "https://example.test/profile", text: `Scroll item ${n}`, mediaUrl: null, thumbnailUrl: null, url: `https://example.test/${n}`, publishedAt: new Date(now - n * 60_000).toISOString(),
-  } });
-  const chunk = (start, next) => ({ items: Array.from({ length: 12 }, (_, index) => external(start + index)), nextCursor: next, caughtUp: false, boundaryIndex: null });
-  await page.route(/\/feed\?/, (route) => {
-    const cursor = new URL(route.request().url()).searchParams.get("cursor");
-    return route.fulfill({ headers, json: cursor === "c2" ? chunk(24, null) : cursor === "c1" ? chunk(12, "c2") : chunk(0, "c1") });
+for (const viewport of [{ width: 390, height: 664 }, { width: 900, height: 840 }]) {
+  test(`browser Back returns to the same place in Friends at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const headers = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" };
+    const now = Date.now();
+    const external = (n) => ({ type: "external", id: `external:scroll-${n}`, createdAt: new Date(now - n * 60_000).toISOString(), external: {
+      platform: "mastodon", externalId: `scroll-${n}`, authorHandle: `scroll${n}@example.test`, authorName: `Scroll ${n}`, authorAvatarUrl: null,
+      profileUrl: "https://example.test/profile", text: `Scroll item ${n}`, mediaUrl: null, thumbnailUrl: null, url: `https://example.test/${n}`, publishedAt: new Date(now - n * 60_000).toISOString(),
+    } });
+    const chunk = (start, next) => ({ items: Array.from({ length: 12 }, (_, index) => external(start + index)), nextCursor: next, caughtUp: false, boundaryIndex: null });
+    await page.route(/\/feed\?/, (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      return route.fulfill({ headers, json: cursor === "c2" ? chunk(24, null) : cursor === "c1" ? chunk(12, "c2") : chunk(0, "c1") });
+    });
+    await page.goto("/");
+    await expect(page.getByText("Scroll item 0", { exact: true })).toBeVisible();
+    for (let step = 0; step < 12; step++) {
+      await page.evaluate(() => window.scrollBy(0, 1200));
+      await page.waitForTimeout(250);
+      if (await page.getByText("Scroll item 30", { exact: true }).count()) break;
+    }
+    await expect(page.getByText(/Scroll item (2[4-9]|3\d)$/).first()).toBeAttached();
+    const target = await page.evaluate(() => Math.round(scrollY));
+    expect(target).toBeGreaterThan(3000);
+    const alerts = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: /\bAlerts\b/ });
+    await expect(alerts).toBeInViewport({ ratio: 0.9 });
+    await alerts.click();
+    await expect(page).toHaveURL(/\/notifications/);
+    await expect(alerts).toHaveAttribute("aria-current", "page");
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect.poll(() => page.evaluate((y) => Math.abs(scrollY - y), target)).toBeLessThan(150);
   });
-  await page.goto("/");
-  await expect(page.getByText("Scroll item 0", { exact: true })).toBeVisible();
-  let target = 0;
-  for (let step = 0; step < 12; step++) {
-    await page.evaluate(() => window.scrollBy(0, 1200));
-    await page.waitForTimeout(250);
-    if (await page.getByText("Scroll item 30", { exact: true }).count()) break;
-  }
-  await expect(page.getByText(/Scroll item (2[4-9]|3\d)$/).first()).toBeAttached();
-  target = await page.evaluate(() => Math.round(scrollY));
-  expect(target).toBeGreaterThan(3000);
-  await page.locator('a[href="/notifications"]:visible').first().click();
-  await expect(page).toHaveURL(/\/notifications/);
-  await page.goBack();
-  await expect(page).toHaveURL(/\/$/);
-  await expect.poll(() => page.evaluate(() => Math.round(scrollY)), { timeout: 5000 }).toBeGreaterThan(target - 150);
-  expect(await page.evaluate(() => Math.round(scrollY))).toBeLessThan(target + 150);
-});
+}
 
 test("Story viewer follows a downward swipe and closes past the threshold", async ({ page, context }, info) => {
   const media = await context.request.post(`${API}/media`, { multipart: { file: { name: "story.png", mimeType: "image/png", buffer: await readFile(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url)) } } });
