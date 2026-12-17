@@ -116,7 +116,7 @@ test.describe("Drafts", () => {
 
   test("post editor restores a dismissed draft, recovers from failure and accepts one retry", async ({ page, context, browserName }) => {
     await page.setViewportSize({ width: 390, height: 664 });
-    const caption = `Morning walk ${browserName} ${Date.now()}`;
+    const caption = `Morning walk\n${browserName} ${Date.now()}`;
     let submissions = 0;
     let uploaded = 0;
     let postId;
@@ -175,14 +175,24 @@ test.describe("Drafts", () => {
       await expect(post).toHaveCount(1);
       expect(submissions).toBe(2);
       expect(uploaded).toBe(1);
-      // A one-line photo post should leave its controls above the floating navigation.
+      // Leave room for two caption lines and the raised camera on compact phones.
       const actions = post.locator(".feed-card-action");
-      const dock = page.locator(".mobile-dock-surface");
-      await expect.poll(async () => {
-        const top = (await dock.boundingBox())?.y ?? 0;
-        const buttons = await actions.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
-        return buttons.length >= 2 && buttons.every(({ bottom, height, width }) => bottom <= top && height >= 44 && width >= 44);
-      }).toBe(true);
+      const camera = page.locator(".mobile-dock-surface .dock-camera");
+      for (const viewport of [{ width: 375, height: 627 }, { width: 320, height: 568 }, upright]) {
+        await page.setViewportSize(viewport);
+        await expect.poll(async () => {
+          const top = (await camera.boundingBox())?.y ?? 0;
+          const buttons = await actions.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().toJSON()));
+          return buttons.length >= 2 && buttons.every(({ bottom, height, width }) => bottom + 5 <= top && height >= 44 && width >= 44);
+        }, { message: `Post actions clear the camera at ${viewport.width}×${viewport.height}` }).toBe(true);
+      }
+      // In shorter windows the photo keeps its aspect ratio. A scroll reveals every action.
+      await page.setViewportSize({ width: 320, height: 480 });
+      const photo = await post.locator(".feed-image-frame").boundingBox();
+      expect(photo.height).toBeCloseTo(photo.width * 0.75, 0);
+      await actions.first().evaluate((node) => node.scrollIntoView({ block: "end", behavior: "instant" }));
+      for (const action of await actions.all()) await expectTappable(action);
+      await page.setViewportSize(upright);
       await post.getByRole("button", { name: "Post options" }).click();
       const options = page.getByRole("dialog", { name: "Post options" });
       await expect(options.getByRole("link", { name: "Open post" })).toHaveAttribute("href", `/post/${postId}`);
