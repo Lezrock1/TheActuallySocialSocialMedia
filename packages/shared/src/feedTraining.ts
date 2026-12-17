@@ -45,6 +45,7 @@ const topics = [
   "gaming games videogames videospiele zocken gamedev indiegames nintendo playstation xbox esports",
   "food essen kochen baking backen cooking rezept rezepte recipes recipe küche lecker vegetarian vegan",
   "film movies kino filme cinema series serien movie netflix trailer",
+  "education bildung lernen unterricht studying study tutorial schule wissen",
   "books book bücher lesen literatur literature roman reading booksky bookstodon",
   "tech technology technologie technik gadgets smartphone iphone android software code coding programmieren javascript linux opensource",
   "ai ki llm chatgpt machinelearning artificialintelligence künstlicheintelligenz robotics roboter",
@@ -58,6 +59,12 @@ const groups = new Map(topics.flatMap(line => {
   const words = line.split(" ");
   return words.map(term => [term, words[0]] as const);
 }));
+// Link clearly defined video categories to terms on other platforms.
+// Broad buckets such as Entertainment do not imply a specific interest.
+const videoGroups: Record<string, string> = {
+  "1": "film", "2": "cars", "10": "music", "15": "animals", "17": "sport", "19": "travel",
+  "20": "gaming", "23": "comedy", "25": "news", "27": "education",
+};
 const common = new Set(("this that those these their they them with from some just into what when only really like best more " +
   "will have about make made than been your here today there would could should first every which where being after before " +
   "watch video post youtube mastodon bluesky share link shorts thread https " +
@@ -77,6 +84,10 @@ function getSignals(item: PickItem) {
   const tags = extractHashtags(text).slice(0, 4);
   const words = [...new Set(text.match(/[\p{L}\p{N}]+/gu) ?? [])].filter(word => !common.has(word));
   const categories = new Set<string>();
+  if (item.type === "external" && item.external.platform === "youtube") {
+    const group = groups.get(videoGroups[item.external.videoCategoryId ?? ""]);
+    if (group) categories.add(group);
+  }
   for (const word of words) {
     const group = groups.get(word);
     if (group) categories.add(group);

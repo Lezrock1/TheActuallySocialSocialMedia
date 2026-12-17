@@ -100,7 +100,7 @@ export async function feedPreferenceRoutes(app: FastifyInstance): Promise<void> 
   });
 
   app.get<{ Querystring: { session?: string; page?: string } }>("/feed/suggestions/discover", { preHandler: requireAuth }, async (request, reply) => {
-    const page = z.string().regex(/^\d{1,2}$/).transform(Number).safeParse(request.query.page ?? "0");
+    const page = z.string().regex(/^\d{1,3}$/).transform(Number).safeParse(request.query.page ?? "0");
     if (!page.success) return reply.code(400).send({ error: "Invalid discovery page" });
     const sessionId = sessionIdSchema.safeParse(request.query.session);
     if (!sessionId.success) return reply.code(400).send({ error: "Invalid For You session" });

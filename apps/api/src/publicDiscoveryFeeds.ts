@@ -162,7 +162,7 @@ function mastodonFeed(instance: Instance, path: string, video = false): Job {
 interface Video {
   id: string;
   status?: { privacyStatus?: string; uploadStatus?: string };
-  snippet?: { title: string; publishedAt: string; channelId: string; channelTitle: string; liveBroadcastContent?: string };
+  snippet?: { title: string; publishedAt: string; channelId: string; channelTitle: string; categoryId?: string; liveBroadcastContent?: string };
   contentDetails?: { duration?: string; contentRating?: { ytRating?: string } };
 }
 
@@ -174,6 +174,7 @@ export function fromYouTube({ id, snippet, status, contentDetails }: Video): Ext
     platform: "youtube", externalId: id, text: snippet.title, authorName: snippet.channelTitle,
     authorHandle: snippet.channelTitle, authorAvatarUrl: null, profileUrl: "https://www.youtube.com/channel/" + snippet.channelId,
     url: "https://www.youtube.com/watch?v=" + id, publishedAt: snippet.publishedAt, mediaUrl: null,
+    videoCategoryId: snippet.categoryId,
     isShort: youtubeDiscoveryShort(contentDetails?.duration, snippet.title),
     thumbnailUrl: "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg",
   }];
@@ -182,15 +183,67 @@ export function fromYouTube({ id, snippet, status, contentDetails }: Video): Ext
 async function youtubeVideos(key: string, filter: Record<string, string>, signal: AbortSignal) {
   const query = new URLSearchParams({
     ...filter, part: "snippet,status,contentDetails",
-    fields: "items(id,snippet(title,publishedAt,channelId,channelTitle,liveBroadcastContent),status(privacyStatus,uploadStatus),contentDetails(duration,contentRating))",
+    fields: "items(id,snippet(title,publishedAt,channelId,channelTitle,categoryId,liveBroadcastContent),status(privacyStatus,uploadStatus),contentDetails(duration,contentRating))",
   });
   const data: { items: Video[] } = JSON.parse(await read("https://www.googleapis.com/youtube/v3/videos?" + query,
     signal, { "x-goog-api-key": key }));
   return data.items.slice(0, 50).flatMap(fromYouTube);
 }
 
+// Public category IDs in Germany and the US. Travel (19) and education
+// (27) have empty or very sparse charts. Query only these two categories
+// by recent video IDs, independent of anyone's activity or preferences.
+const chartIds = ["0", "1", "2", "10", "15", "17", "20", "22", "23", "24", "25", "26", "28"];
+const charts = new Map<string, { posts: ExternalFeedPost[]; expiresAt: number }>();
+const searches = new Map<string, { ids: string[]; expiresAt: number }>();
+const HOUR = 60 * 60 * 1000;
+
 function popularVideos(key: string, regionCode: string, videoCategoryId: string): Job {
-  return signal => youtubeVideos(key, { chart: "mostPopular", maxResults: "50", regionCode, videoCategoryId }, signal);
+  return async signal => {
+    const id = regionCode + ":" + videoCategoryId;
+    const cached = charts.get(id);
+    if (cached && cached.expiresAt > Date.now()) return cached.posts;
+    const posts = await youtubeVideos(key, { chart: "mostPopular", maxResults: "50", regionCode, videoCategoryId }, signal);
+    charts.set(id, { posts, expiresAt: Date.now() + HOUR / 2 });
+    return posts;
+  };
+}
+
+function recentVideos(key: string, regionCode: string, videoCategoryId: string): Job {
+  return async signal => {
+    const id = regionCode + ":" + videoCategoryId;
+    let cached = searches.get(id);
+    if (!cached || cached.expiresAt <= Date.now()) {
+      // Keep search quota bounded even during a provider outage. Cache
+      // only IDs and check public availability again on each refresh.
+      searches.set(id, { ids: [], expiresAt: Date.now() + HOUR });
+      const query = new URLSearchParams({
+        type: "video", part: "snippet", fields: "items(id/videoId)", maxResults: "50",
+        order: "viewCount", regionCode, videoCategoryId, safeSearch: "strict",
+        publishedAfter: new Date(Date.now() - 14 * 24 * HOUR).toISOString(),
+        relevanceLanguage: regionCode === "DE" ? "de" : "en",
+      });
+      const data: { items: { id?: { videoId?: string } }[] } = JSON.parse(await read(
+        "https://www.googleapis.com/youtube/v3/search?" + query, signal, { "x-goog-api-key": key },
+      ));
+      const ids = data.items.slice(0, 50).flatMap(item => {
+        const videoId = item.id?.videoId;
+        return videoId && /^[\w-]{11}$/.test(videoId) ? [videoId] : [];
+      });
+      cached = { ids, expiresAt: Date.now() + 12 * HOUR };
+      searches.set(id, cached);
+    }
+    if (!cached.ids.length) return [];
+    return youtubeVideos(key, { id: cached.ids.join(",") }, signal);
+  };
+}
+
+function youtubeLists(key: string): Job[] {
+  return [
+    ...["DE", "US"].flatMap(region => ["19", "27"].map(category => recentVideos(key, region, category))),
+    ...chartIds.flatMap(category => ["DE", "US"].map(region => popularVideos(key, region, category))),
+    popularVideos(key, "US", "29"),
+  ];
 }
 
 function youtubeChannel([externalId, handle]: string[]): Job {
@@ -212,21 +265,13 @@ function jobsFor(platform: ForYouDiscoveryPlatform): Job[] {
     mastodonFeed("mastodon.online", "trends/statuses"),
     ...tags.map((tag, i) => mastodonFeed(i % 2 ? "mastodon.online" : "mastodon.social", "timelines/tag/" + tag)),
   ];
-  const key = process.env.YOUTUBE_API_KEY;
-  const charts = key ? ["DE", "US"].flatMap(region =>
-    ["0", "17", "20", "27", "28"].map(category => popularVideos(key, region, category))) : [];
   return [
-    ...charts.slice(0, 2),
     ...["youtube", "video", "gaming", "music"].map(tag => mastodonFeed("mastodon.social", "timelines/tag/" + tag, true)),
-    ...channels.slice(0, 2).map(youtubeChannel),
-    ...charts.slice(2),
-    ...channels.slice(2).map(youtubeChannel),
+    ...channels.map(youtubeChannel),
   ];
 }
 
-export async function collectPublicPosts(platform: ForYouDiscoveryPlatform) {
-  const jobs = jobsFor(platform);
-  const deadline = AbortSignal.timeout(6000);
+async function runJobs(jobs: Job[], deadline: AbortSignal) {
   const rows: ExternalFeedPost[][] = [];
   let cursor = 0;
   // A slow origin must not block other feeds. Keep the order independent
@@ -238,13 +283,22 @@ export async function collectPublicPosts(platform: ForYouDiscoveryPlatform) {
     }
   }
   await Promise.all(Array.from({ length: 4 }, worker));
+  return rows.flat();
+}
+
+export async function collectPublicPosts(platform: ForYouDiscoveryPlatform) {
+  const deadline = AbortSignal.timeout(6000);
+  const key = platform === "youtube" && process.env.YOUTUBE_API_KEY;
+  const [videos, posts] = await Promise.all([
+    key ? runJobs(youtubeLists(key), deadline) : [],
+    runJobs(jobsFor(platform), deadline),
+  ]);
   const distinct = new Map<string, ExternalFeedPost>();
-  for (const post of rows.flat()) {
+  for (const post of [...videos, ...posts]) {
     const id = post.platform === "mastodon" ? post.url : post.externalId;
     if (!distinct.has(id) || (distinct.get(id)?.sharedAtSource && !post.sharedAtSource)) distinct.set(id, post);
   }
-  const key = process.env.YOUTUBE_API_KEY;
-  if (platform === "youtube" && key && !deadline.aborted) {
+  if (key && !deadline.aborted) {
     // Look up public video IDs in batches, never individual readers' interests.
     // Successful responses also remove unavailable or age-restricted videos.
     // A provider outage leaves the public feed metadata as a fallback.
