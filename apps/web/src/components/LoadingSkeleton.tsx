@@ -16,7 +16,6 @@ function PostCardSkeleton({ media = false, lines = 2, compact = false }: { media
   ));
   return (
     <div className={compact ? "feed-entry" : "skeleton-card p-4"} data-post-format={compact && media ? "media" : undefined}>
-      {media && compact && <Bone className="feed-card-media feed-image-frame" />}
       {compact ? <div className="feed-entry-details">
         <span className="feed-author-avatar"><Bone className="skeleton-round h-9 w-9" /></span>
         <div className="feed-entry-header"><Bone className="h-3 w-32" /><Bone className="h-2.5 w-12" /></div>
@@ -31,7 +30,7 @@ function PostCardSkeleton({ media = false, lines = 2, compact = false }: { media
         </div>
         <div className="space-y-2">{copy}</div>
       </>}
-      {media && !compact && <Bone className="mt-3 h-44 w-full rounded-lg sm:h-56" />}
+      {media && <Bone className={compact ? "feed-card-media feed-image-frame" : "mt-3 h-44 w-full rounded-lg sm:h-56"} />}
       <div className={compact ? "feed-actions flex min-h-11 items-center gap-5" : "mt-3 flex gap-5"}>
         <Bone className="h-4 w-10" />
         <Bone className="h-4 w-10" />

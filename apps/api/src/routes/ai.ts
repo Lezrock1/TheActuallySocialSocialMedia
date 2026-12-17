@@ -9,6 +9,7 @@ import {
 } from "@app/shared";
 import type { AiConversationMessage, AiMode, AiProviderConfigPublic } from "@app/shared";
 import { prisma } from "../db.js";
+import { discoveryText } from "../forYouDiscovery.js";
 import { visibleExternalRepost } from "../external.js";
 import { requireAuth } from "../auth/middleware.js";
 import { env } from "../env.js";
@@ -229,7 +230,8 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       ]);
       const repost = !externalPost && parsed.data.externalPost
         ? await visibleExternalRepost(request.userId!, parsed.data.externalPost) : null;
-      const text = post?.text ?? externalPost?.text ?? repost?.text;
+      const text = post?.text ?? externalPost?.text ?? repost?.text ??
+        (parsed.data.externalPost ? discoveryText(parsed.data.externalPost) : null);
       if (!text) {
         return reply.code(404).send({ error: "Post text not found" });
       }

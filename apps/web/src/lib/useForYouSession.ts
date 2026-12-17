@@ -102,12 +102,20 @@ export function useForYouSession(paused = false) {
   useEffect(() => {
     if (paused || reading?.snapshot.state !== "active") return;
     const updateClock = () => setClock(performance.now());
-    const clockInterval = window.setInterval(updateClock, 1000);
-    const expiresIn = Math.max(0, reading.sentAt + reading.snapshot.leaseMs - performance.now());
-    const expiry = window.setTimeout(updateClock, expiresIn);
+    // The label changes once per minute. Account for the exact lease
+    // expiry even if the server is unreachable or the next minute is far away.
+    const elapsed = performance.now() - reading.sentAt;
+    const remaining = reading.snapshot.remainingMs - elapsed;
+    const expiry = reading.snapshot.leaseMs - elapsed;
+    if (expiry <= 0 || remaining <= 0) {
+      updateClock();
+      return;
+    }
+    const timer = window.setTimeout(updateClock, Math.ceil(Math.min(remaining % 60_000 || 60_000, expiry)));
+    const lease = window.setTimeout(updateClock, Math.ceil(expiry) + 1);
     return () => {
-      window.clearInterval(clockInterval);
-      window.clearTimeout(expiry);
+      window.clearTimeout(timer);
+      window.clearTimeout(lease);
     };
   }, [reading, paused]);
 

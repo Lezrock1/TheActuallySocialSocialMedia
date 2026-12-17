@@ -1,10 +1,10 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { EXTERNAL_PLATFORMS, FEED_MODES, FOR_YOU_DISCOVERY_PLATFORMS, FOR_YOU_MAX_MINUTES, FOR_YOU_MIN_MINUTES } from "@app/shared";
 import type { FeedMode, FeedPreferences } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { useFeedPreferences } from "../lib/feedPreferences.js";
-import AppDialog from "./AppDialog.js";
+import ResetSuggestions from "./ResetSuggestions.js";
 import FeedSourceSettings from "./FeedSourceSettings.js";
 import PreferenceSwitch from "./PreferenceSwitch.js";
 import { PLATFORM_META } from "../lib/platforms.js";
@@ -55,7 +55,6 @@ export default function FeedControls({ userId, hiddenCount, onFeedChanged }: { u
   const preferences = useFeedPreferences(userId);
   const titleId = useId();
   const limitId = useId();
-  const [resetOpen, setResetOpen] = useState(false);
   const preferenceKey = ["feed-preferences", userId];
   // Keep the control responsive while saving in click order, even when the
   // sheet is closed and reopened before a slower request completes.
@@ -83,13 +82,6 @@ export default function FeedControls({ userId, hiddenCount, onFeedChanged }: { u
       }
     },
     onError: () => { void client.invalidateQueries({ queryKey: preferenceKey }); },
-  });
-  const reset = useMutation({
-    mutationFn: () => apiFetch("/feed/suggestions/feedback", { method: "DELETE" }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: preferenceKey });
-      setResetOpen(false);
-    },
   });
   const values = preferences.data;
   if (!values && preferences.isPending) return <p role="status" className="py-2 text-sm text-gray-500">Loading feed preferences…</p>;
@@ -162,18 +154,14 @@ export default function FeedControls({ userId, hiddenCount, onFeedChanged }: { u
             </>
           )}
         </div>
-        <p className="feed-choice-note">For You picks up to six posts from Forum. Choose extra sources to discover more.</p>
-        {values.suggestionFeedback.length > 0 && (
-          <button type="button" className="feed-card-action pressable" onClick={() => { reset.reset(); setResetOpen(true); }}>Reset suggestions</button>
+        <p className="feed-choice-note">Train For You with a swipe. Turning it off keeps your choices until you reset them.</p>
+        {(draft.suggestionsEnabled || values.suggestionFeedback.length > 0) && (
+          <ResetSuggestions userId={userId} disabled={!values.suggestionFeedback.length} />
         )}
         {save.isError && <p role="alert" className="text-sm text-red-600">Could not save the change.{" "}
           <button type="button" className="underline" onClick={() => save.mutate(save.variables)}>Try again</button>
         </p>}
       </div>
-      <AppDialog open={resetOpen} title="Reset suggestions?" description={reset.isError
-        ? "Could not reset suggestions. Try again." : "This clears all your More and Less feedback."}
-        confirmLabel="Reset" danger pending={reset.isPending}
-        onClose={() => setResetOpen(false)} onConfirm={() => reset.mutate()} />
     </>
   );
 }

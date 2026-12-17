@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { FEED_MODES, FOR_YOU_DISCOVERY_PLATFORMS, FOR_YOU_MAX_MINUTES, FOR_YOU_MIN_MINUTES } from "@app/shared";
+import { FEED_MODES, FOR_YOU_DISCOVERY_PLATFORMS, FOR_YOU_MAX_MINUTES, FOR_YOU_MIN_MINUTES, SIGNAL_LIMIT, TRAINING_LIMIT } from "@app/shared";
 import type { FeedPreferences } from "@app/shared";
 import { prisma } from "../db.js";
 import { requireAuth } from "../auth/middleware.js";
@@ -24,16 +24,21 @@ const preferencesPatch = z.object({
   forYouDailyMinutes: z.number().int().min(FOR_YOU_MIN_MINUTES).max(FOR_YOU_MAX_MINUTES).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0);
 
-const feedbackEntry = z.object({
-  key: z.string().min(3).max(1000).regex(/^(topic|person|source):[^\r\n]+$/u),
-  vote: z.enum(["more", "less"]),
-}).strict();
-
-const feedbackPatch = feedbackEntry.extend({
-  vote: z.enum(["more", "less", "clear"]),
-  revision: z.number().int().nonnegative(),
-});
-const storedFeedback = z.array(feedbackEntry).max(80);
+const directLimit = 80;
+const directKey = z.string().min(3).max(1000).regex(/^(topic|person|source):[^\r\n]+$/u);
+const trainingKey = z.string().regex(/^train:[a-f0-9]{16}$/);
+const vote = z.enum(["more", "less"]);
+const signals = z.array(z.string().regex(/^(author|tag|word|group):[a-f0-9]{16}$/))
+  .min(1).max(SIGNAL_LIMIT).refine(values => new Set(values).size === values.length);
+const directEntry = z.strictObject({ key: directKey, vote });
+const trainingEntry = z.strictObject({ key: trainingKey, vote, signals });
+const revision = z.number().int().nonnegative();
+const feedbackPatch = z.union([
+  directEntry.extend({ revision }),
+  trainingEntry.extend({ revision }),
+  z.strictObject({ key: z.union([directKey, trainingKey]), vote: z.literal("clear"), revision }),
+]);
+const storedFeedback = z.array(z.union([directEntry, trainingEntry])).max(directLimit + TRAINING_LIMIT);
 
 export const feedPreferencesSelect = {
   feedMode: true,
@@ -94,7 +99,9 @@ export async function feedPreferenceRoutes(app: FastifyInstance): Promise<void> 
     return reply.header("Cache-Control", "no-store").send(result);
   });
 
-  app.get<{ Querystring: { session?: string } }>("/feed/suggestions/discover", { preHandler: requireAuth }, async (request, reply) => {
+  app.get<{ Querystring: { session?: string; page?: string } }>("/feed/suggestions/discover", { preHandler: requireAuth }, async (request, reply) => {
+    const page = z.string().regex(/^\d{1,2}$/).transform(Number).safeParse(request.query.page ?? "0");
+    if (!page.success) return reply.code(400).send({ error: "Invalid discovery page" });
     const sessionId = sessionIdSchema.safeParse(request.query.session);
     if (!sessionId.success) return reply.code(400).send({ error: "Invalid For You session" });
     const userId = request.userId!;
@@ -116,11 +123,14 @@ export async function feedPreferenceRoutes(app: FastifyInstance): Promise<void> 
     const feedback = storedFeedback.safeParse(settings.suggestionFeedback);
     const result = await getForYouDiscovery(platforms, {
       viewerId: userId, mode: settings.feedMode, showShorts: settings.showShorts,
+      filterByMode: settings.filterFeedByMode, page: page.data,
       feedback: feedback.success ? feedback.data : [],
       newsOnlyHandles: settings.externalFollows.map(({ handle }) => handle),
     });
     const current = await readSettings();
     if (!canDiscover(current) || current.suggestionRevision !== settings.suggestionRevision ||
+      current.filterFeedByMode !== settings.filterFeedByMode ||
+      current.externalFollows.map(f => f.handle).sort().join() !== settings.externalFollows.map(f => f.handle).sort().join() ||
       current.feedMode !== settings.feedMode || current.showShorts !== settings.showShorts ||
       current.forYouDiscoveryPlatforms.join() !== settings.forYouDiscoveryPlatforms.join() ||
       current.hiddenExternalPlatforms.join() !== settings.hiddenExternalPlatforms.join()) {
@@ -143,7 +153,11 @@ export async function feedPreferenceRoutes(app: FastifyInstance): Promise<void> 
     }
     const previous = storedFeedback.safeParse(preferences.suggestionFeedback);
     const others = previous.success ? previous.data.filter((entry) => entry.key !== key) : [];
-    const next = vote === "clear" ? others : [{ key, vote }, ...others].slice(0, 80);
+    const entry = "signals" in parsed.data ? { key, vote, signals: parsed.data.signals } : { key, vote };
+    const combined = vote === "clear" ? others : [entry, ...others];
+    // Swipes roll off independently of explicit topic and account choices.
+    let direct = 0, training = 0;
+    const next = combined.filter(row => "signals" in row ? ++training <= TRAINING_LIMIT : ++direct <= directLimit);
     const update = await prisma.user.updateMany({
       where: { id: userId, suggestionsEnabled: true, suggestionRevision: revision },
       data: { suggestionFeedback: next, suggestionRevision: { increment: 1 } },

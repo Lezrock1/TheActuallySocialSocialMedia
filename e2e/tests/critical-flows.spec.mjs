@@ -687,10 +687,14 @@ test("the camera keeps a full-size, fresh preview when switching lenses and resu
     } });
   });
   await page.goto("/");
+  // Simulate WebKit compositing the native video in a smaller central
+  // rectangle while its layout box still measures full screen.
+  await page.addStyleTag({ content: ".camera-viewfinder video { clip-path: inset(22%) !important; }" });
   await page.getByRole("button", { name: "Open camera", exact: true }).click();
   const preview = page.getByLabel("Camera preview", { exact: true });
   const shutter = page.getByRole("button", { name: "Take photo, or hold to record video" });
-  const cover = page.locator(".camera-viewfinder canvas[aria-hidden]");
+  const cover = page.locator(".camera-viewfinder canvas.camera-cover");
+  const live = page.locator(".camera-viewfinder canvas.camera-live-preview");
   const check = async (width) => {
     await expect(preview).toHaveJSProperty("videoWidth", width);
     await expect(shutter).toBeEnabled();
@@ -704,6 +708,18 @@ test("the camera keeps a full-size, fresh preview when switching lenses and resu
     expect(frame.width).toBeGreaterThan(0);
     expect(frame.height).toBeGreaterThan(0);
     expect(image).toEqual(frame);
+    expect(frame.width).toBeCloseTo(page.viewportSize().width, 0);
+    expect(frame.height).toBeCloseTo(page.viewportSize().height, 0);
+    await expect(live).toBeVisible();
+    await expect.poll(() => live.evaluate(canvas => {
+      if (!canvas.width || !canvas.height) return [];
+      const context = canvas.getContext("2d");
+      return [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => {
+        const [r, g, b, a] = context.getImageData(x * (canvas.width - 1), y * (canvas.height - 1), 1, 1).data;
+        return a !== 255 ? "transparent" : r > 165 && g > 80 && b < 115 ? "rear"
+          : r < 100 && g > 85 && b > 90 ? "front" : "blank";
+      });
+    })).toEqual(Array(4).fill(width === 180 ? "front" : "rear"));
   };
   await check(320);
   for (const lens of ["front", "rear", "resume"]) {
@@ -788,7 +804,7 @@ test.describe("Forum touch", () => {
     expect(requests).toBe(1);
   });
 
-  test("Forum groups media before its author and opens a Bluesky photo in place", async ({ page, context }) => {
+  test("Forum groups media below the author and caption and opens a Bluesky photo in place", async ({ page, context }) => {
     const full = "https://example.test/public/full.png";
     const original = "https://example.test/source/post";
     const createdAt = new Date().toISOString();
@@ -814,11 +830,20 @@ test.describe("Forum touch", () => {
     const photo = control.locator("img");
     await expect.poll(() => photo.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
     await expect(entry.getByRole("link", { name: "Open on Bluesky" })).toHaveAttribute("href", original);
-    const frames = await Promise.all([control, entry.locator(".feed-entry-header"), entry.getByText("Public photo"),
+    const frames = await Promise.all([entry.locator(".feed-entry-header"), entry.getByText("Public photo"), control,
       entry.getByRole("button", { name: "Repost" }), page.locator("article").filter({ hasText: "A separate note" })]
       .map((node) => node.boundingBox()));
     for (let i = 1; i < frames.length; i++) expect(frames[i].y + 1).toBeGreaterThan(frames[i - 1].y + frames[i - 1].height);
-    expect(frames[0].width).toBeCloseTo(page.viewportSize().width, 0);
+    expect(frames[2].width).toBeCloseTo(page.viewportSize().width, 0);
+    const tools = entry.getByRole("button", { name: "AI Tools", exact: true });
+    const translate = entry.getByRole("button", { name: /^Translate to / });
+    const [left, right] = await Promise.all([translate.boundingBox(), tools.boundingBox()]);
+    expect(right.y).toBeCloseTo(left.y, 0);
+    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width - 1);
+    await tools.tap();
+    await expect(tools).toHaveAttribute("aria-expanded", "true");
+    await tools.tap();
+    await expect(tools).toHaveAttribute("aria-expanded", "false");
     expect(await photo.evaluate((el) => {
       const css = getComputedStyle(el);
       return [el.draggable, css.pointerEvents, css.userSelect || css.webkitUserSelect];
@@ -1047,6 +1072,132 @@ test.describe("Forum preferences", () => {
   });
 });
 
+test.describe("For You training", () => {
+  test.use({ storageState: ".auth/ivy.json" });
+
+  test("swipes, keyboard, undo and reset persist across visits without changing sources or time", async ({ page, context }) => {
+    const path = API + "/feed/preferences";
+    const preferences = () => context.request.get(path).then(response => response.json());
+    const previous = await preferences();
+    const platforms = ["youtube", "bluesky", "mastodon"];
+    const feedback = API + "/feed/suggestions/feedback";
+    const createdAt = new Date().toISOString();
+    const rows = Array.from({ length: 10 }, (_, i) => {
+      const platform = platforms[i % 3];
+      const id = "qa-" + i;
+      const profileUrl = "https://example.test/creator/" + id;
+      return {
+        item: { type: "external", id, createdAt, external: {
+          platform, externalId: id, text: "Sample " + i + " about hiking and #mountains",
+          authorHandle: id, authorName: "Creator " + i, profileUrl, authorAvatarUrl: null,
+          mediaUrl: null, thumbnailUrl: null, url: profileUrl + "/post/1", publishedAt: createdAt,
+        } },
+        context: id, key: "source:" + platform + ":" + profileUrl,
+      };
+    });
+    const pages = [];
+    await page.route(/\/feed\?/, route => route.fulfill({
+      headers: problem.headers, json: { items: [], nextCursor: null, caughtUp: false, boundaryIndex: null },
+    }));
+    await page.route(API + "/feed/suggestions/discover?*", route => {
+      const index = Number(new URL(route.request().url()).searchParams.get("page"));
+      pages.push(index);
+      return route.fulfill({ headers: problem.headers, json: {
+        posts: index ? rows.slice(3) : rows.slice(0, 3), unavailable: [], nextPage: index ? null : 1,
+      } });
+    });
+    const dialog = page.getByRole("dialog", { name: "Train For You" });
+    const card = dialog.getByRole("article", { name: "Training post" });
+    const button = name => dialog.getByRole("button", { name, exact: true });
+    const enter = async () => {
+      await page.getByRole("button", { name: "Train", exact: true }).click();
+      await expect(card).toBeVisible();
+    };
+    const swipe = async (x, y = 0) => {
+      const box = await card.boundingBox();
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx + x, cy + y, { steps: 6 });
+      await page.mouse.up();
+    };
+    try {
+      await context.request.patch(path, { data: {
+        suggestionsEnabled: true, forYouDiscoveryPlatforms: platforms, forYouDailyMinutes: 10,
+      } });
+      await context.request.delete(feedback);
+      const initial = await preferences();
+      const invalid = await context.request.put(feedback, { data: {
+        revision: initial.suggestionRevision, vote: "more", key: "train:0000000000000000", signals: ["private text"],
+      } });
+      expect(invalid.status()).toBe(400);
+      await page.goto("/for-you");
+      await expect(page.getByRole("timer")).toHaveText(/^\d+ min left$/);
+      await expect(page.getByText("Sample 0 about", { exact: false }).first()).toBeVisible();
+      await enter();
+      await expect(card).toContainText("Sample 0");
+      await swipe(14, 58);
+      await swipe(13);
+      expect((await preferences()).suggestionFeedback).toEqual([]);
+      await swipe(124);
+      await expect(card).toContainText("Sample 1");
+      const first = (await preferences()).suggestionFeedback;
+      expect(first).toHaveLength(1);
+      expect(first[0].vote).toBe("more");
+      expect(first[0].signals.length).toBeGreaterThan(1);
+      expect(JSON.stringify(first)).not.toMatch(/hiking|mountains|creator|example\.test/i);
+      await swipe(-124);
+      await expect(card).toContainText("Sample 2");
+      expect((await preferences()).suggestionFeedback.map(row => row.vote)).toEqual(["less", "more"]);
+      await button("Undo").click();
+      await expect(card).toContainText("Sample 1");
+      expect((await preferences()).suggestionFeedback).toEqual(first);
+      await button("Skip").click();
+      await expect(card).toContainText("Sample 2");
+      await dialog.focus();
+      await page.keyboard.press("ArrowLeft");
+      await expect(card).toContainText("Sample 3");
+      expect(pages).toContain(1);
+      const last = await preferences();
+      expect(last.suggestionFeedback[0].vote).toBe("less");
+      await button("Close").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText(/Sample 2 about/)).toHaveCount(0);
+      await page.reload();
+      await enter();
+      await expect(card).toContainText("Sample 1");
+      await button("Reset suggestions").click();
+      const reset = page.getByRole("dialog", { name: "Reset suggestions?" });
+      await reset.getByRole("button", { name: "Cancel" }).click();
+      expect((await preferences()).suggestionFeedback).toEqual(last.suggestionFeedback);
+      await button("Reset suggestions").click();
+      await reset.getByRole("button", { name: "Reset", exact: true }).click();
+      await expect(reset).toHaveCount(0);
+      await expect(card).toContainText("Sample 0");
+      expect(await preferences()).toMatchObject({
+        suggestionFeedback: [], forYouDiscoveryPlatforms: platforms, suggestionsEnabled: true, forYouDailyMinutes: 10,
+      });
+      const stale = await context.request.put(feedback, { data: { ...first[0], revision: last.suggestionRevision } });
+      expect(stale.status()).toBe(409);
+      await button("Less like this").click();
+      await expect(card).toContainText("Sample 1");
+      expect((await preferences()).suggestionFeedback.map(entry => entry.vote)).toEqual(["less"]);
+      await button("Close").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole("timer")).toHaveText(/^\d+ min left$/);
+    } finally {
+      await page.goto("about:blank");
+      await context.request.delete(feedback);
+      await context.request.patch(path, { data: {
+        suggestionsEnabled: previous.suggestionsEnabled,
+        forYouDiscoveryPlatforms: previous.forYouDiscoveryPlatforms,
+        forYouDailyMinutes: previous.forYouDailyMinutes,
+      } });
+    }
+  });
+});
+
 test("For You adds public posts after Forum and keeps the daily limit on reopening", async ({ page, context }) => {
   const preferencePath = `${API}/feed/preferences`;
   const previous = await context.request.get(preferencePath).then((response) => response.json());
@@ -1117,7 +1268,7 @@ test("For You adds public posts after Forum and keeps the daily limit on reopeni
     await expect(views.getByRole("heading", { name: "News" })).toBeVisible();
     await views.getByRole("link", { name: "For You", exact: true }).click();
     const forYou = page.getByRole("main", { name: "For You", exact: true });
-    await expect(forYou.getByRole("timer")).toBeVisible();
+    await expect(forYou.getByRole("timer")).toHaveText("5 min left");
     const discovery = forYou.getByRole("region", { name: "Public discovery" });
     const scrollToEnd = () => discovery.evaluate(() => {
       window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });

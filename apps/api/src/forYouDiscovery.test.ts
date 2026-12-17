@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ExternalFeedPost, FeedMode } from "@app/shared";
-import { selectForYouDiscovery } from "./forYouDiscovery.js";
+import * as feeds from "./publicDiscoveryFeeds.js";
+import { trainingExample } from "@app/shared";
+import { selectForYouDiscovery, getForYouDiscovery, discoveryText } from "./forYouDiscovery.js";
 
 const now = Date.parse("2026-12-15T14:00:00Z");
 
@@ -45,5 +47,57 @@ describe("public For You suggestions", () => {
       ...defaults, feedback: [{ key: "topic:architecture", vote: "more" }, { key: "topic:muted", vote: "less" }],
     }, now);
     expect(result.map(({ item }) => item.external.externalId)).toEqual(["older", "recent", "other", "extra"]);
+  });
+
+  it("uses the chosen presentation as a soft preference unless filtering is on", () => {
+    const media = post("photo", { mediaUrl: "https://example.test/one.jpg" });
+    const text = post("text", { profileUrl: "https://example.test/another" });
+    const mixed = selectForYouDiscovery([text, media], { ...defaults, mode: "entertainment", filterByMode: false }, now);
+    expect(mixed.map(row => row.item.external.externalId)).toEqual(["photo", "text"]);
+    const filtered = selectForYouDiscovery([text, media], { ...defaults, mode: "entertainment", filterByMode: true }, now);
+    expect(filtered.map(row => row.item.external.externalId)).toEqual(["photo"]);
+  });
+
+  it("learns across platforms and keeps space for a less frequent network", () => {
+    const items = Array.from({ length: 60 }, (_, i) => post("id-" + i, { profileUrl: "https://example.test/user-" + i }));
+    const older = new Date(now - 12 * 3600_000).toISOString();
+    const astronomy = post("sky", { text: "#space Moon", publishedAt: older });
+    const youtube = post("yt", { platform: "youtube", profileUrl: "https://www.youtube.com/@space", text: "Astronomie", publishedAt: older });
+    const mastodon = post("fedi", { platform: "mastodon", profileUrl: "https://mastodon.social/@user", publishedAt: older });
+    const feedback = [trainingExample({ type: "external", id: "training", createdAt: older, external: youtube }, "more")];
+    const results = selectForYouDiscovery([...items, youtube, mastodon, astronomy], { ...defaults, feedback }, now);
+    expect(results.slice(0, 3).map(row => row.item.external.externalId).sort()).toEqual(["fedi", "sky", "yt"]);
+    expect(results.find(row => row.item.external.externalId === "sky")?.personalized).toBe(true);
+  });
+
+  it("loads once across readers and pages past the old 96-post cap without leaking votes", async () => {
+    const rows = Array.from({ length: 129 }, (_, i) => post("many-" + i, {
+      text: "#topic" + i, profileUrl: "https://example.test/u/" + i, publishedAt: new Date().toISOString(),
+    }));
+    const reader = vi.spyOn(feeds, "collectPublicPosts").mockResolvedValue(rows);
+    try {
+      const [personal, first] = await Promise.all([
+        getForYouDiscovery(["bluesky"], { ...defaults, feedback: [{ key: "topic:topic0", vote: "less" }] }),
+        getForYouDiscovery(["bluesky"], { ...defaults, viewerId: "other" }),
+      ]);
+      expect(personal.posts[0].item.external.externalId).toBe("many-1");
+      expect(first.posts[0].item.external.externalId).toBe("many-0");
+      expect(first.posts).toHaveLength(24);
+      const all = [...first.posts];
+      let next = first.nextPage;
+      while (next && next < 10) {
+        const batch = await getForYouDiscovery(["bluesky"], { ...defaults, viewerId: "other", page: next });
+        next = batch.nextPage;
+        all.push(...batch.posts);
+      }
+      expect(next).toBeNull();
+      expect(new Set(all.map(({ item }) => item.id)).size).toBe(rows.length);
+      expect(reader).toHaveBeenCalledTimes(1);
+      const reference = { platform: "bluesky" as const, externalId: rows[0].externalId, url: rows[0].url };
+      expect(discoveryText(reference)).toBe(rows[0].text);
+      expect(discoveryText({ ...reference, url: "https://example.test/mismatch" })).toBeNull();
+    } finally {
+      reader.mockRestore();
+    }
   });
 });

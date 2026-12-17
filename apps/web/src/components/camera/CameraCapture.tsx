@@ -10,6 +10,7 @@ import {
 import { formatDuration } from "../../lib/useAudioRecorder.js";
 import { requestUserMedia } from "../../lib/mediaPermissions.js";
 import CameraPreparing from "./CameraPreparing.js";
+import { paintLivePreview } from "./livePreview.js";
 
 type CameraFailure = "denied" | "unavailable" | "unsupported" | "error";
 type FacingMode = "environment" | "user";
@@ -182,6 +183,8 @@ export default function CameraCapture({
   const previewKey = `${facing}-${useUltraWide}-${dual}-${nonce}`;
   const ready = readyPreview === previewKey;
   const coverRef = useRef<HTMLCanvasElement>(null);
+  const previewRef = useRef<HTMLCanvasElement>(null);
+  const [mobilePreview] = useState(() => navigator.maxTouchPoints > 0 || matchMedia("(pointer: coarse)").matches);
   const [switching, setSwitching] = useState(false);
 
   const clearCover = useCallback(() => {
@@ -354,6 +357,7 @@ export default function CameraCapture({
     function onVisibility() {
       if (document.hidden) {
         cancelled = true;
+        if (previewRef.current) previewRef.current.width = previewRef.current.height = 0;
         clearCover();
         cancelShutter();
         setCountdown(null);
@@ -495,7 +499,7 @@ export default function CameraCapture({
     setFacing((mode) => (mode === "environment" ? "user" : "environment"));
   }
 
-  function drawFrame(context: CanvasRenderingContext2D, width: number, height: number) {
+  function drawFrame(context: CanvasRenderingContext2D, width: number, height: number, includeInset = true) {
     const primary = videoRef.current;
     const secondary = secondaryVideoRef.current;
     const main = dualRef.current && swappedRef.current ? secondary : primary;
@@ -507,20 +511,27 @@ export default function CameraCapture({
       if (!source.videoWidth || source.readyState < 2) return;
       const scale = Math.max(targetWidth / source.videoWidth, targetHeight / source.videoHeight) * crop;
       context.save();
-      context.beginPath();
-      context.rect(x, y, targetWidth, targetHeight);
-      context.clip();
-      context.translate(x + (mirror ? targetWidth : 0), y);
-      if (mirror) context.scale(-1, 1);
-      context.drawImage(source, (targetWidth - source.videoWidth * scale) / 2, (targetHeight - source.videoHeight * scale) / 2, source.videoWidth * scale, source.videoHeight * scale);
-      context.restore();
+      try {
+        context.beginPath();
+        context.rect(x, y, targetWidth, targetHeight);
+        context.clip();
+        context.translate(x + (mirror ? targetWidth : 0), y);
+        if (mirror) context.scale(-1, 1);
+        context.drawImage(source, (targetWidth - source.videoWidth * scale) / 2, (targetHeight - source.videoHeight * scale) / 2,
+          source.videoWidth * scale, source.videoHeight * scale);
+      } finally {
+        context.restore();
+      }
     }
     if (main) paint(main, 0, 0, width, height, mainFacing === "user", !dualRef.current && digitalZoomRef.current ? Math.max(1, zoomRef.current) : 1);
-    if (dualRef.current && inset) {
+    if (includeInset && dualRef.current && inset) {
       const insetWidth = Math.min(width * 0.28, height * 0.42 * 0.75);
       const insetHeight = insetWidth / 0.75;
       const left = width * 0.96 - insetWidth;
-      const top = height * 0.84 - insetHeight;
+      // On phones the shutter sits over the picture. Keep the saved
+      // inset in the same position the user saw above those controls.
+      const viewHeight = inset.parentElement?.clientHeight;
+      const top = viewHeight && inset.offsetHeight ? height * inset.offsetTop / viewHeight : height * 0.84 - insetHeight;
       context.save();
       context.beginPath();
       context.roundRect(left, top, insetWidth, insetHeight, Math.min(8, insetWidth * 0.08));
@@ -531,6 +542,14 @@ export default function CameraCapture({
   }
   const drawFrameRef = useRef(drawFrame);
   drawFrameRef.current = drawFrame;
+
+  useLayoutEffect(() => {
+    const canvas = previewRef.current;
+    const source = dual && swapped ? secondaryVideoRef.current : videoRef.current;
+    if (!ready || !canvas || !source) return;
+    // The small picture-in-picture video stays above the main preview.
+    return paintLivePreview(canvas, source, (context, w, h) => drawFrameRef.current(context, w, h, false));
+  }, [ready, previewKey, dual, swapped]);
 
   const takePhoto = useCallback(() => {
     const video = dualRef.current && swappedRef.current ? secondaryVideoRef.current : videoRef.current;
@@ -767,7 +786,7 @@ export default function CameraCapture({
   const lensChips = [...(wideAvailable ? [0.5] : []), 1, twoX].filter((value, index, list) => list.indexOf(value) === index);
 
   return (
-    <div className="camera-capture absolute inset-0 flex flex-col bg-black">
+    <div className="camera-capture absolute inset-0 flex flex-col bg-black" data-mobile={mobilePreview && !failure || undefined}>
       <div
         className={`camera-viewfinder relative min-h-0 min-w-0 flex-1 overflow-hidden [container-type:size] ${failure ? "" : "touch-none"}`}
         onPointerDown={onPointerDown}
@@ -792,6 +811,8 @@ export default function CameraCapture({
           <button type="button" aria-label="Swap dual camera views" title="Swap camera views" disabled={!ready}
             onClick={flipCamera} className="absolute bottom-[16%] right-[4%] z-20 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" />
         </>}
+        {mobilePreview && <canvas ref={previewRef} width={0} height={0} aria-hidden="true"
+          className="camera-live-preview pointer-events-none absolute inset-0 h-full w-full bg-black object-cover" />}
         <canvas ref={coverRef} width={0} height={0} aria-hidden="true"
           className="camera-cover pointer-events-none absolute inset-0 h-full w-full object-cover"
           data-active={switching || undefined} />
@@ -814,7 +835,7 @@ export default function CameraCapture({
           </div>
         )}
         {notice && (
-          <p role="status" className="pointer-events-none absolute inset-x-6 bottom-20 rounded-2xl bg-black/65 px-4 py-2.5 text-center text-xs leading-5 text-white backdrop-blur-md">
+          <p role="status" className="camera-notice pointer-events-none absolute inset-x-6 bottom-20 rounded-2xl bg-black/65 px-4 py-2.5 text-center text-xs leading-5 text-white backdrop-blur-md">
             {notice}
           </p>
         )}
@@ -856,7 +877,7 @@ export default function CameraCapture({
         </div>
 
         {canZoom && (ready || switching) && !dual && (
-          <div className="absolute inset-x-0 bottom-4 flex justify-center">
+          <div className="camera-lens-controls absolute inset-x-0 bottom-4 flex justify-center">
             <div className="camera-lenses flex items-center rounded-full bg-black/50 px-0.5 backdrop-blur-md">
               {lensChips.map((value) => {
                 const selected = value < 1

@@ -2,10 +2,8 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import Sheet from "./Sheet.js";
 
-export default function PostOptions({ postId, expanded, onToggleTools, options }: {
+export default function PostOptions({ postId, options }: {
   postId?: string;
-  expanded: boolean;
-  onToggleTools: () => void;
   options?: (close: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -23,10 +21,6 @@ export default function PostOptions({ postId, expanded, onToggleTools, options }
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6L9 15M9 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" /></svg>
             Open post
           </Link>}
-          <button type="button" onClick={() => { setOpen(false); onToggleTools(); }}>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6m4 0h6m-3-3v6" /></svg>
-            {expanded ? "Hide AI Tools" : "AI Tools"}
-          </button>
           {options?.(() => setOpen(false))}
         </div>
       </Sheet>

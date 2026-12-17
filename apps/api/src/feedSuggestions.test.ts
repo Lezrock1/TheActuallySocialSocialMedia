@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectSuggestions } from "@app/shared";
+import { selectSuggestions, SIGNAL_LIMIT, trainingExample, trainingKey } from "@app/shared";
 import type { FeedItem } from "@app/shared";
 
 function post(id: string, authorId: string, text: string, hoursAgo: number): FeedItem {
@@ -60,5 +60,63 @@ describe("For You", () => {
     expect(ordered).toHaveLength(6);
     expect(ordered.map(({ item }) => item.id)).not.toContain("mine");
     expect(ordered.map(({ item }) => item.id)).not.toContain("third-alex");
+  });
+});
+
+describe("explicit training", () => {
+  function card(id: string, authorId: string, text: string, hours = 0) {
+    const item = post(id, authorId, text, hours);
+    if (item.type !== "post") throw new Error("Missing test post");
+    return item;
+  }
+  const voted = card("original", "vera", "Wandern im Sommer #Alpen #trail");
+  const similar = card("mountains", "toby", "Hiking in the mountains", 10);
+  const recent = card("today", "lisa", "An evening at the cinema");
+  const posts = [recent, similar];
+
+  it("transfers interest across languages and accounts without storing captions or direct identifiers", () => {
+    const vote = trainingExample(voted, "more");
+    expect(vote.key).toMatch(/^train:[a-f0-9]{16}$/);
+    expect(JSON.stringify(vote)).not.toMatch(/Sommer|Alpen|Wandern|vera|original/i);
+    const picks = selectSuggestions(posts, [vote], "reader");
+    expect(picks.map(p => p.item.id)).toEqual(["mountains", "today"]);
+    expect(picks[0].personalized).toBe(true);
+    expect(selectSuggestions(posts, [], "reader")[0].item.id).toBe("today");
+  });
+
+  it("learns non-leading tags and new vocabulary beyond the built-in groups", () => {
+    const other = card("other", "noa", "#fieldnotes #trail", 15);
+    const hobby = card("ceramic", "noa", "Experiments with porcelain");
+    const more = card("pottery", "bob", "Throwing porcelain bowls", 4);
+    expect(selectSuggestions([recent, other], [trainingExample(voted, "more")], "reader")[0].item.id).toBe("other");
+    expect(selectSuggestions([recent, more], [trainingExample(hobby, "more")], "reader")[0].item.id).toBe("pottery");
+  });
+
+  it("a left swipe hides just this post and demotes related work without blocking an author", () => {
+    const feedback = [trainingExample(voted, "less")];
+    const other = card("diff", "vera", "Film premiere");
+    const ordered = selectSuggestions([voted, similar, other], feedback, "reader");
+    expect(ordered.map(p => p.item.id)).toEqual(["diff", "mountains"]);
+    expect(selectSuggestions([voted], [], "reader")).toHaveLength(1);
+  });
+
+  it("gives new choices more weight, respects explicit exclusions and caps learned boosts", () => {
+    const newer = card("new", "eve", "Hiking");
+    const preference = trainingExample(voted, "more");
+    const changed = trainingExample(newer, "less");
+    const tied = [recent, card("equal", "pete", "Nature")];
+    expect(selectSuggestions(tied, [changed, preference], "reader")[0].item.id).toBe("today");
+    expect(selectSuggestions(tied, [preference, changed], "reader")[0].item.id).toBe("equal");
+    expect(selectSuggestions(posts, [preference, { key: "person:toby", vote: "less" }], "reader")).toHaveLength(1);
+    const many = Array.from({ length: 60 }, (_, i) => trainingExample(card(String(i), "toby", "Hiking in the mountains"), "more"));
+    expect(selectSuggestions([recent, card("old", "toby", "Hiking in the mountains", 100)], many, "reader")[0].item.id).toBe("today");
+  });
+
+  it("keeps a stable identity across page wrappers, is bounded, and ignores untrusted link text", () => {
+    expect(trainingKey({ ...voted, id: "in-another-page" })).toBe(trainingKey(voted));
+    const links = card("tiny", "v", "https://example.test/architecture/#alpen @somebody");
+    expect(trainingExample(links, "more").signals).toHaveLength(1);
+    const busy = card("busy", "v", "#abc #def #ghi #jkl #mno art science music nature design technology travel books games");
+    expect(trainingExample(busy, "more").signals!.length).toBeLessThanOrEqual(SIGNAL_LIMIT);
   });
 });

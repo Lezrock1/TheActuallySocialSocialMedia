@@ -1,3 +1,4 @@
+import { suggestionSource, trainingKey, trainRanker } from "./feedTraining.js";
 import { extractHashtags } from "./hashtags.js";
 import type { ExternalFeedPost, FeedItem, FeedMode, SuggestionFeedback } from "./index.js";
 
@@ -9,18 +10,18 @@ export function externalSuggestionKey(post: ExternalFeedPost): string {
 
 export function rankSuggestionCandidates(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string, mode: FeedMode = "classic") {
   const votes = new Map(feedback.map(({ key, vote }) => [key, vote]));
+  const scoreTraining = trainRanker(feedback);
   return items.flatMap((item) => {
     if (item.type === "follow" || (item.type === "post" && item.post.author.id === viewerId)) return [];
     if (item.type === "external" && !/^https?:\/\//i.test(item.external.url)) return [];
 
-    const source = item.type === "post"
-      ? `person:${item.post.author.id}`
-      : `source:${item.external.platform}:${item.external.profileUrl.slice(0, 900)}`;
+    const source = suggestionSource(item);
     const text = item.type === "post" ? item.post.text : item.external.text;
     const topic = extractHashtags(text ?? "")[0];
     const key = topic ? `topic:${topic}` : source;
     const vote = votes.get(key);
-    if (vote === "less") return [];
+    if (vote === "less" || votes.get(trainingKey(item)) === "less") return [];
+    const learned = scoreTraining(item);
     const media = item.type === "post" ? !!item.post.imageKey
       : !!item.external.mediaUrl || !!item.external.thumbnailUrl || item.external.platform === "youtube";
     const matchesMode = mode === "reading" ? !!text?.trim() && !media : mode === "entertainment" && media;
@@ -32,7 +33,8 @@ export function rankSuggestionCandidates(items: FeedItem[], feedback: Suggestion
         ? `@${item.post.author.username}` : item.external.authorName ?? item.external.authorHandle,
       vote,
       matchesMode,
-      score: Date.parse(item.createdAt) + ((vote === "more" ? 36 : 0) + (matchesMode ? 12 : 0)) * HOUR_MS,
+      personalized: learned > 0,
+      score: Date.parse(item.createdAt) + (learned + (vote === "more" ? 36 : 0) + (matchesMode ? 12 : 0)) * HOUR_MS,
     }];
   }).sort((a, b) => b.score - a.score);
 }

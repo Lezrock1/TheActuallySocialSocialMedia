@@ -373,7 +373,7 @@ test("post photos open full screen and close with Escape or the close button", a
     expect(photoBounds.x).toBeCloseTo(0, 0);
     expect(photoBounds.width).toBeCloseTo(page.viewportSize().width, 0);
     expect(frameBounds.width).toBeCloseTo(photoBounds.width, 0);
-    expect(captionBounds.y + 1).toBeGreaterThan(photoBounds.y + photoBounds.height);
+    expect(photoBounds.y + 1).toBeGreaterThan(captionBounds.y + captionBounds.height);
   } finally { await context.request.delete(`${API}/posts/${post.id}`); }
 });
 
