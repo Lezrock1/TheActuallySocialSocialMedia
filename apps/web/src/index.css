@@ -1494,6 +1494,13 @@ html .media-viewer-surface .viewer-reply-bar .viewer-reply-field input {
 .story-actions button:disabled { opacity: 0.55; }
 .story-actions button svg { width: 1.65rem; height: 1.65rem; flex-shrink: 0; }
 .story-actions button small { display: block; color: var(--secondary-text); font-weight: 400; }
+@media (prefers-reduced-motion: no-preference) {
+  .camera-cover[data-active] { animation: camera-lens-shift 440ms cubic-bezier(.16,.76,.28,1) both; }
+}
+@keyframes camera-lens-shift {
+  from { transform: scale(1); }
+  to { transform: scale(1.05); }
+}
 .camera-lenses span {
   display: grid;
   place-items: center;

@@ -624,6 +624,7 @@ test("the camera keeps a full-size, fresh preview when switching lenses and resu
       async getUserMedia({ video }) {
         clearInterval(draw);
         const front = video.facingMode.ideal === "user";
+        if (front) await new Promise((resolve) => { window.releaseLens = resolve; });
         const canvas = document.createElement("canvas");
         canvas.width = front ? 180 : 320;
         canvas.height = front ? 320 : 180;
@@ -640,10 +641,13 @@ test("the camera keeps a full-size, fresh preview when switching lenses and resu
   await page.getByRole("button", { name: "Open camera", exact: true }).click();
   const preview = page.getByLabel("Camera preview", { exact: true });
   const shutter = page.getByRole("button", { name: "Take photo, or hold to record video" });
+  const cover = page.locator(".camera-viewfinder canvas[aria-hidden]");
   const check = async (width) => {
     await expect(preview).toHaveJSProperty("videoWidth", width);
     await expect(shutter).toBeEnabled();
     await expect(preview).toHaveCSS("object-fit", "cover");
+    await expect(preview).toHaveCSS("opacity", "1");
+    await expect(cover).toHaveJSProperty("width", 0);
     // Measure both boxes during the same frame of the camera entrance.
     const [frame, image] = await preview.evaluate((video) =>
       [video.closest(".camera-viewfinder"), video].map((node) => node.getBoundingClientRect().toJSON())
@@ -670,6 +674,26 @@ test("the camera keeps a full-size, fresh preview when switching lenses and resu
       !video.isConnected && video.srcObject === null && track.readyState === "ended"
     )).toBe(true);
     await old.dispose();
+    if (lens === "front") {
+      // Hold the sensor change open. A black video element with the right
+      // dimensions is not sufficient. Check that the rear image survives.
+      await page.waitForFunction(() => !!window.releaseLens);
+      try {
+        await expect(shutter).toBeDisabled();
+        await expect(page.getByLabel("Preparing camera")).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "1x zoom" })).toBeVisible();
+        await expect(cover).toHaveCSS("opacity", "1");
+        const [r, g, b, a] = await cover.evaluate((canvas) =>
+          [...canvas.getContext("2d").getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data]
+        );
+        expect(a).toBe(255);
+        expect(r).toBeGreaterThan(180);
+        expect(g).toBeGreaterThan(100);
+        expect(b).toBeLessThan(110);
+      } finally {
+        await page.evaluate(() => window.releaseLens());
+      }
+    }
     await check(lens === "front" ? 180 : 320);
   }
   await page.getByRole("button", { name: "Close camera", exact: true }).click();
