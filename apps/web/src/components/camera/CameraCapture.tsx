@@ -24,6 +24,14 @@ const TIMERS: TimerSeconds[] = [0, 3, 10];
 // Used when the camera has no hardware zoom (front cameras, iOS Safari).
 const DIGITAL_ZOOM_RANGE = { min: 1, max: 5 };
 
+function playPreview(video: HTMLVideoElement, stream: MediaStream) {
+  // A fast stream can arrive before WebKit has laid out the newly mounted
+  // video. Resolve its box once before attaching, or play() can stall at 0×0.
+  video.getBoundingClientRect();
+  video.srcObject = stream;
+  return video.play();
+}
+
 // The sensor and the visible, object-cover preview rarely have the same aspect
 // ratio. Fit to the viewfinder so no pixels outside it are shared.
 function visibleFrame(video: HTMLVideoElement, zoom = 1) {
@@ -135,7 +143,7 @@ export default function CameraCapture({
   const [facing, setFacing] = useState<FacingMode>("environment");
   const [nonce, setNonce] = useState(0);
   const [failure, setFailure] = useState<CameraFailure | null>(null);
-  const [ready, setReady] = useState(false);
+  const [readyPreview, setReadyPreview] = useState<string | null>(null);
   const [capabilities, setCapabilities] = useState<TrackCapabilities>({});
   const [torchOn, setTorchOn] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -168,34 +176,37 @@ export default function CameraCapture({
   dualRef.current = dual;
   swappedRef.current = swapped;
 
-  // Start (and restart) the camera stream; stop it whenever the tab is hidden.
+  // WebKit can paint a replacement camera stream at a fraction of its size
+  // on a reused video element (WebKit 259364, comment 18). Give each stream
+  // its own surface. Zoom and swapping two live views keep their streams.
+  const previewKey = `${facing}-${useUltraWide}-${dual}-${nonce}`;
+  const ready = readyPreview === previewKey;
+
   useEffect(() => {
-    let cancelled = false;
+    const video = videoRef.current;
+    const secondVideo = secondaryVideoRef.current;
+    let cancelled = document.hidden;
     let stream: MediaStream | null = null;
     let secondaryStream: MediaStream | null = null;
-    let starting = false;
-    let restartAfterVisibility = false;
 
     function stop() {
       secondaryStream?.getTracks().forEach((track) => track.stop());
       secondaryStream = null;
-      if (secondaryVideoRef.current) secondaryVideoRef.current.srcObject = null;
+      if (secondVideo) secondVideo.srcObject = null;
       stream?.getTracks().forEach((track) => track.stop());
       stream = null;
       trackRef.current = null;
-      if (videoRef.current) videoRef.current.srcObject = null;
+      if (video) video.srcObject = null;
     }
 
     async function start() {
-      if (cancelled || starting || stream || document.hidden) return;
+      if (cancelled || !video) return;
       setFailure(null);
-      setReady(false);
+      setReadyPreview(null);
       if (!navigator.mediaDevices?.getUserMedia) {
         setFailure("unsupported");
         return;
       }
-      starting = true;
-      restartAfterVisibility = false;
       try {
         const next = await requestUserMedia({
           video: {
@@ -211,7 +222,6 @@ export default function CameraCapture({
           next.getTracks().forEach((track) => track.stop());
           return;
         }
-        restartAfterVisibility = false;
         stream = next;
         // Optional lens discovery must never block the first frame.
         if (facing === "environment" && navigator.mediaDevices.enumerateDevices) {
@@ -241,11 +251,8 @@ export default function CameraCapture({
           } catch { /* best effort: zoom reset is cosmetic */ }
         }
         if (cancelled || document.hidden || stream !== next) return;
-        if (videoRef.current) {
-          videoRef.current.srcObject = next;
-          await videoRef.current.play();
-        }
-        if (dual && !cancelled && !document.hidden) {
+        await playPreview(video, next);
+        if (dual && secondVideo && !cancelled && !document.hidden) {
           try {
             const secondary = await requestUserMedia({
               video: { facingMode: { exact: facing === "environment" ? "user" : "environment" }, width: { ideal: 720 }, height: { ideal: 960 } },
@@ -261,10 +268,8 @@ export default function CameraCapture({
             if (!secondTrack || (primaryDevice && primaryDevice === secondTrack.getSettings().deviceId)) {
               throw new Error("Second camera unavailable");
             }
-            if (secondaryVideoRef.current) {
-              secondaryVideoRef.current.srcObject = secondary;
-              await secondaryVideoRef.current.play();
-            }
+            await playPreview(secondVideo, secondary);
+            if (cancelled || document.hidden) return;
             if (track.muted || track.readyState !== "live" || secondTrack.muted) throw new Error("Concurrent cameras unavailable");
             const unavailable = () => {
               if (cancelled || document.hidden) return;
@@ -282,10 +287,11 @@ export default function CameraCapture({
             return;
           }
         }
-        if (!cancelled && !document.hidden && stream === next) setReady(true);
+        if (!cancelled && !document.hidden && stream === next) setReadyPreview(previewKey);
       } catch (error) {
-        stop();
+        // Detaching a video can reject its pending play() after the next lens starts.
         if (cancelled) return;
+        stop();
         if (document.hidden) return;
         const name = error instanceof DOMException ? error.name : "";
         setFailure(
@@ -295,21 +301,19 @@ export default function CameraCapture({
               ? "unavailable"
               : "error"
         );
-      } finally {
-        starting = false;
-        if (restartAfterVisibility && !cancelled && !document.hidden && !stream) void start();
       }
     }
 
     function onVisibility() {
       if (document.hidden) {
-        restartAfterVisibility = starting;
+        cancelled = true;
         cancelShutter();
         setCountdown(null);
         stop();
-        setReady(false);
-      } else if (!stream) {
-        void start();
+        setReadyPreview(null);
+      } else if (cancelled) {
+        // Resume on new video elements, just like a physical lens change.
+        setNonce((value) => value + 1);
       }
     }
 
@@ -320,12 +324,14 @@ export default function CameraCapture({
       document.removeEventListener("visibilitychange", onVisibility);
       stop();
     };
-  }, [facing, nonce, useUltraWide, dual]);
+  }, [previewKey, facing, useUltraWide, dual]);
 
   const applyAdvanced = useCallback(async (constraint: Record<string, unknown>) => {
     try {
-      await trackRef.current?.applyConstraints({ advanced: [constraint as MediaTrackConstraintSet] });
-      return true;
+      const track = trackRef.current;
+      if (!track) return false;
+      await track.applyConstraints({ advanced: [constraint as MediaTrackConstraintSet] });
+      return trackRef.current === track;
     } catch {
       return false;
     }
@@ -698,16 +704,17 @@ export default function CameraCapture({
         onPointerCancel={onPointerUp}
       >
         <video
+          key={previewKey}
           ref={videoRef}
           aria-label="Camera preview"
           autoPlay
           muted
           playsInline
-          className={`object-cover transition-opacity duration-150 ${dual && swapped ? "absolute bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg" : "h-full w-full"} ${ready ? "opacity-100" : "opacity-0"}`}
-          style={{ transform: `${facing === "user" ? "scaleX(-1) " : ""}scale(${!dual && digitalZoom ? zoom : 1})` }}
+          className={`object-cover transition-opacity duration-150 ${dual && swapped ? "absolute bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg" : "absolute inset-0 h-full w-full"} ${ready ? "opacity-100" : "opacity-0"}`}
+          style={{ transform: `${facing === "user" ? "scaleX(-1) " : ""}scale(${!dual && digitalZoom ? Math.max(1, zoom) : 1})` }}
         />
         {dual && <>
-          <video ref={secondaryVideoRef} aria-label="Second camera preview" autoPlay muted playsInline
+          <video key={`secondary-${previewKey}`} ref={secondaryVideoRef} aria-label="Second camera preview" autoPlay muted playsInline
             className={`absolute object-cover transition-opacity duration-150 ${swapped ? "inset-0 h-full w-full" : "bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg"} ${ready ? "opacity-100" : "opacity-0"}`}
             style={{ transform: facing === "environment" ? "scaleX(-1)" : undefined }} />
           <button type="button" aria-label="Swap dual camera views" title="Swap camera views" disabled={!ready}

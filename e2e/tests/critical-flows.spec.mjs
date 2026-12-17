@@ -617,6 +617,64 @@ test("a reported post reaches an authorized moderator and both accounts see the 
   }
 });
 
+test("the camera keeps a full-size, fresh preview when switching lenses and resuming", async ({ page }) => {
+  await page.addInitScript(() => {
+    let draw;
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      async getUserMedia({ video }) {
+        clearInterval(draw);
+        const front = video.facingMode.ideal === "user";
+        const canvas = document.createElement("canvas");
+        canvas.width = front ? 180 : 320;
+        canvas.height = front ? 320 : 180;
+        const paint = canvas.getContext("2d");
+        paint.fillStyle = front ? "#258894" : "#df953b";
+        const stream = canvas.captureStream(12);
+        // Keep frames arriving while the app attaches a clone of the track.
+        draw = setInterval(() => paint.fillRect(0, 0, canvas.width, canvas.height), 80);
+        return stream;
+      },
+    } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Open camera", exact: true }).click();
+  const preview = page.getByLabel("Camera preview", { exact: true });
+  const shutter = page.getByRole("button", { name: "Take photo, or hold to record video" });
+  const check = async (width) => {
+    await expect(preview).toHaveJSProperty("videoWidth", width);
+    await expect(shutter).toBeEnabled();
+    await expect(preview).toHaveCSS("object-fit", "cover");
+    // Measure both boxes during the same frame of the camera entrance.
+    const [frame, image] = await preview.evaluate((video) =>
+      [video.closest(".camera-viewfinder"), video].map((node) => node.getBoundingClientRect().toJSON())
+    );
+    expect(frame.width).toBeGreaterThan(0);
+    expect(frame.height).toBeGreaterThan(0);
+    expect(image).toEqual(frame);
+  };
+  await check(320);
+  for (const lens of ["front", "rear", "resume"]) {
+    const old = await preview.evaluateHandle((video) => ({ video, track: video.srcObject.getVideoTracks()[0] }));
+    if (lens === "resume") {
+      await page.evaluate(() => {
+        for (const hidden of [true, false]) {
+          Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      });
+    } else {
+      await page.getByRole("button", { name: `Switch to ${lens} camera` }).click();
+    }
+    // iOS can paint a second stream at 56% size even when the element's box is correct.
+    await expect.poll(() => old.evaluate(({ video, track }) =>
+      !video.isConnected && video.srcObject === null && track.readyState === "ended"
+    )).toBe(true);
+    await old.dispose();
+    await check(lens === "front" ? 180 : 320);
+  }
+  await page.getByRole("button", { name: "Close camera", exact: true }).click();
+});
+
 test.describe("Forum touch", () => {
   // Each browser context registers a device. Leave sender slots for delivery tests.
   test.use({ storageState: ".auth/noah.json" });
