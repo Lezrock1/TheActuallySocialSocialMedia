@@ -10,7 +10,7 @@ import { ApiError, apiFetch } from "../lib/api.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { mediaUrl, uploadMedia } from "../lib/upload.js";
 import ProgressiveImage from "./ProgressiveImage.js";
-import ImageLightbox from "./ImageLightbox.js";
+import { PhotoButton } from "./ImageLightbox.js";
 import Avatar from "./Avatar.js";
 import InvitationBadge from "./InvitationBadge.js";
 import LinkedMentions from "./LinkedMentions.js";
@@ -44,7 +44,6 @@ function CommentItem({
   reacting: boolean;
 }) {
   const { user } = useAuth();
-  const [zoomed, setZoomed] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   return (
     <div className="flex items-start gap-2">
@@ -59,33 +58,17 @@ function CommentItem({
           {comment.author.joinedByInvitation && <InvitationBadge className="ml-1" />}{" "}
           <LinkedMentions text={comment.text} />
         </p>
-        {comment.imageKey && (
-          !comment.text.trim() ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setZoomed(true)}
-                aria-label="View selfie reaction full size"
-                className="reaction-bubble mt-1.5 block h-16 w-16 cursor-zoom-in overflow-hidden rounded-full border-2 border-fuchsia-200 p-0 shadow-sm transition-transform hover:scale-105 active:scale-95"
-              >
-                <ProgressiveImage mediaKey={comment.imageKey} className="h-full w-full rounded-full object-cover" />
-              </button>
-              {zoomed && <ImageLightbox mediaKey={comment.imageKey} onClose={() => setZoomed(false)} />}
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => setZoomed(true)}
-                aria-label="View photo full size"
-                className="mt-2 block w-52 max-w-full cursor-zoom-in overflow-hidden rounded-xl transition-transform active:scale-[0.98]"
-              >
-                <ProgressiveImage mediaKey={comment.imageKey} className="rounded-xl" />
-              </button>
-              {zoomed && <ImageLightbox mediaKey={comment.imageKey} onClose={() => setZoomed(false)} />}
-            </>
-          )
-        )}
+        {comment.imageKey && (!comment.text.trim() ? (
+          <PhotoButton mediaKey={comment.imageKey} label="View selfie reaction full size"
+            className="reaction-bubble mt-1.5 h-16 w-16 overflow-hidden rounded-full border-2 border-fuchsia-200 p-0 shadow-sm transition-transform hover:scale-105 active:scale-95">
+            <ProgressiveImage mediaKey={comment.imageKey} className="h-full w-full rounded-full object-cover" />
+          </PhotoButton>
+        ) : (
+          <PhotoButton mediaKey={comment.imageKey} label="View photo full size"
+            className="mt-2 w-52 max-w-full overflow-hidden rounded-xl transition-transform active:scale-[0.98]">
+            <ProgressiveImage mediaKey={comment.imageKey} className="rounded-xl" />
+          </PhotoButton>
+        ))}
         <div className="mt-1 flex items-center gap-3 text-xs text-gray-500">
           <time dateTime={comment.createdAt}>
             {new Date(comment.createdAt).toLocaleString("en-US", {

@@ -42,4 +42,5 @@ export default async function globalSetup() {
   await saveSession("leo");
   await saveSession("mia");
   await saveSession("ivy");
+  await saveSession("noah");
 }

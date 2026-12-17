@@ -108,7 +108,7 @@ export default function FeedPage() {
   const [postSuccess, setPostSuccess] = useState(false);
   const postSuccessTimeoutRef = useRef<number | null>(null);
   const feedListRef = useRef<HTMLDivElement>(null);
-  const pageRef = useRef<HTMLDivElement>(null);
+  const introRef = useRef<HTMLDivElement>(null);
   const loadingMoreRef = useRef<AbortController | null>(null);
   const [virtualScrollMargin, setVirtualScrollMargin] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -182,15 +182,20 @@ export default function FeedPage() {
   useEffect(() => {
     function updateScrollMargin() {
       if (!feedListRef.current) return;
-      const rect = feedListRef.current.getBoundingClientRect();
-      setVirtualScrollMargin(Math.round(rect.top + window.scrollY));
+      // Measure layout positions, independent of temporary pull and route transforms.
+      let top = 0;
+      for (let node: HTMLElement | null = feedListRef.current; node; node = node.offsetParent as HTMLElement | null) {
+        top += node.offsetTop;
+      }
+      setVirtualScrollMargin(top);
     }
     updateScrollMargin();
     window.addEventListener("resize", updateScrollMargin);
     window.addEventListener("orientationchange", updateScrollMargin);
-    // Composer, banners and stories above the list change its offset.
+    // Only the content above the list changes its offset. Observing the whole
+    // page would feed the virtualizer's row height updates back into this observer.
     const observer = new ResizeObserver(updateScrollMargin);
-    observer.observe(pageRef.current ?? document.body);
+    if (introRef.current) observer.observe(introRef.current);
     return () => {
       window.removeEventListener("resize", updateScrollMargin);
       window.removeEventListener("orientationchange", updateScrollMargin);
@@ -241,7 +246,10 @@ export default function FeedPage() {
     return () => cancelAnimationFrame(frame);
   }, [feedRows.length, virtualScrollMargin]);
   const virtualRows = rowVirtualizer.getVirtualItems();
-  const firstMediaIndex = feedRows.findIndex((row) => row.kind === "post" && row.item.post.imageKey !== null);
+  const firstMediaIndex = feedRows.findIndex((row) =>
+    (row.kind === "post" && row.item.post.imageKey) ||
+    (row.kind === "external" && (row.item.external.mediaUrl || row.item.external.thumbnailUrl))
+  );
 
   useEffect(() => {
     const cursor = lastPage?.nextCursor;
@@ -305,60 +313,61 @@ export default function FeedPage() {
   }
 
   return (
-    <div ref={pageRef} {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0">
+    <div {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0">
       <PullToRefresh onRefresh={async () => {
-        setPages([]);
-        setLoadMoreError(false);
+        onFeedChanged();
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["feed", "first"] }),
           queryClient.invalidateQueries({ queryKey: ["stories"] }),
         ]);
       }} />
-      <PageHeader title="Forum" leading={<FeedViews onLeaveForum={trackScroll}>
-        {feedPreferences?.suggestionsEnabled && (
-          <button type="button" className="feed-view-link pressable" aria-haspopup="dialog"
-            aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>For You</button>
+      <div ref={introRef} className="flow-root">
+        <PageHeader title="Forum" leading={<FeedViews onLeaveForum={trackScroll}>
+          {feedPreferences?.suggestionsEnabled && (
+            <button type="button" className="feed-view-link pressable" aria-haspopup="dialog"
+              aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>For You</button>
+          )}
+        </FeedViews>} onMusic={() => setMusicOpen(true)} tools={(
+          <div className="feed-tools">
+            <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen}
+              onClick={() => setMusicOpen(true)} className="desktop-music friends-quick-tool pressable">
+              <MusicIcon />
+            </button>
+            <button type="button" aria-label="Feed settings" title="Feed settings" aria-haspopup="dialog" aria-expanded={sourcesOpen}
+              onClick={() => setSourcesOpen(true)} data-marked={sourcesFiltered} className="friends-quick-tool pressable">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="22" height="22" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
+                <circle cx="9" cy="7" r="2.8" /><circle cx="15" cy="17" r="2.8" />
+              </svg>
+            </button>
+            <PostComposer onPublished={onPublished} musicOpen={musicOpen} onMusic={() => setMusicOpen(true)} />
+          </div>
+        )} />
+        <StoriesBar showShorts={feedPreferences?.showShorts ?? true} />
+        {postSuccess && <p role="status" className="post-published">Post published</p>}
+
+        {user && <Sheet open={musicOpen} title="Music" onClose={() => setMusicOpen(false)} tall>
+          <MusicControls username={user.username} isOwnProfile showFriendActivity />
+        </Sheet>}
+        {user && <Sheet open={sourcesOpen} title="Feed settings" className="feed-settings-sheet" tall onClose={() => setSourcesOpen(false)}>
+          <FeedControls userId={user.id} hiddenCount={sourcePreferences?.hiddenPlatforms.length} onFeedChanged={onFeedChanged} />
+        </Sheet>}
+        {user && feedPreferences?.suggestionsEnabled && (
+          <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall>
+            <FeedSuggestions userId={user.id} preferences={feedPreferences} onOpenSettings={() => {
+              setSuggestionsOpen(false);
+              setSourcesOpen(true);
+            }} />
+          </Sheet>
         )}
-      </FeedViews>} onMusic={() => setMusicOpen(true)} tools={(
-        <div className="feed-tools">
-          <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen}
-            onClick={() => setMusicOpen(true)} className="desktop-music friends-quick-tool pressable">
-            <MusicIcon />
-          </button>
-          <button type="button" aria-label="Feed settings" title="Feed settings" aria-haspopup="dialog" aria-expanded={sourcesOpen}
-            onClick={() => setSourcesOpen(true)} data-marked={sourcesFiltered} className="friends-quick-tool pressable">
-            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="22" height="22" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-              <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
-              <circle cx="9" cy="7" r="2.8" /><circle cx="15" cy="17" r="2.8" />
-            </svg>
-          </button>
-          <PostComposer onPublished={onPublished} musicOpen={musicOpen} onMusic={() => setMusicOpen(true)} />
-        </div>
-      )} />
-      <StoriesBar showShorts={feedPreferences?.showShorts ?? true} />
-      {postSuccess && <p role="status" className="post-published">Post published</p>}
 
-      {user && <Sheet open={musicOpen} title="Music" onClose={() => setMusicOpen(false)} tall>
-        <MusicControls username={user.username} isOwnProfile showFriendActivity />
-      </Sheet>}
-      {user && <Sheet open={sourcesOpen} title="Feed settings" className="feed-settings-sheet" tall onClose={() => setSourcesOpen(false)}>
-        <FeedControls userId={user.id} hiddenCount={sourcePreferences?.hiddenPlatforms.length} onFeedChanged={onFeedChanged} />
-      </Sheet>}
-      {user && feedPreferences?.suggestionsEnabled && (
-        <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall>
-          <FeedSuggestions userId={user.id} preferences={feedPreferences} onOpenSettings={() => {
-            setSuggestionsOpen(false);
-            setSourcesOpen(true);
-          }} />
-        </Sheet>
-      )}
-
-      {firstPageQuery.isLoading && <CardListSkeleton rows={3} compact />}
-      {firstPageQuery.isError && (
-        <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          Could not load Forum. Pull to refresh or try again.
-        </p>
-      )}
+        {firstPageQuery.isLoading && <CardListSkeleton rows={3} compact />}
+        {firstPageQuery.isError && (
+          <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            Could not load Forum. Pull to refresh or try again.
+          </p>
+        )}
+      </div>
 
       <div ref={feedListRef} className="relative" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
         {virtualRows.map((virtualRow) => {
@@ -383,7 +392,8 @@ export default function FeedPage() {
                   compact
                 />
               ) : row.kind === "external" ? (
-                <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])} compact />
+                <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])}
+                  mediaPriority={virtualRow.index === firstMediaIndex} compact />
               ) : (
                 <div className="pb-3">
                   <FollowActivityCard item={row.item} />

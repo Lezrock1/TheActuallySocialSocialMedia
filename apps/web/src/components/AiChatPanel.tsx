@@ -208,7 +208,7 @@ export default function AiChatPanel({
 
   return (
     <div className={`w-full ${compact ? "mt-1" : "mt-3"}`}>
-      <div className={`flex min-w-0 items-center ${compact ? "min-h-11 flex-wrap" : "h-9 justify-between gap-2"}`}>
+      <div className={`flex min-w-0 items-center ${compact ? "feed-actions min-h-11 flex-wrap" : "h-9 justify-between gap-2"}`}>
         {leading}
         <div className={`ml-auto flex shrink-0 items-center ${compact ? "gap-0.5" : "gap-2"}`}>
           {actions}

@@ -617,6 +617,155 @@ test("a reported post reaches an authorized moderator and both accounts see the 
   }
 });
 
+test.describe("Forum touch", () => {
+  // Each browser context registers a device. Leave sender slots for delivery tests.
+  test.use({ storageState: ".auth/noah.json" });
+
+  test("Forum groups media before its author and opens a Bluesky photo in place", async ({ page, context }) => {
+    const full = "https://example.test/public/full.png";
+    const original = "https://example.test/source/post";
+    const createdAt = new Date().toISOString();
+    const post = {
+      platform: "bluesky", externalId: "public-photo", authorName: "Public desk", authorHandle: "desk.example.test",
+      authorAvatarUrl: null, profileUrl: "https://example.test/source", url: original,
+      text: "Public photo", mediaUrl: full, thumbnailUrl: null, publishedAt: createdAt,
+    };
+    const rows = [post, { ...post, externalId: "next", text: "A separate note", mediaUrl: null }];
+    const referrers = [];
+    await page.route(full, (route) => {
+      referrers.push(route.request().headers().referer);
+      return route.fulfill({ path: image });
+    });
+    await page.route(/\/feed\?/, (route) => route.fulfill({
+      headers: problem.headers,
+      json: { items: rows.map((external) => ({ type: "external", id: external.externalId, createdAt, external })),
+        nextCursor: null, caughtUp: false, boundaryIndex: null },
+    }));
+    await page.goto("/");
+    const entry = page.locator("article").filter({ hasText: "Public photo" });
+    const control = entry.getByRole("button", { name: "Enlarge photo by @desk.example.test" });
+    const photo = control.locator("img");
+    await expect.poll(() => photo.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+    await expect(entry.getByRole("link", { name: "Open on Bluesky" })).toHaveAttribute("href", original);
+    const frames = await Promise.all([control, entry.locator(".feed-entry-header"), entry.getByText("Public photo"),
+      entry.getByRole("button", { name: "Repost" }), page.locator("article").filter({ hasText: "A separate note" })]
+      .map((node) => node.boundingBox()));
+    for (let i = 1; i < frames.length; i++) expect(frames[i].y + 1).toBeGreaterThan(frames[i - 1].y + frames[i - 1].height);
+    expect(frames[0].width).toBeCloseTo(page.viewportSize().width, 0);
+    expect(await photo.evaluate((el) => {
+      const css = getComputedStyle(el);
+      return [el.draggable, css.pointerEvents, css.userSelect || css.webkitUserSelect];
+    })).toEqual([false, "none", "none"]);
+    const pos = await page.evaluate(() => scrollY);
+    await control.tap();
+    const dialog = page.getByRole("dialog", { name: "Photo", exact: true });
+    const detail = dialog.getByRole("img", { name: "Photo by @desk.example.test" });
+    await expect(detail).toBeVisible();
+    await expect(detail).toHaveAttribute("src", full);
+    const zoom = dialog.getByRole("button", { name: "Zoom in" });
+    await zoom.tap();
+    await expect(dialog.getByRole("button", { name: "Zoom out" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close photo" }).tap();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(`${WEB}/`);
+    // Keyboard activation must restore the focus target. A later tap must not
+    // leave the keyboard focus outline on the whole image.
+    await control.focus();
+    await control.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(control).toBeFocused();
+    await control.tap();
+    await dialog.getByRole("button", { name: "Close photo" }).tap();
+    await expect(dialog).toHaveCount(0);
+    await expect(control).toHaveCSS("outline-style", "none");
+    expect(context.pages()).toHaveLength(1);
+    expect(await page.evaluate(() => getSelection().isCollapsed)).toBe(true);
+    expect(await page.evaluate(() => scrollY)).toBeCloseTo(pos, 0);
+    expect(referrers.length).toBeGreaterThan(0);
+    expect(referrers.every((value) => !value)).toBe(true);
+
+    // Reflow both the story strip and the virtualized rows in the same frame.
+    const reflow = await page.evaluate(async () => {
+      const errors = [];
+      const record = (event) => { if (event.message.includes("ResizeObserver")) errors.push(event.message); };
+      window.addEventListener("error", record);
+      document.documentElement.style.fontSize = "19px";
+      for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+      window.removeEventListener("error", record);
+      const [first, second] = document.querySelectorAll("article.feed-entry");
+      return { errors, gap: second.getBoundingClientRect().top - first.getBoundingClientRect().bottom };
+    });
+    expect(reflow.errors).toEqual([]);
+    expect(Math.abs(reflow.gap)).toBeLessThanOrEqual(1);
+  });
+
+  test("Pull to refresh has no disc, respects cancellation and keeps the dock steady", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("intouch:theme", "dark"));
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    let requests = 0;
+    await page.route(/\/feed\?/, async (route) => {
+      if (++requests > 1) await hold;
+      await route.fulfill({ headers: problem.headers, json: { items: [], nextCursor: null, caughtUp: true, boundaryIndex: null } });
+    });
+    await page.goto("/");
+    const indicator = page.locator(".refresh-bird-indicator");
+    const content = page.locator(".app-page[data-refresh]");
+    const dock = page.locator(".mobile-dock-surface");
+    const mark = page.locator(".app-page .brand-wordmark").first();
+    await expect(mark).toBeVisible();
+    await expect.poll(() => requests).toBe(1);
+    const pull = (type, dy = 0, dx = 0) => page.evaluate(([type, dy, dx]) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      const finger = { clientX: 120 + dx, clientY: 100 + dy };
+      const touches = type === "touchstart" || type === "touchmove" ? [finger] : [];
+      Object.assign(ev, { touches, targetTouches: touches, changedTouches: [finger] });
+      document.body.dispatchEvent(ev);
+    }, [type, dy, dx]);
+    await expect(indicator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(indicator).toHaveCSS("box-shadow", "none");
+    await pull("touchstart");
+    await pull("touchmove", 145);
+    await expect(indicator).toHaveAttribute("aria-label", "Release to refresh");
+    await pull("touchcancel");
+    await expect(indicator).toHaveCSS("opacity", "0");
+    // The mark fades before the spring finishes returning the page to rest.
+    await expect(content).toHaveCSS("transform", "none");
+    await pull("touchstart");
+    await pull("touchmove", 130, 195);
+    await pull("touchend");
+    const top = async (item) => (await item.boundingBox()).y;
+    const dockY = await top(dock);
+    const titleY = await top(mark);
+    try {
+      await pull("touchstart");
+      await pull("touchmove", 135);
+      await expect(indicator).toHaveCSS("opacity", "1");
+      expect(await top(mark)).toBeGreaterThan(titleY + 25);
+      expect(await top(dock)).toBeCloseTo(dockY, 0);
+      expect(requests).toBe(1);
+      await pull("touchend");
+      await expect(indicator).toHaveAttribute("data-phase", "refreshing");
+      await expect.poll(() => requests).toBe(2);
+      await pull("touchstart");
+      await pull("touchmove", 140);
+      await pull("touchend");
+    } finally { release(); }
+    await expect(indicator).toHaveCSS("opacity", "0");
+    await expect(content).toHaveCSS("transform", "none");
+    await expect.poll(() => top(mark)).toBeCloseTo(titleY, 0);
+    expect(requests).toBe(2);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await pull("touchstart");
+    await pull("touchmove", 145);
+    await expect(indicator).toHaveCSS("opacity", "1");
+    await expect(indicator.locator(".refresh-bird-wing")).toHaveCSS("animation-name", "none");
+    expect(await top(mark)).toBeCloseTo(titleY, 0);
+    await pull("touchcancel");
+  });
+});
+
 test("For You adds public posts after Forum and keeps the daily limit on reopening", async ({ page, context }) => {
   const preferencePath = `${API}/feed/preferences`;
   const previous = await context.request.get(preferencePath).then((response) => response.json());
@@ -630,7 +779,8 @@ test("For You adds public posts after Forum and keeps the daily limit on reopeni
         external: {
           platform, externalId: String(index), authorHandle: "fixture", authorName: "Public creator",
           authorAvatarUrl: null, profileUrl: `https://example.test/${platform}`,
-          text: `Discovery sample ${index + 1}`, mediaUrl: null, thumbnailUrl: null, url,
+          text: `Discovery sample ${index + 1}`, mediaUrl: index === 1 ? `${WEB}/apple-touch-icon.png` : null,
+          thumbnailUrl: index === 1 ? `${WEB}/icon-32.png` : null, url,
           publishedAt: new Date().toISOString(),
         },
       },
@@ -696,6 +846,13 @@ test("For You adds public posts after Forum and keeps the daily limit on reopeni
     await scrollToEnd();
     await expect(discovery.getByText("Discovery sample 1", { exact: true })).toBeVisible();
     await expect(discovery.getByText("Discovery sample 8", { exact: true })).toBeVisible();
+    // Closing a photo from a sheet should leave its parent and its limit intact.
+    await discovery.getByRole("button", { name: "Enlarge photo by @fixture" }).tap();
+    const photo = page.getByRole("dialog", { name: "Photo", exact: true });
+    await expect(photo.getByRole("img")).toHaveAttribute("src", `${WEB}/apple-touch-icon.png`);
+    await page.keyboard.press("Escape");
+    await expect(photo).toHaveCount(0);
+    await expect(forYou.getByRole("timer")).toBeVisible();
     await scrollToEnd();
     await expect(discovery.getByText("Discovery sample 9", { exact: true })).toBeVisible();
     await expect(forYou.getByRole("link", { name: /on YouTube/ }).first()).toHaveAttribute("href", /^https:\/\/example\.test\/youtube/);

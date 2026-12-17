@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import RefreshIndicatorGlyph from "./RefreshIndicatorGlyph.js";
 import { resolveRefreshColor, useRefreshAppearance } from "../lib/refreshAppearance.js";
 
-const REFRESH_THRESHOLD = 78;
-const MAX_PULL_DISTANCE = 88;
+const THRESHOLD = 108;
+const HOLD = 48;
+const SLOP = 8;
+type Phase = "idle" | "armed" | "refreshing";
 
 export default function PullToRefresh({
   onRefresh,
@@ -12,178 +14,152 @@ export default function PullToRefresh({
   onRefresh: () => Promise<unknown>;
   enabled?: boolean;
 }) {
-  const refreshRef = useRef(onRefresh);
-  const enabledRef = useRef(enabled);
-  const distanceRef = useRef(0);
-  const refreshingRef = useRef(false);
-  const armedRef = useRef(false);
+  const refresh = useRef(onRefresh);
   const indicatorRef = useRef<HTMLDivElement>(null);
-  const frameRef = useRef<number | null>(null);
-  const resetTimerRef = useRef<number | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [armed, setArmed] = useState(false);
+  const [phase, setPhase] = useState<Phase>("idle");
   const [appearance] = useRefreshAppearance();
   const color = resolveRefreshColor(appearance.bird, appearance.color);
-  refreshRef.current = onRefresh;
-  enabledRef.current = enabled;
-
-  function updateIndicator() {
-    if (frameRef.current !== null) return;
-    frameRef.current = window.requestAnimationFrame(() => {
-      frameRef.current = null;
-      const indicator = indicatorRef.current;
-      if (!indicator || refreshingRef.current) return;
-      const distance = distanceRef.current;
-      const progress = Math.min(distance / REFRESH_THRESHOLD, 1);
-      indicator.style.opacity = String(Math.min(distance / 12, 1));
-      indicator.style.transform = `translate3d(-50%, ${Math.min(distance * 0.48, 36)}px, 0) scale(${0.82 + progress * 0.18})`;
-    });
-  }
-
-  function resetIndicator() {
-    const indicator = indicatorRef.current;
-    if (!indicator) return;
-    indicator.style.transition = "opacity 170ms ease-out";
-    indicator.style.opacity = "0";
-    indicator.style.transform = "translate3d(-50%, 0, 0) scale(.88)";
-    if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-    resetTimerRef.current = window.setTimeout(() => {
-      resetTimerRef.current = null;
-      if (indicatorRef.current === indicator) indicator.style.transition = "opacity 120ms linear";
-    }, 190);
-  }
+  const classic = appearance.bird === "classic";
+  refresh.current = onRefresh;
 
   useEffect(() => {
-    let startY: number | null = null;
-    let startX: number | null = null;
+    const indicator = indicatorRef.current;
+    const page = indicator?.parentElement;
+    if (!enabled || !indicator || !page) return;
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let start: { x: number; y: number } | null = null;
+    let pull = 0;
+    let armed = false;
+    let busy = false;
     let active = true;
+    let frame = 0;
+    let timer = 0;
+    setPhase("idle");
+    page.dataset.refresh = "idle";
 
-    function stopTracking() {
-      startY = null;
-      startX = null;
+    // A little resistance at the top, then progressively less travel. Only
+    // transform the page, so the dock and the measured feed rows stay put.
+    const draw = (lift: number, progress: number) => {
+      if (!reduced.matches && lift) page.style.transform = `translate3d(0, ${lift}px, 0)`;
+      else page.style.removeProperty("transform");
+      indicator.style.opacity = String(reduced.matches ? (armed || busy ? 1 : progress * 0.7) : Math.min(lift / 25, 1));
+      indicator.style.transform = `translate3d(-50%, calc(-50% - ${lift * 0.5}px), 0) scale(${0.72 + progress * 0.28})`;
+      indicator.style.setProperty("--pull-progress", String(progress));
+    };
+
+    function paint() {
+      frame = 0;
+      const progress = pull / (THRESHOLD - SLOP);
+      draw(96 * (1 - Math.exp(-progress)), Math.min(progress, 1));
+    }
+
+    const stopTracking = () => {
+      start = null;
       document.removeEventListener("touchmove", onTouchMove);
-    }
+      cancelAnimationFrame(frame);
+      frame = 0;
+    };
 
-    function cancelPull() {
-      if (startY === null) return;
+    const settle = () => {
+      page.dataset.refresh = busy ? "leaving" : "idle";
+      pull = 0;
+      busy = armed = false;
+      setPhase("idle");
+      draw(0, 0);
+    };
+
+    const cancelPull = () => {
+      if (!start) return;
       stopTracking();
-      distanceRef.current = 0;
-      armedRef.current = false;
-      setArmed(false);
-      resetIndicator();
-    }
+      if (page.dataset.refresh === "pulling") settle();
+    };
 
-    function onTouchStart(event: TouchEvent) {
-      if (event.touches.length !== 1) {
-        cancelPull();
-        return;
-      }
-      if (!enabledRef.current || refreshingRef.current) return;
-      if (window.scrollY > 1 || document.documentElement.scrollTop > 1) return;
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) return cancelPull();
+      if (busy || window.scrollY > 1 || document.documentElement.scrollTop > 1) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("input, textarea, select, video, audio, [contenteditable], [role='dialog'], [data-app-sheet], .chat-conversation, .mobile-dock")) return;
-
-      let element = target instanceof HTMLElement ? target : null;
-      while (element && element !== document.body) {
-        const overflowY = window.getComputedStyle(element).overflowY;
-        if ((overflowY === "auto" || overflowY === "scroll") && element.scrollHeight > element.clientHeight + 1) {
-          if (element.scrollTop > 1) return;
-        }
-        element = element.parentElement;
+      if (target?.closest("input, textarea, select, video, audio, [contenteditable], dialog, [role='dialog'], [data-app-overlay], .chat-conversation, .mobile-dock, .camera-layer, .media-viewer-surface")) return;
+      for (let node = target; node && node !== document.body; node = node.parentElement) {
+        if (node.scrollTop > 1 && /auto|scroll/.test(getComputedStyle(node).overflowY)) return;
       }
-      startY = event.touches[0].clientY;
-      startX = event.touches[0].clientX;
-      document.addEventListener("touchmove", onTouchMove, { passive: false });
-      if (indicatorRef.current) indicatorRef.current.style.transition = "opacity 120ms linear";
-    }
-
-    function onTouchMove(event: TouchEvent) {
-      if (startY === null || startX === null || event.touches.length !== 1) return;
       const touch = event.touches[0];
-      const pull = touch.clientY - startY;
-      const horizontal = Math.abs(touch.clientX - startX);
-      if (horizontal > Math.max(14, Math.abs(pull) * 0.65)) {
-        cancelPull();
-        return;
-      }
-      if (pull <= 0) {
-        distanceRef.current = 0;
-        if (armedRef.current) {
-          armedRef.current = false;
-          setArmed(false);
-        }
-        updateIndicator();
-        return;
-      }
-      if (pull > 0) {
-        if (pull > 8 && event.cancelable) event.preventDefault();
-        const nextDistance = Math.min(pull * 0.72, MAX_PULL_DISTANCE);
-        distanceRef.current = nextDistance;
-        const nextArmed = nextDistance >= REFRESH_THRESHOLD;
-        if (nextArmed !== armedRef.current) {
-          armedRef.current = nextArmed;
-          setArmed(nextArmed);
-        }
-        updateIndicator();
-      }
-    }
+      start = { x: touch.clientX, y: touch.clientY };
+      document.addEventListener("touchmove", onTouchMove, { passive: false });
+    };
 
-    function onTouchEnd() {
-      if (startY === null) return;
+    const onTouchMove = (event: TouchEvent) => {
+      if (!start) return;
+      if (event.touches.length !== 1 || window.scrollY > 1) return cancelPull();
+      const touch = event.touches[0];
+      const dy = touch.clientY - start.y;
+      const dx = Math.abs(touch.clientX - start.x);
+      if (dy < -SLOP || dx > Math.max(14, dy * 0.7)) return cancelPull();
+      if (!pull && dy <= SLOP) return;
+      if (event.cancelable) event.preventDefault();
+      if (!pull) page.dataset.refresh = "pulling";
+      pull = Math.max(0, dy - SLOP);
+      // A few pixels of hysteresis keep the wings from stuttering at the threshold.
+      const next = dy >= THRESHOLD - (armed ? SLOP : 0);
+      if (armed !== next) {
+        armed = next;
+        setPhase(armed ? "armed" : "idle");
+      }
+      if (!frame) frame = requestAnimationFrame(paint);
+    };
+
+    const onTouchEnd = () => {
+      if (!start) return;
       stopTracking();
-      if (distanceRef.current < REFRESH_THRESHOLD || refreshingRef.current) {
-        distanceRef.current = 0;
-        armedRef.current = false;
-        setArmed(false);
-        resetIndicator();
-        return;
-      }
-      distanceRef.current = 0;
-      armedRef.current = false;
-      refreshingRef.current = true;
-      setArmed(false);
-      setRefreshing(true);
-      const indicator = indicatorRef.current;
-      if (indicator) {
-        indicator.style.opacity = "1";
-        indicator.style.transform = "translate3d(-50%, 0, 0) scale(1)";
-      }
-      void Promise.resolve().then(() => refreshRef.current()).catch(() => undefined).finally(() => {
+      if (page.dataset.refresh !== "pulling") return;
+      if (!armed) return settle();
+      busy = true;
+      page.dataset.refresh = "holding";
+      setPhase("refreshing");
+      draw(HOLD, 1);
+      const began = performance.now();
+      // Start the request immediately. A cached response still gets one wingbeat.
+      void Promise.resolve().then(() => refresh.current()).catch(() => undefined).finally(() => {
         if (!active) return;
-        refreshingRef.current = false;
-        setRefreshing(false);
-        resetIndicator();
+        const remaining = reduced.matches ? 0 : 280 - (performance.now() - began);
+        if (remaining > 0) timer = window.setTimeout(settle, remaining);
+        else settle();
       });
-    }
+    };
 
     document.addEventListener("touchstart", onTouchStart, { passive: true });
     document.addEventListener("touchend", onTouchEnd, { passive: true });
     document.addEventListener("touchcancel", cancelPull, { passive: true });
+    window.addEventListener("blur", cancelPull);
     return () => {
       active = false;
       document.removeEventListener("touchstart", onTouchStart);
       document.removeEventListener("touchend", onTouchEnd);
       document.removeEventListener("touchcancel", cancelPull);
+      window.removeEventListener("blur", cancelPull);
       stopTracking();
-      refreshingRef.current = false;
-      if (resetTimerRef.current !== null) window.clearTimeout(resetTimerRef.current);
-      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current);
-      resetTimerRef.current = null;
-      frameRef.current = null;
+      clearTimeout(timer);
+      page.style.removeProperty("transform");
+      delete page.dataset.refresh;
     };
-  }, []);
+  }, [enabled]);
 
+  if (!enabled) return null;
   return (
     <div
       role="status"
       aria-live="polite"
-      aria-label={refreshing ? appearance.bird === "classic" ? "Refreshing" : "Bird flapping, refreshing" : armed ? "Release to refresh" : "Pull to refresh"}
+      aria-label={phase === "refreshing" ? classic ? "Refreshing" : "Bird flapping, refreshing" : phase === "armed" ? "Release to refresh" : "Pull to refresh"}
       ref={indicatorRef}
       data-refresh-bird={appearance.bird}
-      className="refresh-bird-indicator glass-surface pointer-events-none fixed left-1/2 top-[max(12px,env(safe-area-inset-top))] z-[70] flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full"
+      data-phase={phase}
+      className="refresh-bird-indicator"
       style={{ color }}
     >
-      <RefreshIndicatorGlyph bird={appearance.bird} color={color} animated={armed || refreshing} />
+      <span className={!classic && phase !== "idle" ? "refresh-flight refresh-trail" : "refresh-flight"}>
+        <RefreshIndicatorGlyph bird={appearance.bird} color={color} animated={phase !== "idle"}
+          size={classic ? 30 : appearance.bird === "flappy" ? 56 : 46} />
+      </span>
     </div>
   );
 }

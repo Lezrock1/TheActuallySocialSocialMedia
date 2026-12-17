@@ -7,6 +7,7 @@ import { apiFetch } from "../lib/api.js";
 import { fetchFriendsFeed } from "../lib/prefetch.js";
 import { mediaPosterUrl, mediaUrl } from "../lib/upload.js";
 import { PLATFORM_META } from "../lib/platforms.js";
+import ExternalPhoto, { externalPhotoUrl } from "./ExternalPhoto.js";
 import { useForYouSession } from "../lib/useForYouSession.js";
 
 const DISCOVERY_BATCH = 8;
@@ -31,7 +32,8 @@ function SuggestionRow({ suggestion, discover, pending, onVote }: {
   const image = native?.imageKey ? (native.mediaType === "video" ? mediaPosterUrl(native.imageKey) : mediaUrl(native.imageKey))
     : external?.thumbnailUrl ?? external?.mediaUrl;
   const platform = external ? PLATFORM_META[external.platform] : null;
-  const content = <>
+  const photo = external && externalPhotoUrl(external);
+  const content = (
     <div className="min-w-0 flex-1">
       {discover && platform && (
         <span className={`mb-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${platform.badgeClass}`}>{platform.label}</span>
@@ -41,15 +43,20 @@ function SuggestionRow({ suggestion, discover, pending, onVote }: {
         {text || (native?.mediaType === "video" || external?.platform === "youtube" ? "Video" : "Photo")}
       </p>
     </div>
-    {image && <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy={external ? "no-referrer" : undefined}
-      width={discover ? 96 : 56} height={discover ? 64 : 56}
-      className={`shrink-0 rounded-lg bg-gray-100 object-cover ${discover ? "h-16 w-24" : "h-14 w-14"}`} />}
-  </>;
+  );
+  const imageClassName = `shrink-0 rounded-lg bg-gray-100 object-cover ${discover ? "h-16 w-24" : "h-14 w-14"}`;
+  const preview = image && <img referrerPolicy={external ? "no-referrer" : undefined} draggable={false} loading="lazy"
+    decoding="async" src={image} alt="" width={discover ? 96 : 56} height={discover ? 64 : 56}
+    className={imageClassName} />;
   return <li className="py-3">
     {native
-      ? <Link to={`/post/${native.id}`} className="flex items-center gap-3 rounded-xl">{content}</Link>
-      : external && <a href={external.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name} on ${platform?.label}`}
-        className="flex items-center gap-3 rounded-xl">{content}</a>}
+      ? <Link to={`/post/${native.id}`} className="flex items-center gap-3 rounded-xl">{content}{preview}</Link>
+      : external && <div className="flex items-center gap-3">
+        <a href={external.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name} on ${platform?.label}`}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-xl">{content}{!photo && preview}</a>
+        {photo && <ExternalPhoto key={photo} src={photo} thumbnail={external.thumbnailUrl} author={external.authorHandle}
+          small className="shrink-0 rounded-lg" imageClassName={imageClassName} />}
+      </div>}
     {(!discover || vote === "more") && (
       <p className="mt-2 truncate text-xs text-gray-500">
         {vote === "more" ? `More like ${context}, as requested` : "Recent from your follows"}
