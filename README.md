@@ -1,6 +1,6 @@
 # InTouch - The Actually Social Social Media
 
-Open-source social media: text/image posts, stories, snaps, DMs — **strictly chronological feed, no ranking algorithm, no ads**, with a freely choosable FactCheck/Explain/Ask AI (bring your own API keys, including local Ollama models).
+Open-source social media: text/image posts, stories, snaps, DMs — **chronological Forum, optional personalized For You, no ads**, with a freely choosable FactCheck/Explain/Ask AI (bring your own API keys, including local Ollama models).
 
 ## Purpose & Audience
 
@@ -10,7 +10,7 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 
 - Forum lists posts from followed sources in publication order and marks when you're caught up
 - Feed settings offers Classic, Reading and Entertainment looks, optional content filters and a Shorts switch. The choices belong to the account and appear in its data export.
-- For You starts with up to six suggestions from your follows. You can enable YouTube, Bluesky and Mastodon discovery to continue with public posts. The daily For You limit starts at ten minutes and can be changed in Feed settings.
+- For You mixes picks from Forum with optional public sources. Swipe in Train or use the arrow keys to rate individual posts. The daily limit starts at ten minutes and can be changed in Feed settings.
 - News collects original posts from followed Bluesky accounts at up to five local times per source. Each source can appear only in News, with optional Web Push for new editions.
 - Text/image posts, reply threads, nested comments, comment likes
 - Personal notifications for follows, comments, replies, likes, mentions, messages, and Snaps
@@ -46,9 +46,13 @@ code/
 
 Forum is ordered by publication time. Reading uses larger type and smaller previews. Entertainment shows the full frame. An optional format filter changes which Forum posts are shown.
 
-For You is an opt-in tab alongside Forum and News. It selects up to six posts from 48 recent items, considering different accounts before second picks and allowing at most two per source. A match for Reading or Entertainment gets a 12-hour boost and explicit More feedback adds 36 hours on the next visit. Feedback targets the first hashtag, falling back to the author or external source. Less removes matches immediately and can be undone. After these suggestions, opted-in discovery sources provide a bounded catalog of public posts, loaded gradually as you scroll. Entertainment discovery includes video and posts with media. Reading discovery emphasizes text. Settings for hidden platforms, Shorts and news-only Bluesky follows apply. Public catalogs are shared across users and cached briefly. The YouTube catalog uses publishers’ public feeds and can use the optional `YOUTUBE_API_KEY` for video durations or as a fallback.
+For You is an opt-in tab alongside Forum and News. It selects up to six posts from 48 recent items with at most two per source. After the first two, selected public sources start to appear. Reading or Entertainment gives matching posts a 12-hour boost. Filtering by format is optional. More promotes the first hashtag or, for untagged posts, the account by 36 hours on the next visit. Less hides matches immediately and can be undone.
 
-For You ignores watch time, clicks, chat contents and global popularity when ranking. Resetting suggestions clears the feedback. The account-wide timer applies while For You is open in a visible tab. It starts at ten minutes per day, can be set from one to sixty minutes, and resets at midnight UTC. The API keeps one current budget and a short-lived session per account. Leaving For You, opening feed settings or hiding the tab pauses the timer. External sites run outside the InTouch time limit.
+In Train, swipe right or press → to see more like a post. Swipe left or press ← to hide that post and lower the score of similar ones. Skip has no effect. The account stores up to 120 recent ratings as signed choices with identifiers for the post, creator, tags, topics and terms. It keeps up to 80 direct More and Less choices separately. Each 32 newer ratings halve the influence of a swipe. Matching features contribute at most 60 hours of adjustment in either direction. The client and API use the same scoring code. Viewing time, clicks, chat contents and private media are excluded from the profile. Reset in Train or Feed settings clears both kinds of feedback. Turning suggestions off preserves them.
+
+Discovery draws from public Bluesky feeds, Mastodon trends and tag timelines, YouTube channel feeds and publicly shared video links. A server-only `YOUTUBE_API_KEY` enables YouTube Data API v3 charts for Germany and the US and batch checks for public video metadata. Keep it in the server's .env.production and restrict it to YouTube Data API v3. Public catalogs are shared, refreshed on demand after ten minutes, and may serve cached posts for up to an hour during outages. No reader profile is sent to these feeds. Platform attribution and original links stay with each post. Loading a preview or opening the original may connect the browser to the media provider. Selected sources, hidden platforms, the Shorts filter and news-only Bluesky follows apply. The authenticated discovery endpoint returns 24 items per page with a nullable `nextPage`. Only a sample of each network is available.
+
+The account-wide timer applies while For You or Train is open in a visible tab. The screen rounds the remaining time up to whole minutes. The API enforces the exact limit even after a feedback reset. It starts at ten minutes per day, can be set from one to sixty minutes, and resets at midnight UTC. The API keeps one current budget and a short-lived session per account. Leaving For You, opening feed settings or hiding the tab pauses the timer. External sites run outside the InTouch time limit.
 
 Feed views use the same account, follows and visibility rules. Alternate clients can read and write /feed/preferences and read the chronological /feed?view=friends. The export includes native and external follows and feed settings. Federated identity, account migration between servers and importing those archives are future work. [Nostr protocol](https://nostrcg.github.io/devguide/protocol/overview/) · [Mastodon account migration](https://docs.joinmastodon.org/user/moving/)
 

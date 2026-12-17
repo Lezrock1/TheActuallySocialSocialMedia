@@ -1,9 +1,9 @@
 import { recordQualityRetry } from "../lib/quality.js";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import PostTime from "./PostTime.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { TRANSLATION_LANGUAGES } from "@app/shared";
+import PostTranslation from "./PostTranslation.js";
 import type { FeedPost } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { mediaPosterUrl, mediaUrl } from "../lib/upload.js";
@@ -19,7 +19,6 @@ import SelfieReaction from "./SelfieReaction.js";
 import PollCard from "./PollCard.js";
 import LinkedMentions from "./LinkedMentions.js";
 import { detectPostLanguage } from "../lib/translationLanguage.js";
-import type { TranslationLanguage } from "@app/shared";
 import ReportButton from "./ReportButton.js";
 import AppDialog from "./AppDialog.js";
 import { PhotoButton } from "./ImageLightbox.js";
@@ -52,10 +51,6 @@ function PostCard({
   compact?: boolean;
 }) {
   const [commentCount, setCommentCount] = useState(post.commentCount);
-  const [translation, setTranslation] = useState<string | null>(null);
-  const [translationVisible, setTranslationVisible] = useState(false);
-  const [translationLoading, setTranslationLoading] = useState(false);
-  const [translationError, setTranslationError] = useState<string | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -63,12 +58,11 @@ function PostCard({
   const queryClient = useQueryClient();
   const { data: translationPreferences } = useQuery({
     queryKey: ["user-preferences"],
-    queryFn: () => apiFetch<{ translationLanguage: TranslationLanguage }>("/users/me/preferences"),
+    queryFn: () => apiFetch<{ translationLanguage: string }>("/users/me/preferences"),
   });
   const translationLanguage = translationPreferences?.translationLanguage ?? "de";
   const [sourceLanguage, setSourceLanguage] = useState("und");
-  const canTranslate = !!post.text && sourceLanguage !== "und" && sourceLanguage !== languageCodes[translationLanguage];
-  const languageLabel = TRANSLATION_LANGUAGES.find((language) => language.code === translationLanguage)?.label ?? "Deutsch";
+  const sameLanguage = sourceLanguage === languageCodes[translationLanguage];
   const isOwn = currentUserId && post.author.id === currentUserId;
 
   useEffect(() => {
@@ -101,42 +95,7 @@ function PostCard({
     }
   }
 
-  async function onTranslate() {
-    if (translation) {
-      setTranslationVisible((visible) => !visible);
-      return;
-    }
-    setTranslationLoading(true);
-    setTranslationError(null);
-    try {
-      const result = await apiFetch<{ translation: string }>("/ai/translate", {
-        method: "POST",
-        body: JSON.stringify({ postId: post.id }),
-      });
-      setTranslation(result.translation);
-      setTranslationVisible(true);
-    } catch (error) {
-      setTranslationError(error instanceof Error ? error.message : "Could not translate this post.");
-    } finally {
-      setTranslationLoading(false);
-    }
-  }
-
   const publishedAt = <PostTime value={post.createdAt} compact={compact} />;
-  const translationLabel = translationLoading ? "Translating…" : translationVisible ? "Hide translation" : `Translate to ${languageLabel}`;
-  const translationToggle = (close?: () => void) => canTranslate && (
-    <button
-      type="button"
-      onClick={() => { close?.(); void onTranslate(); }}
-      disabled={translationLoading}
-      aria-expanded={translationVisible}
-      aria-label={translationLabel}
-      className={close ? "disabled:opacity-50" : "text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-50"}
-    >
-      {close && <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h12M9 3v3m3 0c0 5-4 9-9 10m2-7c1 2 3 4 5 5m2 7 4.5-12L21 21m-7-4h5" /></svg>}
-      {translationLabel}
-    </button>
-  );
   const commentProps = { postId: post.id, commentCount, onCommentAdded: () => setCommentCount((count) => count + 1) };
   const report = !isOwn && currentUserId && (
     <ReportButton type="post" id={post.id} withIcon={compact} className={compact ? "text-red-600" : "pressable min-h-9 rounded-full px-3 text-xs font-medium text-gray-500 hover:bg-gray-100"} />
@@ -153,25 +112,33 @@ function PostCard({
     </button>
   );
 
+  const tools = (translate?: ReactNode) => (
+    <AiChatPanel
+      postId={post.id}
+      compact={compact}
+      leading={compact ? (
+        <div className="feed-social-actions">
+          <FeedPostComments {...commentProps} />
+          {selfieButton}
+        </div>
+      ) : publishedAt}
+      actions={<>{!compact && selfieButton}{translate}</>}
+      options={(close) => (
+        <>
+          {isOwn ? (
+            <button type="button" className="text-red-600" onClick={() => { close(); setDeleteDialogOpen(true); }}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7" /></svg>
+              Delete
+            </button>
+          ) : report}
+        </>
+      )}
+    />
+  );
+
   const caption = post.text && (
     <div className={compact ? "feed-caption" : undefined}>
       <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}><LinkedMentions text={post.text} /></p>
-      {canTranslate && (!compact || translationLoading || translationError || (translation && translationVisible)) && (
-        <div className="mt-2">
-          {translationToggle()}
-          {translationError && (
-            <p role="alert" className="mt-1 text-xs text-red-600">
-              {translationError} <Link to="/settings/ai" className="font-medium underline">AI Tools</Link>
-            </p>
-          )}
-          {translation && translationVisible && (
-            <div className="mt-2 border-l-2 border-[color:var(--surface-border)] pl-3">
-              <p className="mb-1 text-[10px] font-semibold uppercase text-gray-400">{languageLabel}</p>
-              <p className={`whitespace-pre-wrap ${compact ? "feed-card-text" : "text-[15px] leading-snug"}`}>{translation}</p>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 
@@ -187,7 +154,6 @@ function PostCard({
   return (
     <article className={compact ? "feed-entry" : `${card} ${seen ? "opacity-60" : ""}`}
       data-post-format={compact ? media ? "media" : post.pollId ? "poll" : "text" : undefined}>
-      {compact && media}
       <div className={compact ? "feed-entry-details" : "contents"}>
         <div className={compact ? "feed-entry-header gap-2" : "mb-2 flex items-center justify-between"}>
           <div className="flex min-w-0 items-center gap-2">
@@ -224,29 +190,8 @@ function PostCard({
         {caption}
       </div>
       {post.pollId && <PollCard pollId={post.pollId} />}
-      {!compact && media}
-      <AiChatPanel
-        postId={post.id}
-        compact={compact}
-        leading={compact ? (
-          <div className="flex items-center gap-2">
-            <FeedPostComments {...commentProps} />
-            {selfieButton}
-          </div>
-        ) : publishedAt}
-        actions={!compact && selfieButton}
-        options={(close) => (
-          <>
-            {translationToggle(close)}
-            {isOwn ? (
-              <button type="button" className="text-red-600" onClick={() => { close(); setDeleteDialogOpen(true); }}>
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7" /></svg>
-                Delete
-              </button>
-            ) : report}
-          </>
-        )}
-      />
+      {media}
+      {post.text ? <PostTranslation key={post.id} post={post} hidden={sameLanguage}>{tools}</PostTranslation> : tools()}
       {selfieOpen && (
         <SelfieReaction
           postId={post.id}

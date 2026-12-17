@@ -190,12 +190,15 @@ export interface ForYouDiscovery {
     key: string;
     context: string;
     vote: SuggestionFeedback["vote"] | undefined;
+    personalized?: boolean;
   }[];
   unavailable: ForYouDiscoveryPlatform[];
+  nextPage?: number | null;
 }
 
 export interface SuggestionFeedback {
   key: string;
+  signals?: string[];
   vote: "more" | "less";
 }
 
@@ -284,6 +287,7 @@ export interface NewsEditionPage {
 }
 
 export interface ExternalFeedPost {
+  sharedAtSource?: boolean;
   isShort?: boolean;
   repostId?: string;
   repostedBy?: PublicUser;
@@ -1019,6 +1023,7 @@ export interface ModerationCase extends ReportSummary {
 
 export * from "./safetyNumber.js";
 export * from "./hashtags.js";
+export { trainingExample, trainingKey, TRAINING_LIMIT, SIGNAL_LIMIT } from "./feedTraining.js";
 export { externalSuggestionKey, rankSuggestionCandidates, selectSuggestions } from "./feedSuggestions.js";
 
 export * from "./quality.js";

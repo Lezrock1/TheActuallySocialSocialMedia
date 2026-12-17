@@ -35,7 +35,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T | null> 
 
 // ---------------------------------------------------------------- Bluesky --
 
-interface BskyActor {
+export interface BskyActor {
   did: string;
   handle: string;
   displayName?: string;
@@ -57,7 +57,7 @@ export function bskyActorToProfile(actor: BskyActor): ExternalProfile {
   };
 }
 
-interface BskyFeedItem {
+export interface BskyFeedItem {
   post?: {
     uri: string;
     indexedAt?: string;
@@ -106,23 +106,11 @@ export async function bskyResolve(handle: string): Promise<ExternalProfile | nul
   return data?.did ? bskyActorToProfile(data) : null;
 }
 
-async function bskyFetchPosts(follow: PostSource, discovery = false): Promise<ExternalFeedPost[]> {
+async function bskyFetchPosts(follow: PostSource): Promise<ExternalFeedPost[]> {
   const data = await fetchJson<{ feed?: BskyFeedItem[] }>(
     `${BSKY_API}/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(follow.externalId)}&limit=15&filter=posts_no_replies`,
-    discovery ? { redirect: "error" } : undefined,
   );
-  if (!discovery) return bskyFeedToPosts(follow.handle, data?.feed ?? []);
-  const originals = (data?.feed ?? []).filter(({ post }) =>
-    post?.uri?.startsWith(`at://${follow.externalId}/app.bsky.feed.post/`) &&
-    !post.labels?.some(({ val, neg }) => !neg && ["!hide", "!no-unauthenticated", "porn", "sexual", "nudity", "graphic-media"].includes(val))
-  );
-  const previews = new Map(originals.map(({ post }) => [post?.uri, post?.embed?.thumbnail]));
-  return bskyFeedToPosts(follow.handle, originals).map((post) => ({
-    ...post,
-    authorName: follow.displayName,
-    authorAvatarUrl: follow.avatarUrl,
-    thumbnailUrl: post.thumbnailUrl ?? previews.get(post.externalId) ?? null,
-  }));
+  return bskyFeedToPosts(follow.handle, data?.feed ?? []);
 }
 
 // --------------------------------------------------------------- Mastodon --
@@ -135,7 +123,7 @@ export function parseMastodonHandle(raw: string): { user: string; instance: stri
   return null;
 }
 
-interface MastodonAccount {
+export interface MastodonAccount {
   id: string;
   acct: string;
   username: string;
@@ -169,7 +157,7 @@ export function stripHtml(html: string): string {
     .trim();
 }
 
-interface MastodonStatus {
+export interface MastodonStatus {
   id: string;
   content: string;
   created_at: string;
@@ -222,17 +210,13 @@ export async function mastodonResolve(handle: string): Promise<ExternalProfile |
   return account ? mastodonAccountToProfile(account, parsed.instance) : null;
 }
 
-async function mastodonFetchPosts(follow: PostSource, discovery = false): Promise<ExternalFeedPost[]> {
+async function mastodonFetchPosts(follow: PostSource): Promise<ExternalFeedPost[]> {
   const [accountId, instance] = follow.externalId.split("@");
   if (!accountId || !instance) return [];
-  if (discovery && (!/^\d+$/.test(accountId) || parseMastodonHandle(follow.handle)?.instance !== instance)) return [];
   const statuses = await fetchJson<MastodonStatus[]>(
     `https://${instance}/api/v1/accounts/${encodeURIComponent(accountId)}/statuses?limit=15&exclude_replies=true&exclude_reblogs=true`,
-    discovery ? { redirect: "error" } : undefined,
   );
-  return mastodonStatusesToPosts(follow, (statuses ?? []).filter((status) =>
-    !discovery || (status.visibility === "public" && !status.sensitive && !status.spoiler_text)
-  ));
+  return mastodonStatusesToPosts(follow, statuses ?? []);
 }
 
 // ---------------------------------------------------------------- YouTube --
@@ -264,6 +248,13 @@ export function parseYouTubeRss(xml: string, follow: PostSource): ExternalFeedPo
   return posts;
 }
 
+export function youtubeDiscoveryShort(duration: string | undefined, title: string) {
+  const match = duration?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  const seconds = match ? Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0) : 0;
+  if (title.toLowerCase().includes("#shorts")) return true;
+  return seconds > 0 ? seconds <= 180 : undefined;
+}
+
 export function isYouTubeShort(durationIso: string | undefined, title: string): boolean {
   if (title.toLowerCase().includes("#shorts")) return true;
   if (!durationIso) return false;
@@ -278,7 +269,8 @@ async function youtubeResolve(handle: string): Promise<ExternalProfile | null> {
   if (!cleaned) return null;
   if (YOUTUBE_API_KEY) {
     const data = await fetchJson<{ items?: { id: string; snippet?: { title?: string; thumbnails?: { default?: { url?: string } } } }[] }>(
-      `https://www.googleapis.com/youtube/v3/channels?part=snippet&forHandle=${encodeURIComponent(cleaned)}&key=${YOUTUBE_API_KEY}`
+      `https://www.googleapis.com/youtube/v3/channels?part=snippet&forHandle=${encodeURIComponent(cleaned)}`,
+      { redirect: "error", headers: { "x-goog-api-key": YOUTUBE_API_KEY } },
     );
     const channel = data?.items?.[0];
     if (channel) {
@@ -320,7 +312,8 @@ async function youtubeResolve(handle: string): Promise<ExternalProfile | null> {
 export async function youtubeSearch(query: string): Promise<ExternalProfile[]> {
   if (YOUTUBE_API_KEY) {
     const data = await fetchJson<{ items?: { id?: { channelId?: string }; snippet?: { title?: string; thumbnails?: { default?: { url?: string } } } }[] }>(
-      `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=8&q=${encodeURIComponent(query)}&key=${YOUTUBE_API_KEY}`
+      `https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=8&q=${encodeURIComponent(query)}`,
+      { redirect: "error", headers: { "x-goog-api-key": YOUTUBE_API_KEY } },
     );
     return (data?.items ?? [])
       .filter((item) => item.id?.channelId)
@@ -337,77 +330,32 @@ export async function youtubeSearch(query: string): Promise<ExternalProfile[]> {
   return resolved ? [resolved] : [];
 }
 
-async function youtubeFetchPosts(follow: PostSource, discovery = false): Promise<ExternalFeedPost[]> {
+async function youtubeFetchPosts(follow: PostSource): Promise<ExternalFeedPost[]> {
   const xml = await (async () => {
     try {
       const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(follow.externalId)}`, {
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        ...(discovery ? { redirect: "error" } : {}),
       });
       return res.ok ? await res.text() : null;
     } catch {
       return null;
     }
   })();
-  if (!xml && !discovery) return [];
-  let posts = xml ? parseYouTubeRss(xml, follow) : [];
-  if (discovery && posts.length === 0 && YOUTUBE_API_KEY && /^UC[\w-]{22}$/.test(follow.externalId)) {
-    const params = new URLSearchParams({
-      part: "snippet,status",
-      playlistId: `UU${follow.externalId.slice(2)}`,
-      maxResults: "15",
-    });
-    const data = await fetchJson<{
-      items?: {
-        status?: { privacyStatus?: string };
-        snippet?: { resourceId?: { videoId?: string }; publishedAt: string; title: string };
-      }[];
-    }>(`https://www.googleapis.com/youtube/v3/playlistItems?${params}`, { headers: { "x-goog-api-key": YOUTUBE_API_KEY } });
-    posts = (data?.items ?? []).flatMap(({ snippet, status }) => {
-      const id = snippet?.resourceId?.videoId;
-      if (!id || !snippet || status?.privacyStatus !== "public") return [];
-      return [{
-        platform: "youtube" as const, externalId: id, authorHandle: follow.handle, authorName: follow.displayName,
-        authorAvatarUrl: follow.avatarUrl, profileUrl: follow.profileUrl, text: snippet.title, mediaUrl: null,
-        thumbnailUrl: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`, url: `https://www.youtube.com/watch?v=${id}`, publishedAt: snippet.publishedAt,
-      }];
-    });
-  }
+  if (!xml) return [];
+  const posts = parseYouTubeRss(xml, follow);
   if (YOUTUBE_API_KEY && posts.length > 0) {
     const params = new URLSearchParams({ part: "contentDetails", id: posts.map((post) => post.externalId).join(",") });
     const data = await fetchJson<{ items?: { id: string; contentDetails?: { duration?: string } }[] }>(
-      `https://www.googleapis.com/youtube/v3/videos?${params}`, { headers: { "x-goog-api-key": YOUTUBE_API_KEY } },
+      `https://www.googleapis.com/youtube/v3/videos?${params}`, { redirect: "error", headers: { "x-goog-api-key": YOUTUBE_API_KEY } },
     );
     const durations = new Map((data?.items ?? []).map((item) => [item.id, item.contentDetails?.duration]));
     for (const post of posts) {
       const duration = durations.get(post.externalId);
       const title = post.text ?? "";
-      if (discovery) {
-        const match = duration?.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
-        const seconds = match ? Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0) : null;
-        post.isShort = title.toLowerCase().includes("#shorts") || (seconds !== null && seconds > 0 && seconds <= 180)
-          ? true : seconds !== null && seconds > 180 ? false : undefined;
-      } else {
-        post.isShort = isYouTubeShort(duration, title);
-      }
+      post.isShort = isYouTubeShort(duration, title);
     }
   }
-  if (discovery) {
-    return posts.map((post) => ({
-      ...post, text: post.text ? stripHtml(post.text) : null,
-      isShort: post.isShort ?? ((post.text ?? "").toLowerCase().includes("#shorts") ? true : undefined),
-    }));
-  }
   return posts;
-}
-
-export async function fetchPublicDiscoveryPosts(profile: ExternalProfile): Promise<ExternalFeedPost[]> {
-  switch (profile.platform) {
-    case "bluesky": return bskyFetchPosts(profile, true);
-    case "mastodon": return mastodonFetchPosts(profile, true);
-    case "youtube": return youtubeFetchPosts(profile, true);
-    case "twitch": return [];
-  }
 }
 
 // ----------------------------------------------------------------- Twitch --

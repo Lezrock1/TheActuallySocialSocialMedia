@@ -40,7 +40,8 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
       await queryClient.invalidateQueries({ queryKey: ["feed"] });
     },
   });
-  const publishedAt = <PostTime value={item.publishedAt} compact={compact} />;
+  const time = <PostTime value={item.publishedAt} compact={compact} />;
+  const publishedAt = item.sharedAtSource ? <span className="shrink-0 text-xs text-gray-500">Shared {time}</span> : time;
   const repostControl = !discovery && item.platform !== "twitch" && (
     <button
       type="button"
@@ -84,11 +85,10 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
     </a>
   );
   const tools = (translate?: ReactNode) => (
-    <AiChatPanel externalPost={item} compact={compact} leading={compact ? (
-      <div className="flex min-w-0 flex-wrap items-center gap-0.5">
+    <AiChatPanel externalPost={item} compact={compact} actions={translate} leading={compact ? (
+      <div className="feed-social-actions">
         {item.repostId && <FeedPostComments {...commentProps} />}
         {repostControl}
-        {translate}
       </div>
     ) : publishedAt} />
   );
@@ -103,7 +103,6 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
         <Link to={`/u/${item.repostedBy.username}`} className="truncate font-semibold hover:underline">@{item.repostedBy.username}</Link>
         {item.repostedBy.joinedByInvitation && <InvitationBadge />} reposted
       </p>}
-      {compact && media}
       <div className={compact ? "feed-entry-details" : "contents"}>
         {compact ? (
           <div className="feed-entry-header gap-2">
@@ -131,9 +130,8 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
           </p>
         )}
       </div>
-      {!compact && canTranslate && <PostTranslation key={translationKey} post={item} />}
-      {!compact && media}
-      {compact && canTranslate ? <PostTranslation key={translationKey} post={item}>{tools}</PostTranslation> : tools()}
+      {media}
+      {canTranslate ? <PostTranslation key={translationKey} post={item}>{tools}</PostTranslation> : tools()}
       {repost.isError && <p role="alert" className="mt-2 text-xs text-red-600">Could not update your repost. Try again.</p>}
       {!compact && <div className="mt-2 flex items-center justify-between gap-2">
         {repostControl}

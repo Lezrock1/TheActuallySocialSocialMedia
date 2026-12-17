@@ -6,9 +6,10 @@ import type { ExternalFeedPost, TranslationLanguage } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import LinkedMentions from "./LinkedMentions.js";
 
-export default function PostTranslation({ post, children }: {
-  post: ExternalFeedPost;
-  children?: (translate: ReactNode) => ReactNode;
+export default function PostTranslation({ post, children, hidden }: {
+  post: ExternalFeedPost | { id: string };
+  children: (translate: ReactNode) => ReactNode;
+  hidden?: boolean;
 }) {
   const { data: preferences } = useQuery({
     queryKey: ["user-preferences"],
@@ -32,7 +33,7 @@ export default function PostTranslation({ post, children }: {
     try {
       const response = await apiFetch<{ translation: string }>("/ai/translate", {
         method: "POST",
-        body: JSON.stringify({ externalPost: { platform: post.platform, externalId: post.externalId, url: post.url } }),
+        body: JSON.stringify("id" in post ? { postId: post.id } : { externalPost: { platform: post.platform, externalId: post.externalId, url: post.url } }),
       });
       setResult({ language, text: response.translation });
       setVisible(true);
@@ -47,14 +48,12 @@ export default function PostTranslation({ post, children }: {
   const button = (
     <button type="button" disabled={pending} onClick={() => void translate()} aria-expanded={visible && !!translation}
       aria-label={buttonLabel} title={buttonLabel}
-      className={children ? "feed-card-action feed-translate pressable disabled:opacity-50" : "text-xs font-medium text-blue-700 hover:text-blue-900 disabled:opacity-50"}>
-      {children ? <>
-        <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      className="feed-card-action feed-translate pressable disabled:opacity-50">
+      <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3 6h12M9 3v3m3 0c0 5-4 9-9 10m2-7c1 2 3 4 5 5m2 7 4.5-12L21 21m-7-4h5" />
-        </svg>
-        <span>{pending ? "Translating…" : visible ? "Hide" : "Translate"}</span>
-      </> : buttonLabel}
+        <path d="M3 6h12M9 3v3m3 0c0 5-4 9-9 10m2-7c1 2 3 4 5 5m2 7 4.5-12L21 21m-7-4h5" />
+      </svg>
+      <span>{pending ? "…" : visible && translation ? "Hide" : "Translate"}</span>
     </button>
   );
   const output = <>
@@ -64,9 +63,8 @@ export default function PostTranslation({ post, children }: {
       <p className="whitespace-pre-wrap text-[15px] leading-snug [overflow-wrap:anywhere]"><LinkedMentions text={translation} linksOnly /></p>
     </div>}
   </>;
-  if (children) return <>
+  return <>
     {(error || (visible && translation)) && <div className="feed-translation">{output}</div>}
-    {children(button)}
+    {children(hidden ? null : button)}
   </>;
-  return <div className="mt-2">{button}{output}</div>;
 }
