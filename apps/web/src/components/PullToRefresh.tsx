@@ -5,6 +5,7 @@ import { resolveRefreshColor, useRefreshAppearance } from "../lib/refreshAppeara
 const THRESHOLD = 108;
 const MAX_LIFT = 96;
 const SLOP = 8;
+const RETURN = { duration: 360, easing: "cubic-bezier(0.23, 0.64, 0.29, 1)" };
 type Phase = "idle" | "armed" | "refreshing";
 
 export default function PullToRefresh({
@@ -35,6 +36,11 @@ export default function PullToRefresh({
     let active = true;
     let frame = 0;
     let initialLift = 0;
+    let returning: Animation[] = [];
+    const interruptReturn = () => {
+      for (const animation of returning) animation.cancel();
+      returning = [];
+    };
     setPhase("idle");
     page.dataset.refresh = "idle";
 
@@ -50,6 +56,8 @@ export default function PullToRefresh({
 
     function paint() {
       frame = 0;
+      // Take over on the same frame as the next drag, never between frames.
+      if (returning.length) interruptReturn();
       const progress = pull / (THRESHOLD - SLOP);
       const lift = MAX_LIFT - (MAX_LIFT - initialLift) * Math.exp(-progress);
       draw(lift, Math.min(progress, 1));
@@ -68,9 +76,19 @@ export default function PullToRefresh({
       pull = 0;
       armed = false;
       busy = refreshing;
+      const from = page.style.transform;
+      const mark = indicator.style.transform;
       page.dataset.refresh = "idle";
       page.style.removeProperty("transform");
       indicator.style.removeProperty("transform");
+      // Animate the last painted position once, with the resting styles already
+      // in place underneath. Re-rendering the feed cannot retarget the return.
+      if (from && !reduced.matches && page.animate) {
+        returning = [
+          page.animate([{ transform: from }, { transform: "translate3d(0, 0, 0)" }], RETURN),
+          indicator.animate([{ transform: mark, offset: 0 }], RETURN),
+        ];
+      }
       indicator.style.removeProperty("opacity");
       indicator.style.removeProperty("--pull-progress");
       setPhase(refreshing ? "refreshing" : "idle");
@@ -145,6 +163,7 @@ export default function PullToRefresh({
       document.removeEventListener("touchcancel", cancelPull);
       window.removeEventListener("blur", cancelPull);
       stopTracking();
+      interruptReturn();
       page.style.removeProperty("transform");
       delete page.dataset.refresh;
     };

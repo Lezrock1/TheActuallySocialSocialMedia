@@ -2621,11 +2621,7 @@ html[data-theme="dark"] { --skeleton-base: #262a32; }
 }
 /* The page opens a little space above its title. The mark floats in that space,
    centred horizontally in the reading column, including on a tablet. */
-.app-page[data-refresh] {
-  --refresh-return: 360ms cubic-bezier(0.23, 0.64, 0.29, 1);
-  position: relative;
-  transition: transform var(--refresh-return);
-}
+.app-page[data-refresh] { position: relative; }
 .refresh-bird-indicator {
   --pull-progress: 1;
   position: absolute;
@@ -2635,12 +2631,12 @@ html[data-theme="dark"] { --skeleton-base: #262a32; }
   pointer-events: none;
   opacity: 0;
   transform: translate3d(-50%, -50%, 0) scale(.56);
-  transition: transform var(--refresh-return), opacity 185ms ease-out;
+  transition: opacity 185ms ease-out;
 }
 /* Slow response: keep a small animated mark in the top inset without
    holding the content down. Finishing the request changes opacity only. */
 .refresh-bird-indicator[data-phase="refreshing"] { opacity: 1; }
-.app-page[data-refresh="pulling"], [data-refresh="pulling"] .refresh-bird-indicator { transition: none; }
+[data-refresh="pulling"] .refresh-bird-indicator { transition: none; }
 .refresh-flight {
   display: block;
   transform: rotate(calc((1 - var(--pull-progress)) * 20deg));

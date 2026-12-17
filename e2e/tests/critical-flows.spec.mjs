@@ -781,12 +781,28 @@ test.describe("Forum touch", () => {
       expect(await top(mark)).toBeGreaterThan(titleY + 85);
       expect(await top(dock)).toBeCloseTo(dockY, 0);
       expect(requests).toBe(1);
+      // Sample visible positions, including any reversal between assertions.
+      const track = await mark.evaluateHandle((title) => {
+        const positions = [];
+        const read = () => {
+          positions.push(title.getBoundingClientRect().top);
+          frame = requestAnimationFrame(read);
+        };
+        let frame;
+        read();
+        return () => { cancelAnimationFrame(frame); return positions; };
+      });
       await pull("touchend");
       await expect(indicator).toHaveAttribute("data-phase", "refreshing");
       await expect.poll(() => requests).toBe(2);
       // The response is still blocked. The page must already be back at rest
       // without waiting for a second transition triggered by network completion.
       await expect(content).toHaveCSS("transform", "none", { timeout: 1500 });
+      const positions = await track.evaluate((stop) => stop());
+      await track.dispose();
+      for (let i = 1; i < positions.length; i++) {
+        expect(positions[i], "The title must never bounce back down").toBeLessThanOrEqual(positions[i - 1] + 0.5);
+      }
       expect(await top(mark)).toBeCloseTo(titleY, 0);
       expect(await top(dock)).toBeCloseTo(dockY, 0);
       await expect(indicator).toHaveAttribute("data-phase", "refreshing");
