@@ -25,6 +25,42 @@ test.beforeEach(async ({ context }, info) => {
   await context.request.post(`${API}/users/me/update-notice/acknowledge`);
 });
 
+// Development serves source modules. This regression needs the production
+// worker and its generated, content-addressed dependency list.
+test("a fresh installation can show the login page offline after one visit", async ({ browser }) => {
+  test.skip(!process.env.CI && process.env.E2E_USE_EXTERNAL_SERVERS !== "1", "Requires the built web app");
+  const fresh = await browser.newContext({ baseURL: WEB, serviceWorkers: "allow" });
+  try {
+    const page = await fresh.newPage();
+    await page.goto("/login");
+    const title = page.getByRole("heading", { name: "Log in", exact: true });
+    await expect(title).toBeVisible();
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 15_000 }).toBe(true);
+    const files = await page.evaluate(async () => {
+      const cacheNames = (await caches.keys()).filter((name) => name.startsWith("intouch-shell-"));
+      const urls = (await Promise.all(cacheNames.map(async (name) => (await caches.open(name)).keys())))
+        .flat().map((request) => new URL(request.url));
+      const entry = document.querySelector("script[type=module][src]").src;
+      return {
+        hasEntry: urls.some((url) => url.href === entry),
+        hasLogin: urls.some((url) => url.pathname.startsWith("/assets/LoginPage-")),
+        hasStyle: urls.some((url) => url.pathname.endsWith(".css")),
+        onlyStatic: urls.every((url) => url.origin === location.origin && (
+          url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") ||
+          ["/index.html", "/manifest.webmanifest", "/apple-touch-icon.png", "/icon.svg"].includes(url.pathname)
+        )),
+      };
+    });
+    expect(files).toEqual({ hasEntry: true, hasLogin: true, hasStyle: true, onlyStatic: true });
+    await fresh.setOffline(true);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(title).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Email or username", exact: true })).toBeVisible();
+  } finally {
+    await fresh.close();
+  }
+});
+
 test("public registration, first follow and chat start recover from failed responses", async ({ browser, browserName }) => {
   const guest = await browser.newContext({ baseURL: WEB, serviceWorkers: "block" });
   try {

@@ -4,13 +4,21 @@ if (typeof importScripts === "function") {
   try { importScripts("/push-crypto.js"); } catch { /* an older installation */ }
 }
 
-const SHELL_CACHE = "intouch-shell-v11";
+// The production build injects only versioned, public JS and CSS paths.
+const STARTUP = { revision: "dev", files: [] };
+const SHELL_CACHE = `intouch-shell-v12-${STARTUP.revision}`;
 const MEDIA_CACHE = "intouch-media-v2";
+const STARTUP_FILES = new Set(["/fonts/instrument-sans-latin.woff2", ...STARTUP.files]);
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    await cache.addAll(["/", "/index.html", "/manifest.webmanifest", "/icon.svg?v=6", "/apple-touch-icon.png?v=6"]);
+    // addAll is atomic. Keep the existing worker in control until every
+    // dependency needed for a first offline launch is available.
+    await cache.addAll([
+      "/index.html", "/manifest.webmanifest", "/icon.svg?v=6", "/apple-touch-icon.png?v=6",
+      ...STARTUP_FILES,
+    ]);
     await self.skipWaiting();
   })());
 });
@@ -48,8 +56,13 @@ self.addEventListener("fetch", (event) => {
 
   if (isSameOrigin && event.request.mode === "navigate") {
     const network = fetch(event.request);
-    saveInBackground(event, network, SHELL_CACHE, "/index.html");
-    event.respondWith(network.catch(async () => (await caches.match("/index.html")) || Response.error()));
+    // Pin the offline document to its bundle. While an update is installing
+    // the network may already be serving HTML for the next release.
+    if (!STARTUP.files.length) saveInBackground(event, network, SHELL_CACHE, "/index.html");
+    event.respondWith(network.catch(async () => {
+      const cache = await caches.open(SHELL_CACHE);
+      return (await cache.match("/index.html")) || Response.error();
+    }));
     return;
   }
 
@@ -64,9 +77,12 @@ self.addEventListener("fetch", (event) => {
 
   // Vite fingerprints production assets. A different build has a different URL.
   const immutable = isImage || /^\/assets\/[^/]+-[\w-]{8,}\.(?:js|css|woff2?)$/.test(requestUrl.pathname);
-  const cached = caches.open(targetCache).then((cache) => cache.match(event.request)).catch(() => undefined);
+  // Installation requests have no Origin header. Module requests can have
+  // one, so use the same URL lookup for the exact public startup paths.
+  const key = !requestUrl.search && STARTUP_FILES.has(requestUrl.pathname) ? requestUrl.href : event.request;
+  const cached = caches.open(targetCache).then((cache) => cache.match(key)).catch(() => undefined);
   const network = cached.then((hit) => hit && immutable ? undefined : fetch(event.request));
-  saveInBackground(event, network, targetCache, event.request);
+  saveInBackground(event, network, targetCache, key);
   event.respondWith(cached.then((hit) => hit || network));
 });
 

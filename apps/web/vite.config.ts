@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { build, defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -40,8 +42,52 @@ function pushReader(): Plugin {
   };
 }
 
+// Derive the offline login shell from the finished build. Follow static
+// imports only, so opening the app never downloads every route or its data.
+function offlineShell(): Plugin {
+  return {
+    name: "offline-login-shell",
+    apply: "build",
+    enforce: "post",
+    async generateBundle(_, bundle) {
+      const files = new Set<string>();
+      function include(name: string) {
+        if (files.has(name)) return;
+        const item = bundle[name];
+        if (!item || !/^assets\/[\w.-]+-[\w-]{8,}\.(js|css)$/.test(name)) {
+          throw new Error(`Unexpected app shell dependency ${name}`);
+        }
+        files.add(name);
+        if (item.type === "chunk") {
+          item.imports.forEach(include);
+          item.viteMetadata?.importedCss.forEach(include);
+        }
+      }
+      const chunks = Object.values(bundle).filter((file) => file.type === "chunk");
+      const entry = chunks.find((chunk) => chunk.isEntry && chunk.name === "index");
+      const login = chunks.find((chunk) => chunk.name === "LoginPage");
+      if (!entry || !login) throw new Error("Missing app or login entry");
+      include(entry.fileName);
+      include(login.fileName);
+      const vitals = chunks.find((chunk) => chunk.name === "web-vitals");
+      if (vitals) include(vitals.fileName);
+      if (![...files].some((file) => file.endsWith(".css"))) throw new Error("Missing app styles");
+
+      const paths = [...files].sort().map((file) => `/${file}`);
+      const revision = createHash("sha256").update(JSON.stringify(paths)).digest("hex").slice(0, 16);
+      const source = await readFile(new URL("./public/sw.js", import.meta.url), "utf8");
+      const marker = 'const STARTUP = { revision: "dev", files: [] };';
+      if (!source.includes(marker)) throw new Error("Missing service worker startup manifest");
+      this.emitFile({
+        type: "asset", fileName: "sw.js",
+        source: source.replace(marker, `const STARTUP = ${JSON.stringify({ revision, files: paths })};`),
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), apiPreconnect(), pushReader()],
+  plugins: [react(), apiPreconnect(), pushReader(), offlineShell()],
   server: { port: 5173 },
   build: {
     target: "es2020",
