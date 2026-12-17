@@ -66,6 +66,29 @@ export function PersonRowsSkeleton({ rows = 5, action = true }: { rows?: number;
   );
 }
 
+export function NewsEditionSkeleton() {
+  return (
+    <div aria-hidden="true" className="news-edition">
+      <div className="flex items-end justify-between border-b border-[color:var(--surface-border)] pb-3">
+        <Bone className="my-1 h-5 w-1/2" />
+        <Bone className="my-1 h-3 w-12" />
+      </div>
+      <ul className="news-edition-items">
+        {[0, 1, 2].map((row) => (
+          <li key={row} className="news-story">
+            <Bone className="my-1.5 h-3.5" style={width(row, 26, 18)} />
+            <div className="space-y-3 pb-1.5 pt-1.5">
+              <Bone className="h-3 w-11/12" />
+              <Bone className="h-3 w-full" />
+              <Bone className="h-3" style={width(row, 38, 29)} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function NotificationRowsSkeleton({ rows = 6 }: { rows?: number }) {
   return (
     <div aria-hidden="true" className="skeleton-card overflow-hidden">
@@ -100,17 +123,18 @@ export function ListRowsSkeleton({ rows = 3 }: { rows?: number }) {
 }
 
 // Chat-style rows (large avatar, name and preview on the left, time on the right).
-export function ConversationRowsSkeleton({ rows = 6 }: { rows?: number }) {
+export function ConversationRowsSkeleton({ rows = 6, snaps = false }: { rows?: number; snaps?: boolean }) {
   return (
     <div aria-hidden="true">
       {Array.from({ length: rows }, (_, index) => (
         <div key={index} className="conversation-row gap-3">
-          <Bone className="skeleton-round h-12 w-12 shrink-0" />
+          <Bone className={snaps ? "skeleton-round h-[52px] w-[52px] shrink-0" : "skeleton-round h-12 w-12 shrink-0"} />
           <div className="min-w-0 flex-1 space-y-2">
             <Bone className="h-3.5" style={width(index, 40, 30)} />
             <Bone className="h-3" style={width(index + 2, 56, 30)} />
           </div>
           <Bone className="h-2.5 w-8 shrink-0" />
+          {snaps && <Bone className="skeleton-round h-11 w-11 shrink-0" />}
         </div>
       ))}
     </div>
@@ -236,14 +260,7 @@ function routeBody(pathname: string) {
       </>
     );
   }
-  if (pathname === "/news") {
-    return (
-      <>
-        <Bone className="mb-4 h-14 w-full rounded-xl" />
-        <CardListSkeleton rows={2} />
-      </>
-    );
-  }
+  if (pathname === "/news") return <NewsEditionSkeleton />;
   if (pathname.startsWith("/snaps") || pathname.startsWith("/dms")) {
     const chats = pathname.startsWith("/dms");
     return (
@@ -257,14 +274,20 @@ function routeBody(pathname: string) {
             {(chats ? [32, 52, 48, 46] : [32, 82, 54]).map((width) => <Bone key={width} className="h-4" style={{ width }} />)}
           </div>
         </div>
-        <ConversationRowsSkeleton rows={6} />
+        <ConversationRowsSkeleton snaps={!chats} />
       </>
     );
   }
   if (pathname.startsWith("/notifications")) {
     return (
       <>
-        <Bone className="mb-4 h-10 w-full rounded-full" />
+        <div className="alerts-controls mb-4 space-y-3" aria-hidden="true">
+          <Bone className="h-[50px] w-full rounded-xl" />
+          <div className="flex min-h-11 items-center justify-between">
+            <Bone className="h-3 w-20" />
+            <Bone className="skeleton-round h-7 w-12" />
+          </div>
+        </div>
         <NotificationRowsSkeleton rows={6} />
       </>
     );

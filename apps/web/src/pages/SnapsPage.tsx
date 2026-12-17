@@ -19,6 +19,7 @@ import { useAuth } from "../auth/AuthContext.js";
 import PageHeader from "../components/PageHeader.js";
 import Avatar from "../components/Avatar.js";
 import PullToRefresh from "../components/PullToRefresh.js";
+import { ConversationRowsSkeleton } from "../components/LoadingSkeleton.js";
 import EncryptionNotice from "../components/EncryptionNotice.js";
 import DecodedImage from "../components/DecodedImage.js";
 import PlaybackProgress from "../components/PlaybackProgress.js";
@@ -49,24 +50,6 @@ async function fetchFollowing(username: string): Promise<PublicUser[]> {
 async function fetchStreaks(): Promise<SnapStreakSummary[]> {
   const res = await apiFetch<{ streaks: SnapStreakSummary[] }>("/snaps/streaks");
   return res.streaks;
-}
-
-function SnapRowsSkeleton() {
-  return (
-    <div aria-hidden="true">
-      {[0, 1, 2, 3, 4].map((row) => (
-        <div key={row} className="conversation-row">
-          <span className="skeleton skeleton-round block h-12 w-12 shrink-0" />
-          <span className="flex flex-1 flex-col gap-2">
-            <span className="skeleton block h-3" style={{ width: `${46 + ((row * 17) % 30)}%` }} />
-            <span className="skeleton block h-2.5 w-1/4" />
-          </span>
-          <span className="skeleton skeleton-round block h-8 w-11 shrink-0" />
-          <span className="skeleton skeleton-round block h-8 w-11 shrink-0" />
-        </div>
-      ))}
-    </div>
-  );
 }
 
 export default function SnapsPage() {
@@ -399,6 +382,7 @@ export default function SnapsPage() {
   const openingSnap = snaps.find((snap) => snap.id === openingSnapId);
 
 
+  const loadingRows = inboxLoading || followingLoading;
   return (
     <main data-section="snaps" className="app-content app-page">
       <PullToRefresh enabled={!viewing} onRefresh={() => Promise.all([
@@ -418,10 +402,10 @@ export default function SnapsPage() {
           </section>
           <section aria-label="Received Snaps">
             {snapError && <p role="alert" className="px-4 pt-3 text-sm text-red-600">{snapError}</p>}
-            {(inboxLoading || followingLoading) && <><p role="status" className="sr-only">Loading Snaps...</p><SnapRowsSkeleton /></>}
+            {loadingRows && <><p role="status" className="sr-only">Loading Snaps...</p><ConversationRowsSkeleton snaps /></>}
             {(inboxFailed || followingFailed) && <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600"><span>Could not load all Snap friends.</span><button type="button" onClick={() => { void retryInbox(); void retryFollowing(); }} className="min-h-11 shrink-0 px-2 font-semibold">Retry</button></div>}
             <div>
-              {snapFriends.map(({ friend, snap, seen, sentSnap, streak }, rowIndex) => {
+              {!loadingRows && snapFriends.map(({ friend, snap, seen, sentSnap, streak }, rowIndex) => {
                 const status = snap
                   ? "new"
                   : sentSnap
@@ -479,7 +463,7 @@ export default function SnapsPage() {
                 </div>
                 );
               })}
-              {!snapFriends.length && !followingLoading && !inboxLoading && !inboxFailed && !followingFailed && (
+              {!snapFriends.length && !loadingRows && !inboxFailed && !followingFailed && (
                 <EmptyState icon={friendSearch ? "search" : "snaps"}
                   action={!friendSearch && listFilter === "all" && <Link className="empty-action pressable" to="/people">Find friends</Link>}>
                   {friendSearch ? "No matching friends." : listFilter === "unread" ? "No unopened Snaps." : listFilter === "streaks" ? "No active streaks yet." : "Follow friends to start a conversation."}

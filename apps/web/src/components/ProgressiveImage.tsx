@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { mediaPreviewUrl, mediaUrl } from "../lib/upload.js";
+import { useMediaPreview } from "../lib/useMediaPreview.js";
 
 // Feed media can reserve its space before either image arrives.
 export default function ProgressiveImage({ mediaKey, className = "", priority = false, framed = false }: {
@@ -12,6 +13,7 @@ export default function ProgressiveImage({ mediaKey, className = "", priority = 
   const [previewFailed, setPreviewFailed] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const fullRef = useRef<HTMLImageElement>(null);
+  const preview = useMediaPreview(mediaKey, loaded, !framed || imageFailed);
 
   useEffect(() => {
     setLoaded(false);
@@ -26,13 +28,13 @@ export default function ProgressiveImage({ mediaKey, className = "", priority = 
 
   return (
     <div className={`relative overflow-hidden ${framed ? "feed-image-frame" : "bg-gray-100"} ${className}`}>
-      {!previewFailed && <img
+      {preview && !previewFailed && <img
         draggable={false}
         src={mediaPreviewUrl(mediaKey)}
         alt=""
         aria-hidden="true"
         loading={priority ? "eager" : "lazy"}
-        fetchPriority={priority ? "high" : "low"}
+        fetchPriority="low"
         decoding="async"
         onError={() => setPreviewFailed(true)}
         className={`block w-full object-cover transition-opacity duration-200 ${framed ? "absolute inset-0 h-full" : "min-h-28 max-h-96"} ${loaded ? "opacity-0" : "scale-105 blur-md opacity-100"}`}
@@ -46,7 +48,7 @@ export default function ProgressiveImage({ mediaKey, className = "", priority = 
         decoding="async"
         onLoad={() => setLoaded(true)}
         onError={() => setImageFailed(true)}
-        className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${loaded ? "opacity-100" : "opacity-0"}`}
+        className={`absolute inset-0 h-full w-full object-cover ${preview ? "transition-opacity duration-150" : ""} ${loaded ? "opacity-100" : "opacity-0"}`}
       />
       {framed && imageFailed && previewFailed && <span className="absolute inset-0 grid place-items-center text-sm text-gray-500">Photo unavailable</span>}
     </div>

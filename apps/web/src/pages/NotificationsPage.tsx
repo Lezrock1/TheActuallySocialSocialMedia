@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import type { FeedItem, NotificationsPage as NotificationsPageData, UserNotification } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
+import { notificationsQuery } from "../lib/prefetch.js";
 import { activityList, activityRow, btnSecondary, formatActivityTime } from "../lib/ui.js";
 import Avatar from "../components/Avatar.js";
 import PageHeader from "../components/PageHeader.js";
@@ -13,12 +14,6 @@ import { NotificationRowsSkeleton } from "../components/LoadingSkeleton.js";
 import { EmptyState, ErrorState } from "../components/StateMessage.js";
 import PreferenceSwitch from "../components/PreferenceSwitch.js";
 import { ALERTS_UNREAD_ONLY_KEY, useListPreference } from "../lib/listPreferences.js";
-
-async function fetchNotifications(cursor: string | null): Promise<NotificationsPageData> {
-  const params = new URLSearchParams();
-  if (cursor) params.set("cursor", cursor);
-  return apiFetch<NotificationsPageData>(`/notifications?${params.toString()}`);
-}
 
 function notificationText(notification: UserNotification): string {
   switch (notification.type) {
@@ -74,12 +69,7 @@ export default function NotificationsPage() {
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled: filter === "friends",
   });
-  const query = useInfiniteQuery({
-    queryKey: ["notifications", "list"],
-    queryFn: ({ pageParam }) => fetchNotifications(pageParam),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
-  });
+  const query = useInfiniteQuery(notificationsQuery);
   const notifications = query.data?.pages.flatMap((page) => page.notifications) ?? [];
   const unreadCount = query.data?.pages[0]?.unreadCount ?? 0;
   const filteredNotifications = notifications.filter((notification) => !notification.dismissedAt && (!unreadOnly || !notification.readAt));

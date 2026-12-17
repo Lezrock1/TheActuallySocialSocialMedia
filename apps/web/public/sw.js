@@ -1,5 +1,5 @@
-const SHELL_CACHE = "intouch-shell-v9";
-const MEDIA_CACHE = "intouch-media-v1";
+const SHELL_CACHE = "intouch-shell-v10";
+const MEDIA_CACHE = "intouch-media-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -24,6 +24,16 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+// Clone before the page consumes the response. A slow or full cache must
+// never delay a successful navigation, script, stylesheet or image.
+function saveInBackground(event, response, cacheName, key) {
+  event.waitUntil(response.then((value) => {
+    if (!value?.ok) return;
+    const copy = value.clone();
+    return caches.open(cacheName).then((cache) => cache.put(key, copy));
+  }).catch(() => undefined));
+}
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
 
@@ -31,54 +41,27 @@ self.addEventListener("fetch", (event) => {
   const isSameOrigin = requestUrl.origin === self.location.origin;
 
   if (isSameOrigin && event.request.mode === "navigate") {
-    event.respondWith((async () => {
-      try {
-        const response = await fetch(event.request);
-        const cache = await caches.open(SHELL_CACHE);
-        await cache.put("/index.html", response.clone());
-        return response;
-      } catch {
-        const cached = await caches.match("/index.html");
-        return cached || Response.error();
-      }
-    })());
+    const network = fetch(event.request);
+    saveInBackground(event, network, SHELL_CACHE, "/index.html");
+    event.respondWith(network.catch(async () => (await caches.match("/index.html")) || Response.error()));
     return;
   }
 
+  // Authenticated media follows its HTTP cache lifetime and Vary: Cookie.
+  // Never look up or save an API response in a shared worker cache.
+  if (!isSameOrigin || requestUrl.pathname.startsWith("/media/")) return;
   const destination = event.request.destination;
   const isImage = destination === "image";
-  const isMediaRequest = isImage && requestUrl.pathname.includes("/media/");
-  const cacheable =
-    (isSameOrigin && ["script", "style", "font", "manifest"].includes(destination))
-    || (isImage && (isSameOrigin || isMediaRequest));
-  if (!cacheable) return;
+  if (!isImage && !["script", "style", "font", "manifest"].includes(destination)) return;
 
   const targetCache = isImage ? MEDIA_CACHE : SHELL_CACHE;
 
-  event.respondWith((async () => {
-    const cache = await caches.open(targetCache);
-    const cached = await cache.match(event.request);
-    // Media keys are immutable, so a cached copy is served without revalidation.
-    if (cached && isImage) return cached;
-
-    const fetchPromise = fetch(event.request)
-      .then(async (response) => {
-        // Opaque cross-origin responses could hide errors; the HTTP cache handles those.
-        if (response.ok) {
-          await cache.put(event.request, response.clone());
-        }
-        return response;
-      })
-      .catch(() => undefined);
-
-    if (cached) {
-      void fetchPromise;
-      return cached;
-    }
-
-    const network = await fetchPromise;
-    return network || Response.error();
-  })());
+  // Vite fingerprints production assets. A different build has a different URL.
+  const immutable = isImage || /^\/assets\/[^/]+-[\w-]{8,}\.(?:js|css|woff2?)$/.test(requestUrl.pathname);
+  const cached = caches.open(targetCache).then((cache) => cache.match(event.request)).catch(() => undefined);
+  const network = cached.then((hit) => hit && immutable ? undefined : fetch(event.request));
+  saveInBackground(event, network, targetCache, event.request);
+  event.respondWith(cached.then((hit) => hit || network));
 });
 
 async function clearDisplayedNotifications(tags, activeTags) {

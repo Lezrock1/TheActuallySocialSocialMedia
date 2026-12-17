@@ -1,7 +1,7 @@
 import type { ExternalFollow, ExternalPost, ExternalRepost, Prisma } from "@prisma/client";
 import type { ExternalFeedPost, ExternalPlatform, ExternalProfile, ExternalStoryItem, FeedItem, FeedMode } from "@app/shared";
 import { prisma } from "./db.js";
-import { toPublicUser } from "./serializers.js";
+import { publicUserSelect, toPublicUser } from "./serializers.js";
 import { getBlockedUserIds } from "./visibility.js";
 
 const BSKY_API = "https://public.api.bsky.app/xrpc";
@@ -594,7 +594,9 @@ export async function syncStaleExternalFollows(userId: string): Promise<void> {
   await Promise.allSettled(stale.map((follow) => syncFollow(follow)));
 }
 
-export function cachedExternalContent(post: ExternalPost & { follow: ExternalFollow }): ExternalFeedPost {
+type FeedSource = Pick<ExternalFollow, "handle" | "displayName" | "avatarUrl" | "profileUrl">;
+
+export function cachedExternalContent(post: ExternalPost & { follow: FeedSource }): ExternalFeedPost {
   return {
     isShort: post.isShort,
     platform: post.platform as ExternalPlatform, externalId: post.externalId,
@@ -631,10 +633,9 @@ export async function externalFeedItems(userId: string, options: {
   authorIds?: string[];
   format?: FeedMode;
   showShorts?: boolean;
-} = {}): Promise<FeedItem[]> {
-  const { hiddenExternalPlatforms = [] } = await prisma.user.findUniqueOrThrow({
-    where: { id: userId }, select: { hiddenExternalPlatforms: true },
-  });
+  hiddenExternalPlatforms: string[];
+}): Promise<FeedItem[]> {
+  const { hiddenExternalPlatforms } = options;
   const limit = options.limit ?? 20;
   const cursor = options.cursor;
   const date = cursor ? new Date(cursor.createdAt) : null;
@@ -673,14 +674,14 @@ export async function externalFeedItems(userId: string, options: {
     const items: FeedItem[] = [];
     let after: { id: string; publishedAt: Date } | undefined;
     while (items.length <= limit) {
-      const posts: (ExternalPost & { follow: ExternalFollow })[] = await prisma.externalPost.findMany({
+      const posts: (ExternalPost & { follow: FeedSource })[] = await prisma.externalPost.findMany({
         where: {
           ...ownWhere,
           AND: [...contentFilters, ...(after ? [{
             OR: [{ publishedAt: { lt: after.publishedAt } }, { publishedAt: after.publishedAt, id: { lt: after.id } }],
           }] : [])],
         },
-        include: { follow: true },
+        include: { follow: { select: { handle: true, displayName: true, avatarUrl: true, profileUrl: true } } },
         orderBy: [{ publishedAt: "desc" }, { id: "desc" }], take: limit + 1,
       });
       for (const post of posts) {
@@ -704,7 +705,7 @@ export async function externalFeedItems(userId: string, options: {
           NOT: { platform: "bluesky", authorHandle: { in: newsOnlySources.map((source) => source.handle), mode: "insensitive" } },
         } : {}),
       },
-      include: { user: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1,
+      include: { user: { select: publicUserSelect } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: limit + 1,
     }),
   ]);
   return [

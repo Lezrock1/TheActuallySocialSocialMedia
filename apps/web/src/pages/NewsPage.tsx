@@ -3,14 +3,15 @@ import type { FormEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { MAX_NEWS_DELIVERY_TIMES, newsScheduleSchema } from "@app/shared";
-import type { NewsEdition, NewsEditionPage, NewsScheduleInput, NewsSource } from "@app/shared";
+import type { NewsEdition, NewsScheduleInput, NewsSource } from "@app/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import FeedViews, { useFeedSwipe } from "../components/FeedViews.js";
-import { CardListSkeleton } from "../components/LoadingSkeleton.js";
+import { NewsEditionSkeleton } from "../components/LoadingSkeleton.js";
 import PageHeader from "../components/PageHeader.js";
 import PullToRefresh from "../components/PullToRefresh.js";
 import { EmptyState, ErrorState } from "../components/StateMessage.js";
 import { apiFetch } from "../lib/api.js";
+import { newsQuery } from "../lib/prefetch.js";
 import { getTimeZone } from "../lib/theme.js";
 import { btnPrimary, btnSecondary, input } from "../lib/ui.js";
 
@@ -189,11 +190,7 @@ export default function NewsPage() {
     refetchOnWindowFocus: true,
   });
   const editions = useInfiniteQuery({
-    queryKey: ["news", userId, "editions"],
-    queryFn: ({ pageParam }) => apiFetch<NewsEditionPage>(pageParam
-      ? `/news/editions?before=${encodeURIComponent(pageParam)}` : "/news/editions"),
-    initialPageParam: null as string | null,
-    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    ...newsQuery(userId),
     enabled: !editionId,
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
@@ -228,7 +225,7 @@ export default function NewsPage() {
       {editionId ? (
         <div className="space-y-3">
           <Link to="/news" className={`${btnSecondary} pressable inline-flex min-h-11 items-center`}>All editions</Link>
-          {selected.isLoading && <CardListSkeleton rows={1} />}
+          {selected.isLoading && <NewsEditionSkeleton />}
           {selected.isError && <ErrorState onRetry={() => void selected.refetch()}>Could not open this edition.</ErrorState>}
           {selected.data && <EditionCard edition={selected.data.edition} />}
         </div>
@@ -252,7 +249,7 @@ export default function NewsPage() {
               </>
             )}
           </section>
-          {editions.isLoading && <CardListSkeleton rows={1} />}
+          {editions.isLoading && <NewsEditionSkeleton />}
           {editions.isError && <ErrorState onRetry={() => void editions.refetch()}>Could not load News editions.</ErrorState>}
           {!scheduleOpen && editions.isSuccess && !list.length && sources.isSuccess && (
             <EmptyState icon="posts"

@@ -621,6 +621,42 @@ test.describe("Forum touch", () => {
   // Each browser context registers a device. Leave sender slots for delivery tests.
   test.use({ storageState: ".auth/noah.json" });
 
+  test("Forum loads its code in parallel and waits for authentication before requesting posts", async ({ page }) => {
+    let releaseAuth, releaseCode;
+    const auth = new Promise((resolve) => { releaseAuth = resolve; });
+    const code = new Promise((resolve) => { releaseCode = resolve; });
+    let startedAuth = false;
+    let startedCode = false;
+    let requests = 0;
+    await page.route(`${API}/auth/me`, async (route) => {
+      startedAuth = true;
+      await auth;
+      await route.continue();
+    });
+    await page.route(/\/(?:assets\/FeedPage-[\w-]+\.js|src\/pages\/FeedPage\.tsx)(?:\?.*)?$/, async (route) => {
+      startedCode = true;
+      await code;
+      await route.continue();
+    });
+    await page.route(/\/feed\?/, (route) => {
+      requests++;
+      return route.fulfill({ headers: problem.headers, json: { items: [], nextCursor: null, caughtUp: true, boundaryIndex: null } });
+    });
+    try {
+      await page.goto("/", { waitUntil: "commit" });
+      await expect.poll(() => startedCode && startedAuth).toBe(true);
+      await expect(page.locator(".app-page[aria-busy=true] .feed-skeleton")).toBeVisible();
+      expect(requests).toBe(0);
+      releaseAuth();
+      await expect.poll(() => requests).toBe(1);
+    } finally {
+      releaseAuth();
+      releaseCode();
+    }
+    await expect(page.getByText("Start with a friend", { exact: true })).toBeVisible();
+    expect(requests).toBe(1);
+  });
+
   test("Forum groups media before its author and opens a Bluesky photo in place", async ({ page, context }) => {
     const full = "https://example.test/public/full.png";
     const original = "https://example.test/source/post";
@@ -725,12 +761,14 @@ test.describe("Forum touch", () => {
     }, [type, dy, dx]);
     await expect(indicator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(indicator).toHaveCSS("box-shadow", "none");
+    await expect(indicator.locator(".refresh-bird-glyph")).toHaveCSS("filter", "none");
+    await expect(indicator.locator(".refresh-bird-wing")).toHaveCSS("filter", "none");
     await pull("touchstart");
     await pull("touchmove", 145);
     await expect(indicator).toHaveAttribute("aria-label", "Release to refresh");
     await pull("touchcancel");
     await expect(indicator).toHaveCSS("opacity", "0");
-    // The mark fades before the spring finishes returning the page to rest.
+    // A cancelled drag settles without refreshing.
     await expect(content).toHaveCSS("transform", "none");
     await pull("touchstart");
     await pull("touchmove", 130, 195);
@@ -740,14 +778,37 @@ test.describe("Forum touch", () => {
     const titleY = await top(mark);
     try {
       await pull("touchstart");
-      await pull("touchmove", 135);
+      await pull("touchmove", 425);
       await expect(indicator).toHaveCSS("opacity", "1");
-      expect(await top(mark)).toBeGreaterThan(titleY + 25);
+      expect(await top(mark)).toBeGreaterThan(titleY + 85);
       expect(await top(dock)).toBeCloseTo(dockY, 0);
       expect(requests).toBe(1);
+      // Sample visible positions, including any reversal between assertions.
+      const track = await mark.evaluateHandle((title) => {
+        const positions = [];
+        const read = () => {
+          positions.push(title.getBoundingClientRect().top);
+          frame = requestAnimationFrame(read);
+        };
+        let frame;
+        read();
+        return () => { cancelAnimationFrame(frame); return positions; };
+      });
       await pull("touchend");
       await expect(indicator).toHaveAttribute("data-phase", "refreshing");
       await expect.poll(() => requests).toBe(2);
+      // The response is still blocked. The page must already be back at rest
+      // without waiting for a second transition triggered by network completion.
+      await expect(content).toHaveCSS("transform", "none", { timeout: 1500 });
+      const positions = await track.evaluate((stop) => stop());
+      await track.dispose();
+      for (let i = 1; i < positions.length; i++) {
+        expect(positions[i], "The title must never bounce back down").toBeLessThanOrEqual(positions[i - 1] + 0.5);
+      }
+      expect(await top(mark)).toBeCloseTo(titleY, 0);
+      expect(await top(dock)).toBeCloseTo(dockY, 0);
+      await expect(indicator).toHaveAttribute("data-phase", "refreshing");
+      await expect(indicator).toHaveCSS("opacity", "1");
       await pull("touchstart");
       await pull("touchmove", 140);
       await pull("touchend");

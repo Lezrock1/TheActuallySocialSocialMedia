@@ -3,7 +3,7 @@ import { createStoryReactionSchema, createStorySchema, updateStoryMeetupSchema }
 import type { PostVisibility, Story, StoryGroup } from "@app/shared";
 import { prisma } from "../db.js";
 import { requireAuth } from "../auth/middleware.js";
-import { toPublicUser } from "../serializers.js";
+import { publicUserSelect, toPublicUser } from "../serializers.js";
 import { deleteMediaIfUnreferenced } from "../storage.js";
 import { ownsMedia } from "../mediaAccess.js";
 import {
@@ -22,12 +22,12 @@ const MAX_LISTED_ATTENDEES = 20;
 const MAX_LISTED_VIEWERS = 200;
 
 const storyInclude = {
-  author: true,
-  reactions: true,
+  author: { select: publicUserSelect },
+  reactions: { select: { userId: true, emoji: true } },
   circle: { select: { id: true, name: true } },
   meetup: {
     include: {
-      responses: { include: { user: true }, orderBy: { createdAt: "asc" as const } },
+      responses: { select: { userId: true, user: { select: publicUserSelect } }, orderBy: { createdAt: "asc" as const } },
     },
   },
 } as const;
@@ -246,16 +246,21 @@ export async function storyRoutes(app: FastifyInstance): Promise<void> {
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
 
-    const views = await prisma.storyView.findMany({ where: { userId: viewerId, storyId: { in: stories.map((story) => story.id) } }, select: { storyId: true, viewedAt: true } });
-    const viewedAt = new Map(views.map((view) => [view.storyId, view.viewedAt.toISOString()]));
+    if (!stories.length) return reply.send({ groups: [] });
     const ownStoryIds = stories.filter((story) => story.authorId === viewerId).map((story) => story.id);
-    const viewCounts = new Map<string, number>(
-      ownStoryIds.length === 0 ? [] : (await prisma.storyView.groupBy({
+    const [views, counts] = await Promise.all([
+      prisma.storyView.findMany({
+        where: { userId: viewerId, storyId: { in: stories.map((story) => story.id) } },
+        select: { storyId: true, viewedAt: true },
+      }),
+      ownStoryIds.length === 0 ? [] : prisma.storyView.groupBy({
         by: ["storyId"],
         where: { storyId: { in: ownStoryIds }, userId: { notIn: [viewerId, ...blockedIds] } },
         _count: { _all: true },
-      })).map((row) => [row.storyId, row._count._all])
-    );
+      }),
+    ]);
+    const viewedAt = new Map(views.map((view) => [view.storyId, view.viewedAt.toISOString()]));
+    const viewCounts = new Map(counts.map((row) => [row.storyId, row._count._all]));
     const groups = new Map<string, StoryGroup>();
     for (const story of stories) {
       const storyDto = {
