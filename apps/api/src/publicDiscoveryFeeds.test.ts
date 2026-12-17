@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { selectSuggestions, trainingExample } from "@app/shared";
 import { collectPublicPosts, fromBluesky, fromMastodon, fromVideoLink, fromYouTube } from "./publicDiscoveryFeeds.js";
 
 const when = "2026-12-15T12:34:56Z";
@@ -64,6 +65,17 @@ describe("public discovery sources", () => {
     expect(fromYouTube({ ...video, contentDetails: { contentRating: { ytRating: "ytAgeRestricted" } } })).toEqual([]);
   });
 
+  it("learns an interest from video metadata even when the title has no topic words", () => {
+    const [external] = fromYouTube({ ...video, snippet: { ...video.snippet, title: "Day two", categoryId: "19" } });
+    const vote = trainingExample({ type: "external", id, external, createdAt: when }, "more");
+    const rows = ["Dinner at home", "Reisen im Winter"].map((text, i) => ({
+      type: "external" as const, id: String(i), createdAt: new Date(Date.parse(when) - i * 3600000).toISOString(),
+      external: { ...fromMastodon(status, "mastodon.social")[0], text, externalId: String(i) },
+    }));
+    expect(selectSuggestions(rows, [], "reader")[0].item.id).toBe("0");
+    expect(selectSuggestions(rows, [vote], "reader")[0].item.id).toBe("1");
+  });
+
   it("keeps the developer key on Google requests, tolerates provider errors and deduplicates videos", async () => {
     const marker = "server-only-test-marker";
     vi.stubEnv("YOUTUBE_API_KEY", marker);
@@ -71,6 +83,9 @@ describe("public discovery sources", () => {
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       const key = new Headers(init.headers).get("x-goog-api-key");
       calls.push({ url, key, redirect: init.redirect });
+      if (url.startsWith("https://www.googleapis.com/youtube/v3/search?")) {
+        return Response.json({ items: [{ id: { videoId: id } }, { id: { videoId: "bad-link" } }] });
+      }
       if (url.startsWith("https://www.googleapis.com/")) return Response.json({ items: [video] });
       if (url.startsWith("https://mastodon.social/")) return Response.json([status]);
       return new Response(null, { status: 503 });
@@ -84,6 +99,20 @@ describe("public discovery sources", () => {
       expect(call.url).not.toContain(marker);
       expect(call.key).toBe(new URL(call.url).host === "www.googleapis.com" ? marker : null);
     }
+    const requests = calls.map(call => new URL(call.url));
+    const charts = requests.filter(url => url.searchParams.has("chart"));
+    const searches = requests.filter(url => url.pathname.endsWith("/search"));
+    expect(charts).toHaveLength(27);
+    expect(charts.some(url => ["19", "27"].includes(url.searchParams.get("videoCategoryId")!))).toBe(false);
+    expect(searches.map(({ searchParams: p }) => [p.get("regionCode"), p.get("videoCategoryId")])).toEqual([
+      ["DE", "19"], ["DE", "27"], ["US", "19"], ["US", "27"],
+    ]);
+    expect(searches.every(({ searchParams: p }) => !p.has("q") && p.get("safeSearch") === "strict")).toBe(true);
+    calls.length = 0;
+    await collectPublicPosts("youtube");
+    const refreshed = calls.filter(call => call.key).map(call => new URL(call.url));
+    expect(refreshed).toHaveLength(4);
+    expect(refreshed.every(({ searchParams }) => searchParams.get("id") === id)).toBe(true);
     calls.length = 0;
     vi.stubEnv("YOUTUBE_API_KEY", "");
     expect((await collectPublicPosts("youtube"))[0]).toMatchObject({ externalId: id, sharedAtSource: true });

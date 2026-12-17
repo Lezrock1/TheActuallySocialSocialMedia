@@ -288,6 +288,7 @@ export interface NewsEditionPage {
 
 export interface ExternalFeedPost {
   sharedAtSource?: boolean;
+  videoCategoryId?: string;
   isShort?: boolean;
   repostId?: string;
   repostedBy?: PublicUser;
