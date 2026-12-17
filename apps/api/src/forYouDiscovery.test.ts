@@ -71,8 +71,11 @@ describe("public For You suggestions", () => {
   });
 
   it("loads once across readers and pages past the old 96-post cap without leaking votes", async () => {
+    // Give each item a stable publication order, even when building the
+    // fixture crosses a millisecond boundary on a slower runner.
+    const latest = Date.now();
     const rows = Array.from({ length: 129 }, (_, i) => post("many-" + i, {
-      text: "#topic" + i, profileUrl: "https://example.test/u/" + i, publishedAt: new Date().toISOString(),
+      text: "#topic" + i, profileUrl: "https://example.test/u/" + i, publishedAt: new Date(latest - i * 1000).toISOString(),
     }));
     const reader = vi.spyOn(feeds, "collectPublicPosts").mockResolvedValue(rows);
     try {
