@@ -19,9 +19,9 @@ import type {
 import { btnSecondary } from "../lib/ui.js";
 
 const pageLabels: Record<PageSurface, string> = {
-  feed: "Friends and News",
+  feed: "Forum and News",
   snaps: "Snaps",
-  messages: "Messages",
+  messages: "Chats",
   alerts: "Alerts",
   profile: "Profiles",
   people: "People search",
@@ -184,7 +184,7 @@ export default function BackgroundSettings() {
 
       <div className="mt-3 border-t border-gray-100 pt-3">
         <h3 className="text-sm font-semibold text-gray-900">Chat conversation area</h3>
-        <p className="mt-1 text-xs text-gray-500">The surface behind message bubbles. Independent from the Messages page background.</p>
+        <p className="mt-1 text-xs text-gray-500">The surface behind message bubbles. Independent from the Chats page background.</p>
         <div className="mt-2">
           {renderBackgroundControl("conversation", "Conversation area")}
         </div>

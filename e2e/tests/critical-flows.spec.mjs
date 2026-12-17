@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 import { API, PASSWORD, email } from "../seed.mjs";
 import { fileURLToPath } from "node:url";
 import { WEB } from "../testEnvironment.mjs";
-import { withKeyboard } from "../mobileViewport.mjs";
+import { expectTappable, withKeyboard } from "../mobileViewport.mjs";
 
 test.use({ actionTimeout: 12_000 });
 
@@ -139,6 +139,16 @@ test.describe("Drafts", () => {
     await trigger.press("Enter");
     await expect(draft).toBeFocused();
     await draft.fill(caption);
+    const upright = page.viewportSize();
+    await page.setViewportSize({ width: 640, height: 304 });
+    await withKeyboard(page, draft, async () => {
+      await expectTappable(dialog.getByLabel("Who can see this"));
+      for (const name of ["Close", "Add poll", "Add photo or video", "Open music", "Post"]) {
+        await expectTappable(dialog.getByRole("button", { name, exact: true }));
+      }
+    }, { keyboardHeight: 178, offset: 24 });
+    await page.setViewportSize(upright);
+    await expect(draft).toHaveValue(caption);
     await dialog.locator('input[type="file"]').setInputFiles(image);
     await expect(dialog.getByRole("img", { name: "Post preview" })).toBeVisible();
     await dialog.getByLabel("Who can see this").selectOption("close_friends");
@@ -265,7 +275,7 @@ test.describe("Mobile conversation drafts", () => {
       const noah = await chatWith("noah");
       const row = (id) => page.locator(`[data-conversation-id="${id}"] > button`).first();
       const message = page.getByRole("textbox", { name: "Message", exact: true });
-      const back = page.getByRole("button", { name: "Back to Messages" });
+      const back = page.getByRole("button", { name: "Back to Chats" });
       const photo = page.getByRole("img", { name: "Photo to send" });
       await page.goto("/dms");
       await row(mia).tap();
@@ -278,6 +288,17 @@ test.describe("Mobile conversation drafts", () => {
       await message.fill("Photo for Mia only");
       await page.locator('.chat-composer input[type="file"]').setInputFiles(image);
       await expect(photo).toBeVisible();
+      const upright = page.viewportSize();
+      await page.setViewportSize({ width: 640, height: 304 });
+      await message.fill("Photo for Mia only\nThree lines\nOn a short screen");
+      await withKeyboard(page, message, async () => {
+        for (const name of ["Back to Chats", "Remove photo", "Send message"]) {
+          await expectTappable(page.getByRole("button", { name, exact: true }));
+        }
+      }, { keyboardHeight: 178, offset: 24 });
+      await page.setViewportSize(upright);
+      await expect(message).toHaveValue("Photo for Mia only\nThree lines\nOn a short screen");
+      await message.fill("Photo for Mia only");
       await page.goBack();
       await expect(page).toHaveURL(`${WEB}/dms`);
       await expect(row(mia)).toContainText("Draft");
@@ -323,7 +344,7 @@ test.describe("Mobile conversation drafts", () => {
       const nav = page.getByRole("navigation", { name: "Primary navigation" });
       await nav.getByRole("link", { name: /Snaps/ }).tap();
       await expect(page).toHaveURL(`${WEB}/snaps`);
-      await nav.getByRole("link", { name: /Messages/ }).tap();
+      await nav.getByRole("link", { name: /Chats/ }).tap();
       await row(noah).tap();
       await expect(message).toHaveValue("Different recipient");
       await back.tap();
@@ -586,7 +607,7 @@ test("a reported post reaches an authorized moderator and both accounts see the 
   }
 });
 
-test("For You adds public posts after Friends and keeps the daily limit on reopening", async ({ page, context }) => {
+test("For You adds public posts after Forum and keeps the daily limit on reopening", async ({ page, context }) => {
   const preferencePath = `${API}/feed/preferences`;
   const previous = await context.request.get(preferencePath).then((response) => response.json());
   const platforms = ["youtube", "bluesky", "mastodon"];
@@ -641,7 +662,7 @@ test("For You adds public posts after Friends and keeps the daily limit on reope
     }
     await expect(settings.getByLabel("Daily time limit")).toHaveValue(String(previous.forYouDailyMinutes));
     await save(() => settings.getByLabel("Daily time limit").selectOption("5"));
-    await settings.getByText("Discover beyond Friends", { exact: true }).click();
+    await settings.getByText("Discover beyond Forum", { exact: true }).click();
     for (const name of ["YouTube", "Bluesky", "Mastodon"]) {
       await save(() => settings.getByRole("switch", { name, exact: true }).click());
       await expect(settings.getByRole("switch", { name, exact: true })).toHaveAttribute("aria-checked", "true");

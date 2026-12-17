@@ -178,7 +178,7 @@ function NewUpdateNotice() {
         </div>
         <div className="px-5 py-4 sm:px-6">
           <ul className="space-y-3">
-            <li className="flex gap-3 text-sm leading-5 text-gray-700"><span className="mt-0.5 text-emerald-700">•</span><span><b className="text-gray-900">Messages</b> — A cleaner layout on mobile and desktop.</span></li>
+            <li className="flex gap-3 text-sm leading-5 text-gray-700"><span className="mt-0.5 text-emerald-700">•</span><span><b className="text-gray-900">Chats</b> — A cleaner layout on mobile and desktop.</span></li>
             <li className="flex gap-3 text-sm leading-5 text-gray-700"><span className="mt-0.5 text-emerald-700">•</span><span><b className="text-gray-900">Online status</b> — A green ring shows when chat contacts are online.</span></li>
             <li className="flex gap-3 text-sm leading-5 text-gray-700"><span className="mt-0.5 text-emerald-700">•</span><span><b className="text-gray-900">Snaps</b> — Streaks that need your reply show first.</span></li>
             <li className="flex gap-3 text-sm leading-5 text-gray-700"><span className="mt-0.5 text-emerald-700">•</span><span><b className="text-gray-900">Moments</b> — Daily Moments now live in Stories.</span></li>
@@ -212,9 +212,9 @@ function RequireAuth({ children }: { children: JSX.Element }) {
 function titleForPath(pathname: string): string {
   if (pathname.startsWith("/tags/")) return "Hashtag";
   if (pathname === "/dashboard") return "Public Dashboard";
-  if (pathname === "/") return "Friends";
+  if (pathname === "/") return "Forum";
   if (pathname === "/news") return "News";
-  if (pathname.startsWith("/dms")) return "Messages";
+  if (pathname.startsWith("/dms")) return "Chats";
   if (pathname.startsWith("/snaps")) return "Snaps";
   if (pathname.startsWith("/notifications")) return "Notifications";
   if (pathname.startsWith("/people")) return "Find People";

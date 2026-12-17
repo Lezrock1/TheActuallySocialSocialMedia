@@ -145,13 +145,13 @@ function SuggestionsTimeline({ userId, preferences, sessionId }: {
     )}
     {vote.isError && <p role="alert" className="mb-2 text-sm text-red-600">Could not save your feedback. Try again.</p>}
     <p className="sr-only" role="status">{vote.isSuccess ? "Feedback saved." : ""}</p>
-    {suggestions.length > 0 && <ul aria-label="From Friends" className="divide-y divide-gray-100">
+    {suggestions.length > 0 && <ul aria-label="From Forum" className="divide-y divide-gray-100">
       {suggestions.map((suggestion) => <SuggestionRow key={suggestion.item.id} suggestion={suggestion} pending={vote.isPending}
         onVote={(feedback) => vote.mutate(feedback)} />)}
     </ul>}
     {canDiscover && !candidates.isPending && (
       <section aria-label="Public discovery" className="border-t border-gray-100 pt-4">
-        <h3 className="text-sm font-semibold text-gray-900">Discover beyond Friends</h3>
+        <h3 className="text-sm font-semibold text-gray-900">Discover beyond Forum</h3>
         {discoveryRequested && discover.isPending && <p role="status" className="py-3 text-sm text-gray-500">Finding public posts…</p>}
         {discover.isError && (
           <button type="button" className="feed-card-action pressable" onClick={() => void discover.refetch()}>

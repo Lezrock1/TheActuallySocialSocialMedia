@@ -31,12 +31,16 @@ async function checkReplyDraft(page, field, media, progress) {
   await field.blur();
 }
 
-async function videoFixture(page) {
-  const encoded = await page.evaluate(async () => new Promise((resolve, reject) => {
+async function videoFixture(page, info) {
+  const apple = info.project.name === "iphone";
+  test.skip(apple && process.platform !== "darwin", "Synthetic MP4 capture needs the macOS WebKit media backend");
+  const extension = apple ? "mp4" : "webm";
+  const contentType = `video/${extension}`;
+  const encoded = await page.evaluate(async (mimeType) => new Promise((resolve, reject) => {
     const canvas = document.createElement("canvas"); canvas.width = 160; canvas.height = 240;
     const paint = canvas.getContext("2d");
     const stream = canvas.captureStream(15);
-    const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+    const recorder = new MediaRecorder(stream, { mimeType });
     const chunks = [];
     recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
     const draw = window.setInterval(() => { paint.fillStyle = "#1616ed"; paint.fillRect(0, 0, 160, 240); }, 40);
@@ -47,8 +51,24 @@ async function videoFixture(page) {
       resolve(btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")));
     };
     recorder.start(); window.setTimeout(() => recorder.stop(), 2000);
-  }));
-  return Buffer.from(encoded, "base64");
+  }), contentType);
+  const clip = Buffer.from(encoded, "base64");
+  expect(clip.length).toBeGreaterThan(0);
+  return {
+    extension,
+    serve: (route) => {
+      // WebKit checks byte-range support before playing an MP4.
+      const range = route.request().headers().range?.match(/^bytes=(\d+)-(\d*)$/);
+      if (!range) return route.fulfill({ headers, contentType, body: clip });
+      const start = Number(range[1]);
+      const end = range[2] ? Math.min(Number(range[2]), clip.length - 1) : clip.length - 1;
+      if (start > end) return route.fulfill({ status: 416, headers: { ...headers, "content-range": `bytes */${clip.length}` } });
+      return route.fulfill({
+        status: 206, contentType, body: clip.subarray(start, end + 1),
+        headers: { ...headers, "accept-ranges": "bytes", "content-range": `bytes ${start}-${end}/${clip.length}` },
+      });
+    },
+  };
 }
 
 test.beforeEach(async ({ context }, info) => {
@@ -174,20 +194,19 @@ test("Moment identities survive refresh and slow media never overlays another pe
 });
 
 test("feed video keeps its poster and loading status until playback data is ready", async ({ page }, info) => {
-  test.skip(info.project.name !== "android", "Synthetic WebM playback is unsupported in the WebKit project");
-  const clip = await videoFixture(page);
+  const clip = await videoFixture(page, info);
   await page.route(/\/feed\?/, (route) => route.fulfill({ headers, json: {
     items: [{ type: "post", id: "video-feed-item", createdAt, post: {
-      id: "video-feed-post", author: person("mia"), text: "Video post", imageKey: "feed-clip.webm", mediaType: "video",
+      id: "video-feed-post", author: person("mia"), text: "Video post", imageKey: `feed-clip.${clip.extension}`, mediaType: "video",
       createdAt, visibility: "public", circle: null, parentPostId: null, pollId: null, replyCount: 0, commentCount: 0, factCheckCount: 0,
     } }],
     nextCursor: null, caughtUp: false, boundaryIndex: null,
   } }));
-  await page.route(/\/media\/feed-clip\.webm\?poster=1/, (route) => route.fulfill({ headers, contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") }));
+  await page.route(/\/media\/feed-clip\.(?:webm|mp4)\?poster=1/, (route) => route.fulfill({ headers, contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64") }));
   let releaseVideo;
   const videoGate = new Promise((resolve) => { releaseVideo = resolve; });
   let videoRequests = 0;
-  await page.route(/\/media\/feed-clip\.webm$/, async (route) => { videoRequests++; await videoGate; await route.fulfill({ headers, contentType: "video/webm", body: clip }); });
+  await page.route(/\/media\/feed-clip\.(?:webm|mp4)$/, async (route) => { videoRequests++; await videoGate; await clip.serve(route); });
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Loading post video" })).toBeVisible();
   await expect.poll(() => videoRequests).toBeGreaterThan(0);
@@ -307,13 +326,12 @@ test("Snap viewer replays on a left tap and the list shows Opened before the ser
 });
 
 test("Snap video pauses on hold and advances once when the clip ends", async ({ page }, info) => {
-  test.skip(info.project.name !== "android", "Requires the Chromium synthetic canvas recording fixture");
   const [red] = await images(page);
-  const clip = await videoFixture(page);
-  const snaps = [{ id: "video", sender: person("mia"), imageKey: "clip.webm", text: "Video Snap", isEncrypted: false, createdAt }, { id: "photo", sender: person("mia"), imageKey: "after-video.png", text: "Next photo", isEncrypted: false, createdAt }];
+  const clip = await videoFixture(page, info);
+  const snaps = [{ id: "video", sender: person("mia"), imageKey: `clip.${clip.extension}`, text: "Video Snap", isEncrypted: false, createdAt }, { id: "photo", sender: person("mia"), imageKey: "after-video.png", text: "Next photo", isEncrypted: false, createdAt }];
   await page.route(/\/snaps\/inbox$/, (route) => route.fulfill({ headers, json: { snaps, recentlyViewed: [] } }));
   await page.route(/\/snaps\/(video|photo)\/view$/, (route) => route.fulfill({ headers, status: 204 }));
-  await page.route(/\/media\/clip.webm/, (route) => route.fulfill({ headers, contentType: "video/webm", body: clip }));
+  await page.route(/\/media\/clip\.(?:webm|mp4)/, clip.serve);
   await page.route(/\/media\/after-video.png/, (route) => route.fulfill({ headers, contentType: "image/png", body: red }));
   await page.goto("/snaps");
   await page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /New Snap/ }).click();
@@ -327,13 +345,12 @@ test("Snap video pauses on hold and advances once when the clip ends", async ({ 
 });
 
 test("Story video pauses during a reply and advances to the next image on end", async ({ page }, info) => {
-  test.skip(info.project.name !== "android", "Requires the Chromium synthetic canvas recording fixture");
   const [red] = await images(page);
-  const clip = await videoFixture(page);
+  const clip = await videoFixture(page, info);
   const base = { audioKey: null, audioDurationMs: null, text: null, createdAt, reactionCounts: [], myReaction: null };
-  await page.route(/\/stories$/, (route) => route.fulfill({ headers, json: { groups: [{ author: person("mia"), stories: [{ ...base, id: "clip", imageKey: "video-poster.png", videoKey: "story-clip.webm" }, { ...base, id: "image", imageKey: "after-clip.png", videoKey: null }] }] } }));
+  await page.route(/\/stories$/, (route) => route.fulfill({ headers, json: { groups: [{ author: person("mia"), stories: [{ ...base, id: "clip", imageKey: "video-poster.png", videoKey: `story-clip.${clip.extension}` }, { ...base, id: "image", imageKey: "after-clip.png", videoKey: null }] }] } }));
   await page.route(/\/media\/(video-poster|after-clip).png/, (route) => route.fulfill({ headers, contentType: "image/png", body: red }));
-  await page.route(/\/media\/story-clip.webm/, (route) => route.fulfill({ headers, contentType: "video/webm", body: clip }));
+  await page.route(/\/media\/story-clip\.(?:webm|mp4)/, clip.serve);
   await page.goto("/?story=clip");
   const video = page.getByLabel("Story video", { exact: true });
   await expect(video).toBeVisible();

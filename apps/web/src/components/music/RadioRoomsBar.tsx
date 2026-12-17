@@ -1,3 +1,4 @@
+import MusicIcon from "./MusicIcon.js";
 import { useEffect, useRef, useState } from "react";
 import { getTimeZone } from "../../lib/theme.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -254,7 +255,7 @@ export default function RadioRoomsBar({ compact = false }: { compact?: boolean }
           {visibleRooms.map((room) => (
             <button key={room.radioId} type="button" onClick={() => void joinRadio(room)} disabled={!!activeRadio} aria-label={`Join radio: ${room.title}`} title={room.title} className="pressable flex shrink-0 flex-col items-center gap-1">
               <span className="friends-story-tile friends-story-create">
-                <span aria-hidden="true" className="text-xl">♫</span>
+                <span aria-hidden="true" className="text-xl"><MusicIcon /></span>
                 <span className="story-source-tag">Radio</span>
               </span>
               <span className="friends-story-name truncate font-medium">{room.mix.owner.displayName || room.mix.owner.username}</span>
@@ -309,7 +310,7 @@ export default function RadioRoomsBar({ compact = false }: { compact?: boolean }
     return (
       <div className="fixed inset-0 z-[70] flex flex-col bg-gray-950 text-white" role="dialog" aria-modal="true" aria-label="Radio room">
         <header className="flex items-center gap-3 border-b border-white/10 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-          <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-400/15 text-lg text-emerald-300">♫</span>
+          <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-400/15 text-lg text-emerald-300"><MusicIcon /></span>
           <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{activeRadio.title}</span><span className="block text-[11px] text-white/60">{host ? "You're hosting · audio only" : `@${activeRadio.mix.owner.username} is hosting · audio only`}</span></span>
           <span className="text-[11px] tabular-nums text-white/70">{activeRadio.participantIds.length} listening</span>
           <button type="button" onClick={leaveRadio} aria-label="Leave radio" className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 text-xl hover:bg-white/15">×</button>

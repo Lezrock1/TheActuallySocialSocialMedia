@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api.js";
+import { useDockSlide } from "../lib/useDockSlide.js";
 import { warmTab } from "../lib/prefetch.js";
 import { getSocket } from "../lib/socket.js";
 import BrandMark from "./BrandMark.js";
@@ -27,10 +28,9 @@ function TabIcon({ name }: { name: "feed" | "snaps" | "messages" | "alerts" }) {
     >
       {name === "feed" && <path d="M3.3 10.6c0-1 .4-1.6 1.1-2.2l6-5a2.45 2.45 0 0 1 3.2 0l6 5c.7.6 1.1 1.3 1.1 2.2v7.9a2.6 2.6 0 0 1-2.6 2.6h-3.5v-6a1 1 0 0 0-1-1h-3.2a1 1 0 0 0-1 1v6H5.9a2.6 2.6 0 0 1-2.6-2.6Z" />}
       {name === "snaps" && <>
-        <path d="M4.6 16.8 3.1 7.1a2.7 2.7 0 0 1 2.3-3.2l8.4-1.3c1.4-.2 2.2.2 2.8 1.1" />
-        <rect x="7.5" y="6.8" width="13.8" height="14.6" rx="3" />
-        <path className="dock-detail" d="m8 18 2.6-2.8a1.5 1.5 0 0 1 2.2 0l1 1 2.4-2.7a1.6 1.6 0 0 1 2.4 0l2.2 2.3" />
-        <circle className="dock-detail" cx="12" cy="11.5" r=".55" />
+        <path d="M12 2.4c3.9 0 5.85.04 7.32 1.5C20.8 5.4 21 7.15 21 12s-.2 6.6-1.68 8.1C17.85 21.56 15.9 21.6 12 21.6s-5.85-.04-7.32-1.5C3.2 18.6 3 16.85 3 12s.2-6.6 1.68-8.1C6.15 2.44 8.1 2.4 12 2.4Z" />
+        <path className="snap-bolt" stroke="none" fill="currentColor"
+          d="M13.95 5.85c.31-.38.92-.1.81.39l-1.15 4.54h2.79c.54 0 .76.59.42 1L10.19 18.4c-.32.34-.91.02-.79-.43l1.22-4.73H7.68c-.49 0-.69-.6-.4-.94Z" />
       </>}
       {name === "messages" && <>
         <path d="M21.7 11.6c0 5.2-4.4 9.1-9.7 9.1a11 11 0 0 1-4.4-.9l-5 1.6L4 16.8a9 9 0 0 1-1.7-5.2C2.3 6.5 6.7 2.5 12 2.5s9.7 4 9.7 9.1Z" />
@@ -104,25 +104,26 @@ function NavigationTabs({ mobile = false }: { mobile?: boolean }) {
   const camera = useCamera();
   const tab = useTabProps();
   const { pathname } = useLocation();
+  const dock = useDockSlide(mobile);
   const activeTab = pathname === "/" || pathname === "/news" ? 0
     : pathname.startsWith("/snaps") ? 1
       : pathname.startsWith("/dms") ? 3
         : pathname.startsWith("/notifications") ? 4 : -1;
   const items = [
-    { path: "/", label: "Friends", icon: "feed", count: feedUnreadCount },
+    { path: "/", label: "Forum", icon: "feed", count: feedUnreadCount },
     { path: "/snaps", label: "Snaps", icon: "snaps", count: snapUnreadCount },
     null,
-    { path: "/dms", label: "Messages", icon: "messages", count: messageUnreadCount },
+    { path: "/dms", label: "Chats", icon: "messages", count: messageUnreadCount },
     { path: "/notifications", label: "Alerts", icon: "alerts", count: notificationCount },
   ] as const;
 
   return (
-    <div className={mobile ? "mobile-dock-surface glass-surface" : "desktop-rail-tabs"}
+    <div ref={dock} className={mobile ? "mobile-dock-surface glass-surface" : "desktop-rail-tabs"}
       data-section={activeTab !== -1 ? items[activeTab]?.icon : undefined}>
       {mobile && <span aria-hidden="true" className="mobile-dock-indicator" data-visible={activeTab !== -1}
         style={{ "--dock-index": Math.max(activeTab, 0) } as CSSProperties} />}
       {items.map((item, index) => item ? (
-        <Link key={item.path} to={item.path}
+        <Link key={item.path} to={item.path} draggable={mobile ? false : undefined}
           state={item.path === "/" ? { preserveFeedPosition: true } : undefined}
           aria-current={activeTab === index ? (pathname === item.path ? "page" : "location") : undefined}
           className="dock-link pressable" data-section={item.icon} data-selected={activeTab === index} {...tab(item.path)}>
