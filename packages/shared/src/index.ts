@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { XWING_FORMAT as PQ_DEVICE_KEY_FORMAT, PQ_WRAPPED_KEY_BYTES, XWING_ENCAPSULATION_BYTES, XWING_PUBLIC_KEY_BYTES } from "./encryption.js";
+export { PQ_DEVICE_KEY_FORMAT, PQ_WRAPPED_KEY_BYTES, XWING_ENCAPSULATION_BYTES, XWING_PUBLIC_KEY_BYTES };
 
 const usernameSchema = z
     .string()
@@ -614,10 +616,6 @@ export interface PollSummary {
   isAuthor: boolean;
 }
 
-export const PQ_DEVICE_KEY_FORMAT = "hpke-xwing-v1";
-export const XWING_PUBLIC_KEY_BYTES = 1216;
-export const XWING_ENCAPSULATION_BYTES = 1120;
-export const PQ_WRAPPED_KEY_BYTES = XWING_ENCAPSULATION_BYTES + 32 + 16;
 const MAX_RECIPIENT_KEYS = 510;
 const deviceFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/);
 
@@ -900,6 +898,28 @@ export const registerEncryptionKeySchema = z.object({
   publicKey: z.base64().length(Math.ceil(XWING_PUBLIC_KEY_BYTES / 3) * 4),
 });
 export type RegisterEncryptionKeyInput = z.infer<typeof registerEncryptionKeySchema>;
+
+// Public enrollment for a single call. The temporary KEM private key never
+// enters the device vault or travels with the public keys.
+export const callHelloSchema = z.object({
+  format: z.literal("xwing-sframe-v1"),
+  fingerprint: deviceFingerprintSchema,
+  temporaryKey: z.base64().length(Math.ceil(XWING_PUBLIC_KEY_BYTES / 3) * 4).refine((value) => value.endsWith("==")),
+}).strict();
+export type CallHello = z.infer<typeof callHelloSchema>;
+export interface CallParticipant extends CallHello {
+  userId: string;
+  publicKey: string;
+  fingerprints: string[];
+}
+
+// Only sealed SDP or ICE data may cross the signaling relay.
+export const callSignalSchema = z.object({
+  callId: z.string().min(1).max(128),
+  targetUserId: z.string().min(1).max(128),
+  sealed: z.string().min(4 * Math.ceil((XWING_ENCAPSULATION_BYTES + 16) / 3)).max(96 * 1024).pipe(z.base64()),
+}).strict();
+export type SealedCallSignal = z.infer<typeof callSignalSchema>;
 
 export const startConversationSchema = z.object({
   username: z.string().min(1),

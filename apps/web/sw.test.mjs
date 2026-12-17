@@ -87,3 +87,33 @@ test("the shared cache stays out of account data and private photos", () => {
   assert.equal(request("/media/photo", "image").response, undefined);
   assert.equal(request("https://example.test:444/media/photo", "image").response, undefined);
 });
+
+test("push only displays successfully opened alerts and ignores unsealed metadata", async () => {
+  let onPush;
+  const displayed = [];
+  runInNewContext(worker, {
+    URL,
+    self: {
+      location: { origin },
+      addEventListener(type, fn) { if (type === "push") onPush = fn; },
+      registration: { showNotification: (title, options) => displayed.push([title, options.body, options.data.url]) },
+      openInTouchAlert: async (bytes) => {
+        if (bytes !== "valid") throw new Error("Cannot open notification");
+        return { title: "News", body: "Your edition", url: "/news" };
+      },
+    },
+  });
+  async function push(value) {
+    let pending;
+    onPush({ data: { json: () => value }, waitUntil: (promise) => { pending = promise; } });
+    await pending;
+  }
+  await push({ version: 1, sealed: "valid" });
+  await push({ version: 1, sealed: "invalid", body: "Do not show" });
+  await push({ title: "Do not show", body: "Private", url: "/dms" });
+  assert.deepEqual(displayed, [
+    ["News", "Your edition", "/news"],
+    ["InTouch", "You have a new notification.", "/notifications"],
+    ["InTouch", "You have a new notification.", "/notifications"],
+  ]);
+});

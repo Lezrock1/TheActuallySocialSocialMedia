@@ -1,10 +1,10 @@
 import { apiFetch } from "./api.js";
 import { ensureDeviceEncryptionKey } from "./encryption.js";
-import type { DeviceEncryptionKey } from "./encryption.js";
+import type { PostQuantumDeviceKey } from "./postQuantumEncryption.js";
 
-const keyRegistrationRequests = new Map<string, Promise<DeviceEncryptionKey>>();
+const keyRegistrationRequests = new Map<string, Promise<PostQuantumDeviceKey>>();
 
-export function registerDeviceEncryptionKey(userId: string): Promise<DeviceEncryptionKey> {
+export function registerDeviceEncryptionKey(userId: string): Promise<PostQuantumDeviceKey> {
   const pending = keyRegistrationRequests.get(userId);
   if (pending) return pending;
 

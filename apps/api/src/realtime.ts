@@ -1,12 +1,13 @@
 import type { Server as HttpServer } from "node:http";
 import { Server as SocketIOServer } from "socket.io";
 import { env } from "./env.js";
-import { verifyAuthToken } from "./auth/token.js";
+import { sessionRoom, verifyAuthToken } from "./auth/token.js";
 import { prisma } from "./db.js";
 import { toPublicUser } from "./serializers.js";
 import { getBlockedUserIds, isBlocked } from "./visibility.js";
-import { LIVE_ROOM_AUDIENCES, MAX_LIVE_ROOM_PARTICIPANTS } from "@app/shared";
-import type { LiveRoomAudience, RadioMessage, RadioRoom } from "@app/shared";
+import { callSignalSchema, LIVE_ROOM_AUDIENCES, MAX_LIVE_ROOM_PARTICIPANTS } from "@app/shared";
+import type { CallParticipant, LiveRoomAudience, RadioMessage, RadioRoom } from "@app/shared";
+import { callDevice, type ConnectedDevice } from "./callEncryption.js";
 import { createUserNotification } from "./notifications.js";
 import { createRateLimiter } from "./rateLimit.js";
 
@@ -23,6 +24,7 @@ function clientAddress(handshake: { address: string; headers: Record<string, str
 }
 
 interface ActiveCall {
+  devices: Map<string, ConnectedDevice>;
   conversationId: string;
   hostUserId: string;
   participantIds: Set<string>;
@@ -65,7 +67,9 @@ function parseCookies(header: string | undefined): Record<string, string> {
   return result;
 }
 
-async function canViewLiveRoom(userId: string, call: ActiveCall): Promise<boolean> {
+type RoomAudience = Pick<ActiveCall, "memberIds" | "hostUserId" | "audience">;
+
+async function canViewLiveRoom(userId: string, call: RoomAudience & { isRoom: boolean }): Promise<boolean> {
   if (call.memberIds.includes(userId)) return true;
   if (!call.isRoom || await isBlocked(call.hostUserId, userId)) return false;
   if (call.audience === "everyone") return true;
@@ -89,7 +93,7 @@ async function canViewLiveRoom(userId: string, call: ActiveCall): Promise<boolea
   return false;
 }
 
-async function getLiveRoomAudienceUserIds(call: ActiveCall): Promise<string[]> {
+async function getLiveRoomAudienceUserIds(call: RoomAudience): Promise<string[]> {
   const userIds = new Set(call.memberIds);
   if (call.audience === "close_friends") {
     const friends = await prisma.closeFriend.findMany({
@@ -135,29 +139,12 @@ async function notifyLiveRoomStarted(callId: string, call: ActiveCall): Promise<
 }
 
 async function canViewRadio(userId: string, radio: ActiveRadio): Promise<boolean> {
-  return canViewLiveRoom(userId, {
-    conversationId: radio.conversationId,
-    hostUserId: radio.hostUserId,
-    participantIds: radio.participantIds,
-    memberIds: radio.memberIds,
-    isRoom: true,
-    audience: radio.audience,
-    callType: "audio",
-  });
+  return canViewLiveRoom(userId, { ...radio, isRoom: true });
 }
 
 async function notifyRadioListChanged(io: SocketIOServer, radio: ActiveRadio): Promise<void> {
-  const callLikeRoom: ActiveCall = {
-    conversationId: radio.conversationId,
-    hostUserId: radio.hostUserId,
-    participantIds: radio.participantIds,
-    memberIds: radio.memberIds,
-    isRoom: true,
-    audience: radio.audience,
-    callType: "audio",
-  };
   if (radio.audience === "everyone") io.emit("radio:rooms:changed", {});
-  else emitToUsers(io, await getLiveRoomAudienceUserIds(callLikeRoom), "radio:rooms:changed", {});
+  else emitToUsers(io, await getLiveRoomAudienceUserIds(radio), "radio:rooms:changed", {});
 }
 
 export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
@@ -166,7 +153,7 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     maxHttpBufferSize: 100_000,
   });
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     if (!socketConnectLimiter.hit(clientAddress(socket.handshake)).allowed) {
       next(new Error("Too many connection attempts"));
       return;
@@ -179,6 +166,15 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     }
     try {
       const payload = verifyAuthToken(token);
+      const account = await prisma.user.findUnique({
+        where: { id: payload.userId }, select: { authVersion: true },
+      });
+      if (!account || (payload.authVersion ?? 0) !== account.authVersion) {
+        next(new Error("Session no longer valid"));
+        return;
+      }
+      socket.data.expiresAt = payload.exp * 1000;
+      socket.data.sessionRoom = sessionRoom(token);
       socket.data.userId = payload.userId;
       next();
     } catch {
@@ -231,7 +227,18 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
 
   io.on("connection", (socket) => {
     const userId = socket.data.userId as string;
-    socket.join(`user:${userId}`);
+    socket.join([`user:${userId}`, socket.data.sessionRoom]);
+    // A long-running tab can outlive its cookie. Use bounded timers because
+    // a 30-day session is longer than a single Node timer can represent.
+    let expiry: ReturnType<typeof setTimeout>;
+    function scheduleExpiry() {
+      const remaining = socket.data.expiresAt - Date.now();
+      if (remaining <= 0) socket.disconnect(true);
+      else expiry = setTimeout(scheduleExpiry, Math.min(remaining, 24 * 60 * 60_000));
+    }
+    socket.once("disconnect", () => clearTimeout(expiry));
+    scheduleExpiry();
+    if (!socket.connected) return;
     const activeSocketCount = onlineSocketCounts.get(userId) ?? 0;
     onlineSocketCounts.set(userId, activeSocketCount + 1);
     if (activeSocketCount === 0) {
@@ -520,6 +527,7 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     });
 
     socket.on("call:start", (payload: {
+      hello: unknown;
       callId: string;
       conversationId: string;
       callType: "audio" | "video";
@@ -528,6 +536,11 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     }, acknowledge: (result: { ok: boolean; error?: string }) => void) => {
       void (async () => {
         const userId = socket.data.userId as string;
+        if (typeof payload?.callId !== "string" || payload.callId.length < 1 || payload.callId.length > 128 ||
+            typeof payload.conversationId !== "string") {
+          acknowledge({ ok: false, error: "Invalid call" });
+          return;
+        }
         const members = await prisma.conversationMember.findMany({
           where: { conversationId: payload.conversationId },
           select: { userId: true },
@@ -563,6 +576,11 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
           acknowledge({ ok: false, error: "Call ID has already been used" });
           return;
         }
+        const device = await callDevice(userId, socket.id, payload.hello);
+        if (!device || !socket.connected) {
+          acknowledge({ ok: false, error: "Update InTouch to make encrypted calls." });
+          return;
+        }
         if (activeCalls.has(payload.callId) ||
           [...activeCalls.values()].some((call) => call.participantIds.has(userId)) ||
           [...activeRadios.values()].some((radio) => radio.participantIds.has(userId))) {
@@ -571,6 +589,7 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
         }
 
         activeCalls.set(payload.callId, {
+          devices: new Map([[userId, device]]),
           conversationId: payload.conversationId,
           hostUserId: userId,
           participantIds: new Set([userId]),
@@ -585,7 +604,13 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
           void notifyLiveRoomStarted(payload.callId, call).catch(() => undefined);
         } else {
           const call = activeCalls.get(payload.callId)!;
-          await saveCallEvent(payload.callId, call, "ringing");
+          try {
+            await saveCallEvent(payload.callId, call, "ringing");
+          } catch (error) {
+            if (activeCalls.get(payload.callId) === call) activeCalls.delete(payload.callId);
+            throw error;
+          }
+          if (activeCalls.get(payload.callId) !== call || !socket.connected) return;
           call.ringingTimer = setTimeout(() => finishDirectCall(payload.callId), 45_000);
           void Promise.all(call.memberIds.filter((memberId) => memberId !== userId).map((recipientId) =>
             createUserNotification({ recipientId, actorId: userId, type: "call", conversationId: call.conversationId,
@@ -654,9 +679,10 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     });
 
     socket.on("call:join", (payload: {
+      hello: unknown;
       callId: string;
       conversationId: string;
-    }, acknowledge: (result: { ok: boolean; error?: string; peerIds?: string[] }) => void) => {
+    }, acknowledge: (result: { ok: boolean; error?: string; peers?: CallParticipant[] }) => void) => {
       void (async () => {
         const userId = socket.data.userId as string;
         const call = activeCalls.get(payload.callId);
@@ -672,56 +698,83 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
             },
           },
         });
-        if (!membership && !(await canViewLiveRoom(userId, call))) {
+        // A removed member must not be able to rejoin using the original
+        // invitation list. Public room audiences are checked on every join.
+        const invited = call.memberIds.includes(userId);
+        if ((invited && !membership) || (!invited && !(await canViewLiveRoom(userId, call))) ||
+            await isBlocked(call.hostUserId, userId)) {
           acknowledge({ ok: false, error: "This call is no longer available" });
           return;
         }
-        if (!call.participantIds.has(userId) && call.participantIds.size >= MAX_CALL_PARTICIPANTS) {
+        const device = await callDevice(userId, socket.id, payload.hello);
+        if (!device || !socket.connected) {
+          acknowledge({ ok: false, error: "Update InTouch to join encrypted calls." });
+          return;
+        }
+        if (activeCalls.get(payload.callId) !== call || call.devices.has(userId)) {
+          acknowledge({ ok: false, error: "This call ended or is already open on another device." });
+          return;
+        }
+        if ([...activeCalls.values()].some((current) => current.participantIds.has(userId)) ||
+            [...activeRadios.values()].some((radio) => radio.participantIds.has(userId))) {
+          acknowledge({ ok: false, error: "You are already in a call" });
+          return;
+        }
+        if (call.participantIds.size >= MAX_CALL_PARTICIPANTS) {
           acknowledge({ ok: false, error: "This call is full" });
           return;
         }
 
-        const peerIds = [...call.participantIds].filter((peerId) => peerId !== userId);
+        const peers = [...call.devices.values()];
+        call.devices.set(userId, device);
         call.participantIds.add(userId);
         if (!call.isRoom && userId !== call.hostUserId && !call.answeredAt) {
           call.answeredAt = Date.now();
           if (call.ringingTimer) clearTimeout(call.ringingTimer);
-          await saveCallEvent(payload.callId, call, "ongoing");
+          try {
+            await saveCallEvent(payload.callId, call, "ongoing");
+          } catch (error) {
+            if (activeCalls.get(payload.callId) === call) finishDirectCall(payload.callId);
+            throw error;
+          }
         }
-        emitToUsers(io, peerIds, "call:participant-joined", { callId: payload.callId, userId });
+        if (activeCalls.get(payload.callId) !== call || !socket.connected) return;
+        // Stop ringing on the recipient's other tabs without giving them a
+        // session key or letting a delayed decline end the accepted call.
+        if (!call.isRoom) socket.to(`user:${userId}`).emit("call:ended", { callId: payload.callId });
+        // Deliver peer credentials and subsequent encrypted signaling only
+        // to the socket that actually joined, never to other logged-in tabs.
+        acknowledge({ ok: true, peers: peers.map((peer) => peer.participant) });
+        for (const peer of peers) {
+          io.to(peer.socketId).emit("call:participant-joined", {
+            callId: payload.callId, userId, participant: device.participant,
+          });
+        }
         if (call.isRoom) void notifyLiveRoomAudienceChanged(io, call).catch(() => undefined);
-        acknowledge({ ok: true, peerIds });
       })().catch(() => acknowledge({ ok: false, error: "Could not join the call" }));
     });
 
-    socket.on("call:signal", (payload: {
-      callId: string;
-      targetUserId: string;
-      kind: "description" | "candidate";
-      signal: unknown;
-    }) => {
+    socket.on("call:signal", (payload: unknown) => {
+      const parsed = callSignalSchema.safeParse(payload);
+      if (!parsed.success) return;
+      const { callId, targetUserId, sealed } = parsed.data;
       const userId = socket.data.userId as string;
-      const call = activeCalls.get(payload.callId);
-      if (!call || !call.participantIds.has(userId) || !call.participantIds.has(payload.targetUserId)) return;
-      emitToUsers(io, [payload.targetUserId], "call:signal", {
-        callId: payload.callId,
-        fromUserId: userId,
-        kind: payload.kind,
-        signal: payload.signal,
-      });
+      const call = activeCalls.get(callId);
+      if (!call || call.devices.get(userId)?.socketId !== socket.id || userId === targetUserId) return;
+      const target = call.devices.get(targetUserId);
+      if (target) io.to(target.socketId).emit("call:signal", { callId, fromUserId: userId, sealed });
     });
 
     socket.on("call:decline", (payload: { callId: string }) => {
       const userId = socket.data.userId as string;
       const call = activeCalls.get(payload.callId);
-      if (!call || call.participantIds.has(userId)) return;
+      if (!call || call.isRoom || call.answeredAt || call.participantIds.has(userId)) return;
       void prisma.conversationMember.findUnique({
         where: { conversationId_userId: { conversationId: call.conversationId, userId } },
         select: { userId: true },
       }).then((membership) => {
-        if (membership) {
-          emitToUsers(io, [call.hostUserId], "call:declined", { callId: payload.callId, userId });
-          if (!call.isRoom && !call.answeredAt) finishDirectCall(payload.callId, "declined");
+        if (membership && activeCalls.get(payload.callId) === call && !call.answeredAt && !call.devices.has(userId)) {
+          finishDirectCall(payload.callId, "declined");
         }
       }).catch(() => undefined);
     });
@@ -729,16 +782,14 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     socket.on("call:media-state", (payload: { callId: string; microphoneMuted?: boolean; cameraEnabled?: boolean }) => {
       const userId = socket.data.userId as string;
       const call = activeCalls.get(payload?.callId);
-      if (!call || !call.participantIds.has(userId)) return;
+      if (!call || call.devices.get(userId)?.socketId !== socket.id) return;
       const state: { microphoneMuted?: boolean; cameraEnabled?: boolean } = {};
       if (typeof payload.microphoneMuted === "boolean") state.microphoneMuted = payload.microphoneMuted;
       if (typeof payload.cameraEnabled === "boolean") state.cameraEnabled = payload.cameraEnabled;
       if (Object.keys(state).length === 0) return;
-      emitToUsers(io, [...call.participantIds].filter((id) => id !== userId), "call:media-state", {
-        callId: payload.callId,
-        userId,
-        ...state,
-      });
+      for (const [id, device] of call.devices) {
+        if (id !== userId) io.to(device.socketId).emit("call:media-state", { callId: payload.callId, userId, ...state });
+      }
     });
 
     socket.on("call:leave", (payload: { callId: string }) => {
@@ -759,19 +810,15 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
 
     function leaveCall(userId: string, callId: string) {
       const call = activeCalls.get(callId);
-      if (!call || !call.participantIds.has(userId)) return;
+      if (!call || call.devices.get(userId)?.socketId !== socket.id) return;
       if (!call.isRoom) {
         finishDirectCall(callId);
         return;
       }
+      call.devices.delete(userId);
       call.participantIds.delete(userId);
       const otherParticipants = [...call.participantIds];
-      if (userId === call.hostUserId && !call.isRoom) {
-        activeCalls.delete(callId);
-        emitToUsers(io, otherParticipants, "call:ended", { callId });
-        return;
-      }
-      emitToUsers(io, otherParticipants, "call:participant-left", { callId, userId });
+      for (const peer of call.devices.values()) io.to(peer.socketId).emit("call:participant-left", { callId, userId });
       if (call.isRoom) void notifyLiveRoomAudienceChanged(io, call).catch(() => undefined);
       if (otherParticipants.length === 0) {
         activeCalls.delete(callId);

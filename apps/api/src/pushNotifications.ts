@@ -1,4 +1,5 @@
 import webpush from "web-push";
+import { sealPushAlert } from "./sealPush.js";
 import { env } from "./env.js";
 import { prisma } from "./db.js";
 import { createPushPayload, type PushPayloadInput } from "./pushPayload.js";
@@ -17,17 +18,19 @@ function configureWebPush(): boolean {
 }
 
 async function deliver(
-  subscriptions: { id: string; endpoint: string; p256dh: string; auth: string }[],
+  subscriptions: { id: string; endpoint: string; p256dh: string; auth: string; pushPublicKey: string | null }[],
   payload: string,
   ttl: number,
-  topic?: string
 ): Promise<boolean> {
-  const delivered = await Promise.all(subscriptions.map(async (subscription) => {
+  // A Moment may target every installation. Limit simultaneous KEM operations
+  // and outbound connections without serializing the usual one-device alert.
+  async function send(subscription: (typeof subscriptions)[number]) {
     try {
+      const alert = await sealPushAlert(payload, subscription.pushPublicKey);
       await webpush.sendNotification({
         endpoint: subscription.endpoint,
         keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-      }, payload, { TTL: ttl, ...(topic ? { topic, timeout: 10_000 } : {}) });
+      }, alert, { TTL: ttl, timeout: 10_000 });
       return true;
     } catch (error) {
       const statusCode =
@@ -42,8 +45,16 @@ async function deliver(
       }
       return false;
     }
-  }));
-  return delivered.every(Boolean);
+  }
+  let next = 0;
+  let delivered = true;
+  async function consume() {
+    while (next < subscriptions.length) {
+      if (!await send(subscriptions[next++])) delivered = false;
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(12, subscriptions.length) }, consume));
+  return delivered;
 }
 
 export async function sendWebPushNotification(input: PushInput): Promise<void> {
@@ -107,5 +118,5 @@ export async function sendNewsEditionPush(userId: string, editionId: string, cou
     url: `/news?edition=${encodeURIComponent(editionId)}`,
     tag: `news-${editionId}`,
   });
-  return deliver(subscriptions, payload, DIGEST_TTL_SECONDS, editionId);
+  return deliver(subscriptions, payload, DIGEST_TTL_SECONDS);
 }

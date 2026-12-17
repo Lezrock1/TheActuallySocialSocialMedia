@@ -101,6 +101,7 @@ export default function CallOverlay({
   const caller = incomingCall ? users.find((person) => person.id === incomingCall.callerId) : null;
   const callUsers = activeCall?.participantIds ?? [];
   const remoteUserIds = callUsers.filter((id) => id !== currentUserId);
+  const ready = remoteUserIds.length > 0 && remoteUserIds.every((id) => remoteStreams[id]);
   const remoteTileIds = [...new Set([...remoteUserIds, ...Object.keys(remoteStreams)])];
 
   return createPortal(
@@ -127,7 +128,17 @@ export default function CallOverlay({
               <h2 className="text-sm font-semibold text-gray-900">
                 {activeCall?.isRoom ? "Live room" : callType === "video" ? "Video call" : "Audio call"}
               </h2>
-              <p className="text-xs text-gray-500">{remoteUserIds.length ? `${remoteUserIds.length + 1} participants` : "Calling..."}</p>
+              <p className="flex items-center gap-1 text-xs text-gray-500">
+                {ready ? (
+                  <>
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.5">
+                      <rect x="3" y="7" width="10" height="7.5" rx="2" />
+                      <path d="M5 7V5a3 3 0 0 1 6 0v2" />
+                    </svg>
+                    End-to-end encrypted · {remoteUserIds.length + 1} participants
+                  </>
+                ) : remoteUserIds.length ? "Securing call…" : "Calling..."}
+              </p>
             </div>
             <button type="button" onClick={onEnd} aria-label="End call" className="flex h-9 w-9 items-center justify-center rounded-full text-xl text-gray-500 hover:bg-gray-100">×</button>
           </header>

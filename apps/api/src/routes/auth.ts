@@ -14,7 +14,7 @@ import {
   updateAccountSchema,
 } from "@app/shared";
 import { prisma } from "../db.js";
-import { signAuthToken } from "../auth/token.js";
+import { sessionRoom, signAuthToken } from "../auth/token.js";
 import { AUTH_COOKIE_NAME, requireAuth } from "../auth/middleware.js";
 import { env } from "../env.js";
 import { toPublicUser } from "../serializers.js";
@@ -225,13 +225,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         data: { passwordHash, authVersion: { increment: 1 } },
       });
       await tx.passwordResetToken.deleteMany({ where: { userId: reset.userId, id: { not: reset.id } } });
+      await tx.webPushSubscription.deleteMany({ where: { userId: reset.userId } });
       return true;
     });
     if (!changed) return reply.code(400).send({ error: "This reset link is invalid or expired. Request a new one." });
+    app.io.in(`user:${reset.userId}`).disconnectSockets(true);
     return reply.send({ message: "Password updated. Please sign in with your new password." });
   });
 
-  app.post("/auth/logout", async (_request, reply) => {
+  app.post("/auth/logout", async (request, reply) => {
+    const token = request.cookies[AUTH_COOKIE_NAME];
+    if (token) app.io.in(sessionRoom(token)).disconnectSockets(true);
     reply.clearCookie(AUTH_COOKIE_NAME, { path: "/" });
     return reply.send({ ok: true });
   });
@@ -326,11 +330,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     if (parsed.data.currentPassword === parsed.data.newPassword) {
       return reply.code(400).send({ error: "New password must be different" });
     }
-    const updated = await prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash: await argon2.hash(parsed.data.newPassword), authVersion: { increment: 1 } },
-    });
-    await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
+    const [updated] = await prisma.$transaction([
+      prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash: await argon2.hash(parsed.data.newPassword), authVersion: { increment: 1 } },
+      }),
+      prisma.passwordResetToken.deleteMany({ where: { userId: user.id } }),
+      prisma.webPushSubscription.deleteMany({ where: { userId: user.id } }),
+    ]);
+    app.io.in(`user:${user.id}`).disconnectSockets(true);
     reply.setCookie(AUTH_COOKIE_NAME, signAuthToken({ userId: updated.id, authVersion: updated.authVersion }), COOKIE_OPTIONS);
     return reply.code(204).send();
   });
@@ -433,6 +441,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       }
     });
 
+    app.io.in(`user:${user.id}`).disconnectSockets(true);
     try {
       await purgeQueuedMediaDeletions();
     } catch {

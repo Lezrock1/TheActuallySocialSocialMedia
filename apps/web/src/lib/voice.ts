@@ -24,15 +24,21 @@ export async function encryptMediaBlob(blob: Blob, filename: string, contentType
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, await blob.arrayBuffer());
   const rawKey = new Uint8Array(await crypto.subtle.exportKey("raw", key));
-  return {
-    file: new File([ciphertext], filename, { type: contentType }),
-    key: toBase64(rawKey),
-    iv: toBase64(iv),
-  };
+  try {
+    return {
+      file: new File([ciphertext], filename, { type: contentType }),
+      key: toBase64(rawKey),
+      iv: toBase64(iv),
+    };
+  } finally {
+    rawKey.fill(0);
+  }
 }
 
 export async function decryptMediaBlob(ciphertext: Blob, key: string, iv: string, type: string): Promise<Blob> {
-  const cryptoKey = await crypto.subtle.importKey("raw", fromBase64(key), { name: "AES-GCM" }, false, ["decrypt"]);
+  const rawKey = fromBase64(key);
+  const cryptoKey = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["decrypt"])
+    .finally(() => rawKey.fill(0));
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64(iv) }, cryptoKey, await ciphertext.arrayBuffer());
   return new Blob([plain], { type });
 }

@@ -18,6 +18,8 @@
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.10",
+    "@hpke/core": "1.10.1",
+    "@hpke/hybridkem-x-wing": "0.7.1",
     "@prisma/client": "^5.19.1",
     "archiver": "^8.0.0",
     "argon2": "^0.41.1",

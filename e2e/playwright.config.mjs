@@ -37,7 +37,9 @@ export default defineConfig({
         ...devices["Pixel 7"],
         permissions: ["camera", "microphone"],
         launchOptions: {
-          args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
+          // A test audio sink keeps the synthetic track clock running even
+          // when the host device is asleep or has no speakers.
+          args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--disable-audio-output"],
         },
       },
     },
