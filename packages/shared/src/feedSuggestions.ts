@@ -20,7 +20,8 @@ export function rankSuggestionCandidates(items: FeedItem[], feedback: Suggestion
     const topic = extractHashtags(text ?? "")[0];
     const key = topic ? `topic:${topic}` : source;
     const vote = votes.get(key);
-    if (vote === "less" || votes.get(trainingKey(item)) === "less") return [];
+    const rating = votes.get(trainingKey(item));
+    if (vote === "less" || rating === "less") return [];
     const learned = scoreTraining(item);
     const media = item.type === "post" ? !!item.post.imageKey
       : !!item.external.mediaUrl || !!item.external.thumbnailUrl || item.external.platform === "youtube";
@@ -34,6 +35,8 @@ export function rankSuggestionCandidates(items: FeedItem[], feedback: Suggestion
       vote,
       matchesMode,
       personalized: learned > 0,
+      learnedHours: learned,
+      rated: rating === "more",
       score: Date.parse(item.createdAt) + (learned + (vote === "more" ? 36 : 0) + (matchesMode ? 12 : 0)) * HOUR_MS,
     }];
   }).sort((a, b) => b.score - a.score);
