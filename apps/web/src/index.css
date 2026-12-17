@@ -2644,7 +2644,9 @@ html[data-theme="dark"] { --skeleton-base: #262a32; }
 }
 [data-refresh="pulling"] .refresh-flight { transition: none; }
 [data-refresh-bird="classic"] .refresh-flight { transform: rotate(calc((var(--pull-progress) - 1) * 150deg)); }
-.refresh-flight .refresh-bird-glyph { overflow: visible; filter: drop-shadow(0 1px 1.2px rgb(22 29 44 / 13%)); }
+/* Keep the moving SVG free of pixel filters. A shadow over the flapping
+   wing forces WebKit to render the entire glyph into an extra surface. */
+.refresh-flight .refresh-bird-glyph { overflow: visible; }
 html[data-theme="dark"] .refresh-flight > svg:not(.refresh-bird-glyph-flappy) {
   color: color-mix(in srgb, currentColor 70%, white) !important;
 }
@@ -2669,7 +2671,10 @@ html[data-theme="dark"] .refresh-flight > svg:not(.refresh-bird-glyph-flappy) {
   28% { opacity: .7; }
   to { transform: translateX(-8px) scaleX(1.15); opacity: 0; }
 }
-.refresh-bird-wing { transform-box: fill-box; transform-origin: 50% 85%; filter: brightness(1.35); }
+.refresh-bird-wing { transform-box: fill-box; transform-origin: 50% 85%; }
+.refresh-bird-glyph:not(.refresh-bird-glyph-flappy) .refresh-bird-wing {
+  color: color-mix(in srgb, currentColor 86%, white);
+}
 .refresh-bird-glyph-swallow .refresh-bird-wing { transform-origin: 85% 90%; }
 .refresh-bird-glyph-swift .refresh-bird-wing { transform-origin: 55% 60%; }
 .refresh-bird-glyph-hummingbird .refresh-bird-wing { transform-origin: 87% 90%; }
@@ -2680,7 +2685,7 @@ html[data-theme="dark"] .refresh-flight > svg:not(.refresh-bird-glyph-flappy) {
 .refresh-bird-glyph-woodpecker .refresh-bird-wing { transform-origin: 18% 50%; }
 .refresh-bird-glyph-puffin .refresh-bird-wing { transform-origin: 10% 70%; }
 .refresh-bird-glyph-toucan .refresh-bird-wing { transform-origin: 10% 55%; }
-.refresh-bird-glyph-flappy .refresh-bird-wing { transform-origin: 92% 70%; filter: none; }
+.refresh-bird-glyph-flappy .refresh-bird-wing { transform-origin: 92% 70%; }
 .refresh-bird-wing-fast { animation: refresh-bird-flap 160ms ease-in-out infinite alternate; }
 .refresh-bird-glyph-flappy .refresh-bird-wing-fast { animation-duration: 125ms; }
 @keyframes refresh-bird-flap {

@@ -761,6 +761,8 @@ test.describe("Forum touch", () => {
     }, [type, dy, dx]);
     await expect(indicator).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(indicator).toHaveCSS("box-shadow", "none");
+    await expect(indicator.locator(".refresh-bird-glyph")).toHaveCSS("filter", "none");
+    await expect(indicator.locator(".refresh-bird-wing")).toHaveCSS("filter", "none");
     await pull("touchstart");
     await pull("touchmove", 145);
     await expect(indicator).toHaveAttribute("aria-label", "Release to refresh");
