@@ -29,7 +29,10 @@ const feedbackEntry = z.object({
   vote: z.enum(["more", "less"]),
 }).strict();
 
-const feedbackPatch = feedbackEntry.extend({ revision: z.number().int().nonnegative() });
+const feedbackPatch = feedbackEntry.extend({
+  vote: z.enum(["more", "less", "clear"]),
+  revision: z.number().int().nonnegative(),
+});
 const storedFeedback = z.array(feedbackEntry).max(80);
 
 export const feedPreferencesSelect = {
@@ -139,10 +142,8 @@ export async function feedPreferenceRoutes(app: FastifyInstance): Promise<void> 
       return reply.code(409).send({ error: "Suggestions changed. Try again." });
     }
     const previous = storedFeedback.safeParse(preferences.suggestionFeedback);
-    const next = [
-      { key, vote },
-      ...(previous.success ? previous.data.filter((entry) => entry.key !== key) : []),
-    ].slice(0, 80);
+    const others = previous.success ? previous.data.filter((entry) => entry.key !== key) : [];
+    const next = vote === "clear" ? others : [{ key, vote }, ...others].slice(0, 80);
     const update = await prisma.user.updateMany({
       where: { id: userId, suggestionsEnabled: true, suggestionRevision: revision },
       data: { suggestionFeedback: next, suggestionRevision: { increment: 1 } },

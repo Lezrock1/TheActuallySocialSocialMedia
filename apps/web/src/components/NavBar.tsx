@@ -105,7 +105,7 @@ function NavigationTabs({ mobile = false }: { mobile?: boolean }) {
   const tab = useTabProps();
   const { pathname } = useLocation();
   const dock = useDockSlide(mobile);
-  const activeTab = pathname === "/" || pathname === "/news" ? 0
+  const activeTab = pathname === "/" || pathname === "/news" || pathname === "/for-you" ? 0
     : pathname.startsWith("/snaps") ? 1
       : pathname.startsWith("/dms") ? 3
         : pathname.startsWith("/notifications") ? 4 : -1;

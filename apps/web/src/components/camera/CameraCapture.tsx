@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   isVideoRecordingSupported,
@@ -181,6 +181,52 @@ export default function CameraCapture({
   // its own surface. Zoom and swapping two live views keep their streams.
   const previewKey = `${facing}-${useUltraWide}-${dual}-${nonce}`;
   const ready = readyPreview === previewKey;
+  const coverRef = useRef<HTMLCanvasElement>(null);
+  const [switching, setSwitching] = useState(false);
+
+  const clearCover = useCallback(() => {
+    const cover = coverRef.current;
+    if (cover) cover.width = cover.height = 0;
+    setSwitching(false);
+  }, []);
+
+  useLayoutEffect(() => {
+    const cover = coverRef.current;
+    if (!switching || !cover) return;
+    if (!ready) {
+      // A stalled permission prompt must not look like a live preview.
+      const timeout = window.setTimeout(clearCover, 1500);
+      return () => window.clearTimeout(timeout);
+    }
+    const video = videoRef.current!;
+    let fade: Animation | undefined;
+    function reveal() {
+      if (!cover || !cover.width || document.hidden) return;
+      if (!cover.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        clearCover();
+        return;
+      }
+      fade = cover.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 100, easing: "ease-out", fill: "forwards",
+      });
+      fade.onfinish = clearCover;
+    }
+    // The incoming layer is already opaque. Wait for a frame to reach the
+    // compositor. A covered video can stop delivering callbacks on WebKit.
+    const frame = video.requestVideoFrameCallback?.(() => {
+      window.clearTimeout(fallback);
+      reveal();
+    });
+    const fallback = window.setTimeout(() => {
+      if (frame !== undefined) video.cancelVideoFrameCallback(frame);
+      reveal();
+    }, frame === undefined ? 0 : 100);
+    return () => {
+      window.clearTimeout(fallback);
+      if (frame !== undefined) video.cancelVideoFrameCallback(frame);
+      if (fade) { fade.onfinish = null; fade.cancel(); }
+    };
+  }, [ready, switching, previewKey, clearCover]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -204,6 +250,7 @@ export default function CameraCapture({
       setFailure(null);
       setReadyPreview(null);
       if (!navigator.mediaDevices?.getUserMedia) {
+        clearCover();
         setFailure("unsupported");
         return;
       }
@@ -223,6 +270,7 @@ export default function CameraCapture({
           return;
         }
         stream = next;
+        const playback = playPreview(video, next);
         // Optional lens discovery must never block the first frame.
         if (facing === "environment" && navigator.mediaDevices.enumerateDevices) {
           void navigator.mediaDevices.enumerateDevices().then((devices) => {
@@ -242,16 +290,14 @@ export default function CameraCapture({
         setCapabilities({ torch: !!caps.torch, zoom: caps.zoom });
         setTorchOn(false);
         setZoom(1);
-        // Some browsers (notably Firefox on Android) keep the previous
-        // camera's zoom level when switching lenses; explicitly reset the
-        // hardware zoom on the fresh track so it never starts zoomed in.
-        if (caps.zoom) {
-          try {
-            await track.applyConstraints({ advanced: [{ zoom: 1 } as MediaTrackConstraintSet] });
-          } catch { /* best effort: zoom reset is cosmetic */ }
-        }
+        // Start preview and restore hardware zoom in parallel. Some Android
+        // tracks retain the previous zoom. Reapplying 1× can restart a sensor.
+        const currentZoom = (track.getSettings?.() as { zoom?: number } | undefined)?.zoom;
+        const resetZoom = caps.zoom && currentZoom !== 1
+          ? track.applyConstraints({ advanced: [{ zoom: 1 } as MediaTrackConstraintSet] }).catch(() => undefined)
+          : undefined;
+        await Promise.all([playback, resetZoom]);
         if (cancelled || document.hidden || stream !== next) return;
-        await playPreview(video, next);
         if (dual && secondVideo && !cancelled && !document.hidden) {
           try {
             const secondary = await requestUserMedia({
@@ -291,6 +337,7 @@ export default function CameraCapture({
       } catch (error) {
         // Detaching a video can reject its pending play() after the next lens starts.
         if (cancelled) return;
+        clearCover();
         stop();
         if (document.hidden) return;
         const name = error instanceof DOMException ? error.name : "";
@@ -307,6 +354,7 @@ export default function CameraCapture({
     function onVisibility() {
       if (document.hidden) {
         cancelled = true;
+        clearCover();
         cancelShutter();
         setCountdown(null);
         stop();
@@ -324,7 +372,7 @@ export default function CameraCapture({
       document.removeEventListener("visibilitychange", onVisibility);
       stop();
     };
-  }, [previewKey, facing, useUltraWide, dual]);
+  }, [previewKey, facing, useUltraWide, dual, clearCover]);
 
   const applyAdvanced = useCallback(async (constraint: Record<string, unknown>) => {
     try {
@@ -413,6 +461,28 @@ export default function CameraCapture({
     }
   }
 
+  function holdPreview() {
+    const cover = coverRef.current;
+    const source = dual && swapped ? secondaryVideoRef.current : videoRef.current;
+    if (!ready || !cover || !source?.videoWidth || source.readyState < 2 || document.hidden) return;
+    setFocusPoint(null);
+    const { clientWidth: width, clientHeight: height } = cover;
+    if (!width || !height) return;
+    // Keep only a display-sized copy of the outgoing crop. The recorder and
+    // shutter still read the live videos exclusively.
+    const scale = Math.min(1, 720 / Math.max(width, height));
+    try {
+      const context = cover.getContext("2d");
+      if (!context) return;
+      cover.width = Math.max(1, Math.round(width * scale));
+      cover.height = Math.max(1, Math.round(height * scale));
+      drawFrame(context, cover.width, cover.height);
+      setSwitching(true);
+    } catch {
+      clearCover();
+    }
+  }
+
   function flipCamera() {
     navigator.vibrate?.(10);
     setFlipTurns((turns) => turns + 1);
@@ -420,6 +490,7 @@ export default function CameraCapture({
       setSwapped((value) => !value);
       return;
     }
+    holdPreview();
     setUseUltraWide(false);
     setFacing((mode) => (mode === "environment" ? "user" : "environment"));
   }
@@ -682,11 +753,12 @@ export default function CameraCapture({
   function selectLens(value: number) {
     if (value < 1) {
       if (hardwareWide && !useUltraWide) void setZoomLevel(Math.max(capabilities.zoom!.min, value));
-      else setUseUltraWide(true);
+      else if (!useUltraWide) { holdPreview(); setUseUltraWide(true); }
       return;
     }
     // Leaving the ultra-wide lens restarts the main camera at 1x.
     if (useUltraWide) {
+      holdPreview();
       setUseUltraWide(false);
       return;
     }
@@ -710,16 +782,19 @@ export default function CameraCapture({
           autoPlay
           muted
           playsInline
-          className={`object-cover transition-opacity duration-150 ${dual && swapped ? "absolute bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg" : "absolute inset-0 h-full w-full"} ${ready ? "opacity-100" : "opacity-0"}`}
+          className={`object-cover ${switching ? "" : "transition-opacity duration-150"} ${dual && swapped ? "absolute bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg" : "absolute inset-0 h-full w-full"} ${ready || switching ? "opacity-100" : "opacity-0"}`}
           style={{ transform: `${facing === "user" ? "scaleX(-1) " : ""}scale(${!dual && digitalZoom ? Math.max(1, zoom) : 1})` }}
         />
         {dual && <>
           <video key={`secondary-${previewKey}`} ref={secondaryVideoRef} aria-label="Second camera preview" autoPlay muted playsInline
-            className={`absolute object-cover transition-opacity duration-150 ${swapped ? "inset-0 h-full w-full" : "bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg"} ${ready ? "opacity-100" : "opacity-0"}`}
+            className={`absolute object-cover ${switching ? "" : "transition-opacity duration-150"} ${swapped ? "inset-0 h-full w-full" : "bottom-[16%] right-[4%] z-10 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-xl border border-white/70 shadow-lg"} ${ready || switching ? "opacity-100" : "opacity-0"}`}
             style={{ transform: facing === "environment" ? "scaleX(-1)" : undefined }} />
           <button type="button" aria-label="Swap dual camera views" title="Swap camera views" disabled={!ready}
             onClick={flipCamera} className="absolute bottom-[16%] right-[4%] z-20 aspect-[3/4] w-[min(28cqw,31.5cqh)] rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-white" />
         </>}
+        <canvas ref={coverRef} width={0} height={0} aria-hidden="true"
+          className="camera-cover pointer-events-none absolute inset-0 h-full w-full object-cover"
+          data-active={switching || undefined} />
         {failure && <FailurePanel failure={failure} onRetry={() => setNonce((value) => value + 1)} onPickFile={onPickFile} />}
 
         {focusPoint && (
@@ -755,6 +830,7 @@ export default function CameraCapture({
           </IconButton>
           <div className={`flex flex-col items-center gap-2 ${recording || failure ? "invisible" : ""}`}>
             <IconButton label="Dual camera" active={dual} disabled={!ready || countdown !== null} onClick={() => {
+              holdPreview();
               setUseUltraWide(false);
               setSwapped(false);
               setZoom(1);
@@ -779,7 +855,7 @@ export default function CameraCapture({
           </div>
         </div>
 
-        {canZoom && ready && !dual && (
+        {canZoom && (ready || switching) && !dual && (
           <div className="absolute inset-x-0 bottom-4 flex justify-center">
             <div className="camera-lenses flex items-center rounded-full bg-black/50 px-0.5 backdrop-blur-md">
               {lensChips.map((value) => {
@@ -790,6 +866,7 @@ export default function CameraCapture({
                   <button
                     key={value}
                     type="button"
+                    disabled={!ready}
                     onClick={() => selectLens(value)}
                     aria-label={value < 1 ? "Ultra-wide" : `${value}x zoom`}
                     aria-pressed={selected}
@@ -830,7 +907,7 @@ export default function CameraCapture({
             disabled={!ready && !recording}
             aria-label={countdown !== null ? "Cancel timer" : recording ? "Recording video" : "Take photo, or hold to record video"}
             style={{ WebkitTouchCallout: "none" }}
-            className={`group relative flex h-[5rem] w-[5rem] touch-none select-none items-center justify-center rounded-full border-4 transition-transform disabled:opacity-40 ${recording ? "scale-110 border-transparent" : "border-white active:scale-95"}`}
+            className={`group relative flex h-[5rem] w-[5rem] touch-none select-none items-center justify-center rounded-full border-4 transition-transform ${switching ? "" : "disabled:opacity-40"} ${recording ? "scale-110 border-transparent" : "border-white active:scale-95"}`}
           >
             {recording && (
               <svg aria-hidden="true" viewBox="0 0 100 100" className="pointer-events-none absolute -inset-1 h-[calc(100%+8px)] w-[calc(100%+8px)] -rotate-90">
@@ -864,13 +941,13 @@ export default function CameraCapture({
             aria-label={`Switch to ${facing === "environment" ? "front" : "rear"} camera`}
             className="glass-media-control pressable flex h-12 w-12 items-center justify-center rounded-full"
           >
-            <svg {...iconProps} style={{ transform: `rotate(${flipTurns * 180}deg)`, transition: "transform 350ms ease" }}>
+            <svg {...iconProps} style={{ transform: `rotate(${flipTurns * 180}deg)`, transition: "transform 230ms var(--ease-arrive)" }}>
               <path d="M20 8a8 8 0 0 0-14-2L4 8M4 4v4h4M4 16a8 8 0 0 0 14 2l2-2M20 20v-4h-4" />
             </svg>
           </button>
         </div>
       </footer>}
-      {!ready && !failure && <CameraPreparing />}
+      {!ready && !switching && !failure && <CameraPreparing />}
     </div>
   );
 }

@@ -19,13 +19,14 @@ function requestSession(sessionId: string, action: Action) {
   });
 }
 
-export function useForYouSession() {
+export function useForYouSession(paused = false) {
   const [reading, setReading] = useState<SessionReading | null>(null);
   const [clock, setClock] = useState(() => performance.now());
   const [error, setError] = useState(false);
   const retryRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
+    if (paused) return;
     let disposed = false;
     let activeId: string | null = null;
     let lastState: ForYouSession["state"] | null = null;
@@ -96,10 +97,10 @@ export function useForYouSession() {
       window.removeEventListener("pageshow", start);
       stop();
     };
-  }, []);
+  }, [paused]);
 
   useEffect(() => {
-    if (reading?.snapshot.state !== "active") return;
+    if (paused || reading?.snapshot.state !== "active") return;
     const updateClock = () => setClock(performance.now());
     const clockInterval = window.setInterval(updateClock, 1000);
     const expiresIn = Math.max(0, reading.sentAt + reading.snapshot.leaseMs - performance.now());
@@ -108,7 +109,7 @@ export function useForYouSession() {
       window.clearInterval(clockInterval);
       window.clearTimeout(expiry);
     };
-  }, [reading]);
+  }, [reading, paused]);
 
   const elapsed = reading?.snapshot.state === "active" ? Math.max(0, clock - reading.sentAt) : 0;
   const remainingMs = reading ? Math.max(0, reading.snapshot.remainingMs - elapsed) : 0;

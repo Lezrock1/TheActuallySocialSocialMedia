@@ -76,7 +76,7 @@ export function resetPageBackgrounds(): void {
 }
 
 export function pageSurfaceForPath(pathname: string): PageSurface {
-  if (pathname === "/" || pathname === "/news") return "feed";
+  if (pathname === "/" || pathname === "/news" || pathname === "/for-you") return "feed";
   if (pathname.startsWith("/snaps")) return "snaps";
   if (pathname.startsWith("/dms")) return "messages";
   if (pathname.startsWith("/notifications")) return "alerts";

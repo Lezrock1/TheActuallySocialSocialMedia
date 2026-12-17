@@ -219,7 +219,7 @@ export default function NewsPage() {
           <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
             <circle cx="12" cy="12" r="9.5" /><path d="M12 6.5V12l3.5 2" />
           </svg>
-          Schedule
+          <span>Schedule</span>
         </button>
       )} />
       {editionId ? (

@@ -8,6 +8,7 @@ const LoginPage = lazy(() => import("./pages/LoginPage.js"));
 const RegisterPage = lazy(() => import("./pages/RegisterPage.js"));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage.js"));
 const FeedPage = lazy(() => import("./pages/FeedPage.js"));
+const ForYouPage = lazy(() => import("./pages/ForYouPage.js"));
 const NewsPage = lazy(() => import("./pages/NewsPage.js"));
 const SnapsPage = lazy(() => import("./pages/SnapsPage.js"));
 const DMsPage = lazy(() => import("./pages/DMsPage.js"));
@@ -214,6 +215,7 @@ function titleForPath(pathname: string): string {
   if (pathname === "/dashboard") return "Public Dashboard";
   if (pathname === "/") return "Forum";
   if (pathname === "/news") return "News";
+  if (pathname === "/for-you") return "For You";
   if (pathname.startsWith("/dms")) return "Chats";
   if (pathname.startsWith("/snaps")) return "Snaps";
   if (pathname.startsWith("/notifications")) return "Notifications";
@@ -384,6 +386,7 @@ function AppRoutes() {
             </RequireAuth>
           }
         />
+        <Route path="/for-you" element={<RequireAuth><ForYouPage /></RequireAuth>} />
         <Route path="/news" element={<RequireAuth><NewsPage /></RequireAuth>} />
         <Route
           path="/dms"
