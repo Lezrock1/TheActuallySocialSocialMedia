@@ -735,6 +735,7 @@ html[data-theme="dark"] textarea.friends-compose-input::placeholder { color: var
 .feed-caption { display: grid; gap: 0.15rem; }
 .feed-entry-header + :is(.feed-caption, .feed-card-text) { margin-top: 0.175rem; }
 .feed-actions, .feed-translation { margin-inline-start: var(--feed-indent); }
+.feed-actions { container: feed-actions / inline-size; }
 .feed-actions > div:first-child > .feed-card-action:first-child { margin-inline-start: -0.4rem; }
 @media (max-width: 639px) {
   .app-page[data-feed-mode] .feed-entry[data-post-format="media"] { padding-block-start: 0; }
@@ -758,13 +759,20 @@ html[data-theme="dark"] textarea.friends-compose-input::placeholder { color: var
   }
   .friends-story-rail { border-bottom-color: transparent; }
 }
-@media (max-width: 405px) {
-  .feed-actions .feed-card-action[aria-label^="Comments"] ~ .feed-translate span { display: none; }
+/* Keep the action row on one line when a repost adds a third button, or
+   larger system text leaves less room. Icons keep their names and tap area. */
+@container feed-actions (max-width: 20.5rem) {
+  .feed-translate:nth-child(n+3) span { display: none; }
+}
+@container feed-actions (max-width: 17.75rem) {
+  .feed-translate span, .feed-card-action ~ .feed-card-action .feed-repost-label { display: none; }
+}
+@container feed-actions (max-width: 13.75rem) {
+  .feed-card-action span { display: none; }
 }
 @media (max-width: 360px) {
   .feed-entry { --feed-indent: 2.75rem; }
   .feed-entry[data-post-format="media"] .feed-card-text { text-wrap: balance; }
-  .feed-actions .feed-translate span { display: none; }
 }
 /* Reserve room for two caption lines and the raised shutter on the first post.
    Keep the 4:3 frame farther down the feed and in very short windows. */

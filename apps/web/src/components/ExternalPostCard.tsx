@@ -53,7 +53,7 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
         : `flex min-h-9 items-center gap-1.5 rounded-full px-2 text-xs font-semibold transition-[background-color,color,transform] active:scale-95 disabled:opacity-50 ${reposted ? "bg-emerald-50 text-emerald-700" : "text-gray-500 hover:bg-gray-50"}`}
     >
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-[18px] w-[18px] shrink-0"><path d="m4 8 3-3 3 3M7 5v12h9m4-1-3 3-3-3m3 3V7H8" /></svg>
-      {reposted ? "Reposted" : "Repost"}
+      <span className="feed-repost-label">{reposted ? "Reposted" : "Repost"}</span>
     </button>
   );
   const commentProps = {

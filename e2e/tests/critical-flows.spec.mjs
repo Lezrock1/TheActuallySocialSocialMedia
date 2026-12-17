@@ -684,6 +684,20 @@ test.describe("Forum touch", () => {
     expect(await page.evaluate(() => scrollY)).toBeCloseTo(pos, 0);
     expect(referrers.length).toBeGreaterThan(0);
     expect(referrers.every((value) => !value)).toBe(true);
+
+    // Reflow both the story strip and the virtualized rows in the same frame.
+    const reflow = await page.evaluate(async () => {
+      const errors = [];
+      const record = (event) => { if (event.message.includes("ResizeObserver")) errors.push(event.message); };
+      window.addEventListener("error", record);
+      document.documentElement.style.fontSize = "19px";
+      for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+      window.removeEventListener("error", record);
+      const [first, second] = document.querySelectorAll("article.feed-entry");
+      return { errors, gap: second.getBoundingClientRect().top - first.getBoundingClientRect().bottom };
+    });
+    expect(reflow.errors).toEqual([]);
+    expect(Math.abs(reflow.gap)).toBeLessThanOrEqual(1);
   });
 
   test("Pull to refresh has no disc, respects cancellation and keeps the dock steady", async ({ page }) => {
