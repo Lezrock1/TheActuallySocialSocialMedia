@@ -31,7 +31,7 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function fromBase64(value: string): Uint8Array<ArrayBuffer> {
+export function fromBase64(value: string): Uint8Array<ArrayBuffer> {
   const binary = atob(value);
   const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let index = 0; index < binary.length; index += 1) {
@@ -270,7 +270,6 @@ export async function encryptSnap(
     true,
     ["encrypt"]
   );
-  const rawContentKey = await crypto.subtle.exportKey("raw", contentKey);
   const imageIv = crypto.getRandomValues(new Uint8Array(12));
   const textIv = crypto.getRandomValues(new Uint8Array(12));
   const [encryptedImageBytes, encryptedTextBytes] = await Promise.all([
@@ -285,6 +284,7 @@ export async function encryptSnap(
       new TextEncoder().encode(text)
     ),
   ]);
+  const rawContentKey = await crypto.subtle.exportKey("raw", contentKey);
   const wrappedKeys = await wrapContentKey(rawContentKey, recipients, senderId, "snap").finally(() => new Uint8Array(rawContentKey).fill(0));
 
   return {
@@ -334,13 +334,13 @@ export async function encryptMessage(
   if (recipients.length === 0) throw new Error("No recipient encryption keys are available");
 
   const contentKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
-  const rawContentKey = await crypto.subtle.exportKey("raw", contentKey);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     contentKey,
     new TextEncoder().encode(text)
   );
+  const rawContentKey = await crypto.subtle.exportKey("raw", contentKey);
   const wrappedKeys = await wrapContentKey(rawContentKey, recipients, senderId, "message").finally(() => new Uint8Array(rawContentKey).fill(0));
 
   return {

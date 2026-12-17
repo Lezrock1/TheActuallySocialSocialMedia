@@ -79,6 +79,9 @@ jobs:
       - name: Responsive layout, transitions and touch controls (WebKit and Chromium)
         working-directory: e2e
         run: ./node_modules/.bin/playwright test tests/feed-navigation.spec.mjs tests/media-experience.spec.mjs --grep "primary navigation and page edges align|mobile dock keeps its original section colors|mobile dock slides through colors|primary tabs animate|camera uses one transition|post photos open|Stories decode atomically|Snaps load without consuming|Snap camera replies"
+      - name: Encrypted calls and Live Rooms (Chromium, synthetic devices)
+        working-directory: e2e
+        run: ./node_modules/.bin/playwright test tests/encrypted-calls.spec.mjs --project=android
       - name: Storage diagnostics
         if: failure()
         run: docker logs --tail 60 intouch-ci-storage 2>/dev/null || true

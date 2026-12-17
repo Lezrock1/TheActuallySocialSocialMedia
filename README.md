@@ -54,7 +54,7 @@ Feed views use the same account, follows and visibility rules. Alternate clients
 
 Dependabot raises npm security PRs after repository alerts and security updates are enabled. The `Checks / check` job verifies migrations, types, tests and the production build. Playwright runs the critical flows in WebKit and Chromium against isolated PostgreSQL and S3 storage. Configure that job as a required status check in the default branch's GitHub ruleset to enforce passing checks before merges. Daily, manual and Dependabot runs also audit the npm lockfile.
 
-The `InTouch service health` workflow checks public API readiness and the web page's entry bundle on a 15-minute schedule. It uses the production URLs by default. Override them for a self-hosted deployment with the GitHub variables `INTOUCH_READINESS_URL` and `INTOUCH_WEB_URL`.
+The `InTouch service health` workflow checks public API readiness and the web page's entry bundle on a 15-minute schedule. It uses the production URLs by default. Override them for a self-hosted deployment with the GitHub variables `INTOUCH_READINESS_URL` and `INTOUCH_WEB_URL`. The same check requires a certificate-verified TLS 1.3 connection using X25519MLKEM768 to each configured endpoint and the default site's www alias. This tests server support. The negotiated group depends on the client.
 
 The web client records Core Web Vitals (LCP, INP and CLS), media load durations and retries, API and upload outcomes, and counts of browser exceptions. Vitals use the entry route for the document visit. Request metrics use the route where the request started. Events contain a category for each route, a build SHA, a duration or count, and a fixed outcome. The collector stores daily aggregates for up to 30 days. It discards extra fields and the browser sends events without cookies. Browser support and network availability determine which measurements arrive.
 
@@ -68,7 +68,15 @@ New direct messages, group messages and Snaps use AES-256-GCM for content. Each 
 
 Apply the Prisma migration and release the web and API together. Participants register a new device key when they open the updated app. The API requires new encrypted sends to cover the current device keys of every participant. Old clients need to refresh before sending. Previously delivered RSA ciphertext still opens on a device with its original key. Any unsent Snap left in the pre-upgrade queue needs to be composed again.
 
-Compare new security codes through a trusted channel. If a previously verified code changes, the client pauses sending to that contact until it is verified again. HPKE protects new content against passive collection for later decryption, subject to the security of the hybrid scheme. This version uses long-lived recipient keys and relies on verified key distribution and the application server for sender identity. Forward secrecy after device-key compromise, post-compromise recovery and cryptographic sender authentication require a reviewed session protocol. Call signalling and routing metadata remain server-readable.
+Compare new security codes through a trusted channel. If a previously verified code changes, the client pauses sending to that contact until it is verified again. HPKE protects new content against passive collection for later decryption, subject to the security of the hybrid scheme. This version uses long-lived recipient keys and relies on verified key distribution and the application server for sender identity. Forward secrecy after device-key compromise, post-compromise recovery and cryptographic sender authentication require a reviewed session protocol. Existing plaintext and RSA history retain their original protection. Server-readable social content, routing metadata, browser security, classical certificate signatures and third-party services are outside the hybrid guarantee.
+
+### Calls and Live Rooms
+
+On supported browsers, each pair of participants establishes separate sending keys using X-Wing. A temporary call key protects the connection descriptions and ICE candidates. The receiving installation also needs its registered private device key to open the wrapped media key. The wrapping context includes the call ID, both parties, temporary keys, device fingerprints and direction. The relay checks membership and forwards sealed signals only between the participating sockets. The service still sees call invitations, participants, times, status and which device joined. Peers and the configured STUN service may learn network addresses.
+
+Encoded transforms use [SFrame (RFC 9605)](https://www.rfc-editor.org/rfc/rfc9605.html), suite `AES_256_GCM_SHA512_128`. KIDs 1 and 2 separate audio and video. Opus and VP8 packetization headers are authenticated as metadata. Receivers reject duplicate or stale frames. Devices need WebRTC encoded transforms, Web Crypto, Opus and VP8 for video. Older clients must update. Calls fail closed if the protections cannot be installed and end on a signaling disconnect. A Live Room can include anyone admitted by its audience setting. Radio room text remains readable by the service.
+
+Run `pnpm test` for the RFC example, replay, tampering, device and context checks. The browser test `e2e/tests/encrypted-calls.spec.mjs` uses local synthetic media, checks both directions, a nonparticipating tab, an unsupported client and a three-person room. The application protocol has not received an independent security audit.
 
 **Storage note:** `minio/minio` is no longer pullable anonymously from Docker Hub/Quay (MinIO restricted distribution after their AGPL re-licensing). [SeaweedFS](https://github.com/seaweedfs/seaweedfs) is used locally instead as an S3-compatible object store (`docker-compose.yml`, service `storage`, port 8333).
 
@@ -184,7 +192,9 @@ InTouch Social is the intended store listing name and InTouch is the in-app shor
 
 ## Web Push Notifications
 
-Browser push is optional and requires VAPID keys. Generate a key pair with `pnpm --filter @app/api exec web-push generate-vapid-keys`, then set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` in the API environment (or `.env.production`). Keep the private key secret. Rebuild/restart the API after changing these values. Push alerts contain only the actor and activity type; message and Snap contents are never included.
+Browser push is optional and requires VAPID keys. Generate a key pair with `pnpm --filter @app/api exec web-push generate-vapid-keys`, then set `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, and `WEB_PUSH_SUBJECT` in the API environment (or `.env.production`). Keep the private key secret. Rebuild/restart the API after changing these values. Message and Snap contents are never included in a push alert.
+
+Deploy migration `20261217120000_push_encryption`, the API, the web build and its service worker together. The nullable column holds an installation public key. An opted-in browser registers it on opening the updated app. The API pads and seals alert details, including deep links and tags, with X-Wing HPKE for that installation. The same-origin worker reader `/push-crypto.js` uses a separate IndexedDB key that the client clears on sign-out. Missing keys, invalid ciphertext and old installations give a generic alert. The API creates the alert and knows its details. Web Push still uses the platform's transport and VAPID signatures. Providers can observe delivery timing and endpoints.
 
 On Android, users can enable push from **Notifications** and allow the browser prompt. On iPhone/iPad (iOS/iPadOS 16.4+), users must open InTouch in Safari, choose **Share → Add to Home Screen**, open the installed web app, then enable push from **Notifications**. Push requires HTTPS and a browser with Web Push support.
 
@@ -217,7 +227,9 @@ Run API tests with `pnpm test`. Browser tests live in `e2e/` and use a separate 
 - Account data (email, username, password hash, bio, avatar)
 - Posts, comments, stories, profile details, general social activity, and their media are server-readable and are not end-to-end encrypted
 - New Snap image and caption content is encrypted in the sender's browser; Snap sender/recipient identities, delivery times, expiry, and viewed status remain server-readable
-- New direct/group message content is encrypted in the sender's browser; older messages remain plaintext. Message metadata and device public keys are server-readable. Device private keys stay in browser IndexedDB (see [Open Items](#open-items))
+- New direct/group message content is encrypted in the sender's browser; older messages retain their original format. Message metadata and device public keys are server-readable. Device private keys stay in browser IndexedDB (see [Open Items](#open-items))
+- Call event details and device public keys. The service does not record encrypted call media or store session descriptions.
+- Optional browser push subscriptions, including a delivery endpoint and public key. The browser's notification service relays alerts.
 - Uploaded images (in the configured S3-compatible storage)
 - Invitation token hashes and inviter/expiry/redemption metadata; raw invite codes are only returned once to the inviter and are not stored
 - User-configured AI provider settings; personal API keys are stored AES-256-GCM encrypted and never returned to the client in plaintext. A shared OpenAI or OpenRouter key, if configured, remains in the server environment.

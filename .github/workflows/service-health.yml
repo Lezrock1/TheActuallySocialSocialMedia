@@ -11,17 +11,16 @@ jobs:
   public-endpoints:
     runs-on: ubuntu-latest
     timeout-minutes: 3
+    env:
+      WEB_URL: ${{ vars.INTOUCH_WEB_URL || 'https://intouchsocial.com/' }}
+      READINESS_URL: ${{ vars.INTOUCH_READINESS_URL || 'https://api.intouchsocial.com/ready' }}
     steps:
       - name: API, database and media storage readiness
-        env:
-          READINESS_URL: ${{ vars.INTOUCH_READINESS_URL || 'https://api.intouchsocial.com/ready' }}
         run: |
           curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 --retry-max-time 30 -- "$READINESS_URL" |
             jq -e '.ok == true' >/dev/null
       - name: Public web application and its entry bundle
         if: always()
-        env:
-          WEB_URL: ${{ vars.INTOUCH_WEB_URL || 'https://intouchsocial.com/' }}
         run: |
           python3 - <<'PY'
           import os
@@ -45,3 +44,32 @@ jobs:
           if urlsplit(bundle_url).netloc != urlsplit(url).netloc or not get(bundle_url):
               raise SystemExit("The public entry bundle could not be loaded")
           PY
+      - uses: actions/setup-node@v6
+        if: always()
+        with:
+          node-version: "24"
+      - name: Verify the hybrid TLS handshake on all public InTouch hosts
+        if: always()
+        run: |
+          node --input-type=module <<'JS'
+          import { connect } from "node:tls";
+          const hosts = new Set([process.env.WEB_URL, process.env.READINESS_URL].map((url) => new URL(url).host));
+          if (hosts.has("intouchsocial.com")) hosts.add("www.intouchsocial.com");
+          for (const address of hosts) {
+            const { hostname: host, port } = new URL("https://" + address);
+            await new Promise((resolve, reject) => {
+              const socket = connect({
+                host, port: Number(port || 443), servername: host, minVersion: "TLSv1.3",
+                ecdhCurve: "X25519MLKEM768", rejectUnauthorized: true,
+              });
+              socket.once("error", reject);
+              socket.setTimeout(8000, () => socket.destroy(new Error("Handshake timed out for " + host)));
+              socket.once("secureConnect", () => {
+                const group = socket.getEphemeralKeyInfo()?.name;
+                socket.end();
+                if (group !== "X25519MLKEM768") reject(new Error("Missing hybrid TLS on " + host));
+                else { console.log(host, group); resolve(); }
+              });
+            });
+          }
+          JS

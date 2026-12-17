@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { NotificationPreferences, NotificationsPage, UserNotification } from "@app/shared";
+import { XWING_PUBLIC_KEY_BYTES } from "@app/shared";
 import { z } from "zod";
 import { prisma } from "../db.js";
 import { requireAuth } from "../auth/middleware.js";
@@ -12,6 +13,10 @@ const DEFAULT_LIMIT = 30;
 const MAX_LIMIT = 100;
 const FEED_NOTIFICATION_TYPES = ["post", "close_friend_post", "circle_post"];
 const pushSubscriptionSchema = z.object({
+  pushPublicKey: z.base64().length(Math.ceil(XWING_PUBLIC_KEY_BYTES / 3) * 4)
+    .refine((value) => Buffer.from(value, "base64").length === XWING_PUBLIC_KEY_BYTES &&
+      Buffer.from(value, "base64").toString("base64") === value).optional(),
+  ownerId: z.string().max(128).optional(),
   endpoint: z.string().url().max(2048).refine((value) => {
     const url = new URL(value);
     return url.protocol === "https:" && (
@@ -103,8 +108,9 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ preferences: toNotificationPreferences(preferences) });
   });
 
-  app.get("/notifications/push/config", { preHandler: requireAuth }, async (_request, reply) => {
-    return reply.send({
+  app.get("/notifications/push/config", { preHandler: requireAuth }, async (request, reply) => {
+    return reply.header("Cache-Control", "no-store").send({
+      ownerId: request.userId!,
       enabled: Boolean(env.webPushPublicKey && env.webPushPrivateKey),
       publicKey: env.webPushPublicKey ?? null,
     });
@@ -116,6 +122,9 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     }
     const parsed = pushSubscriptionSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
+    if ((parsed.data.pushPublicKey || parsed.data.ownerId) && parsed.data.ownerId !== request.userId) {
+      return reply.code(409).send({ error: "Account changed. Re-enable notifications." });
+    }
     await prisma.webPushSubscription.upsert({
       where: { endpoint: parsed.data.endpoint },
       create: {
@@ -123,11 +132,13 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
         endpoint: parsed.data.endpoint,
         p256dh: parsed.data.keys.p256dh,
         auth: parsed.data.keys.auth,
+        pushPublicKey: parsed.data.pushPublicKey ?? null,
       },
       update: {
         userId: request.userId!,
         p256dh: parsed.data.keys.p256dh,
         auth: parsed.data.keys.auth,
+        pushPublicKey: parsed.data.pushPublicKey ?? null,
       },
     });
     return reply.code(204).send();

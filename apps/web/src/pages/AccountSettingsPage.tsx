@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { PublicUser } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
+import { clearPushSession, restorePushSubscription } from "../lib/push.js";
+import { closeSessionSocket, renewSessionSocket } from "../lib/socket.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { deleteDeviceEncryptionKeys, deleteVerifiedPeers } from "../lib/encryption.js";
 import { forgetDeviceEncryptionKeyRegistration } from "../lib/encryptionRegistration.js";
@@ -159,6 +161,8 @@ export default function AccountSettingsPage() {
         method: "PATCH",
         body: JSON.stringify({ currentPassword, newPassword }),
       });
+      renewSessionSocket();
+      void restorePushSubscription().catch(() => undefined);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -204,11 +208,14 @@ export default function AccountSettingsPage() {
         body: JSON.stringify({ currentPassword: deletePassword, confirmation: deleteConfirmation }),
       });
 
+      closeSessionSocket();
       let localCleanupWarning = false;
       try {
-        await deleteDeviceEncryptionKeys(user.id);
-        await deleteVerifiedPeers(user.id);
         forgetDeviceEncryptionKeyRegistration(user.id);
+        const cleanup = await Promise.allSettled([
+          clearPushSession(), deleteDeviceEncryptionKeys(user.id), deleteVerifiedPeers(user.id),
+        ]);
+        localCleanupWarning = cleanup.some((result) => result.status === "rejected");
         if ("serviceWorker" in navigator) {
           const registration = await navigator.serviceWorker.getRegistration("/");
           const subscription = await registration?.pushManager.getSubscription();

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LiveRoom, LiveRoomAudience } from "@app/shared";
+import type { CallParticipant, LiveRoom, LiveRoomAudience } from "@app/shared";
 import { getSocket } from "./socket.js";
 import { requestUserMedia } from "./mediaPermissions.js";
+import { connectSecurePeer, requireSecureMedia, type SecurePeer } from "./securePeer.js";
+import type { CallIdentity } from "./callEncryption.js";
 
 export type CallType = "audio" | "video";
 
@@ -25,14 +27,13 @@ export interface ActiveCall {
 interface CallAcknowledgement {
   ok: boolean;
   error?: string;
-  peerIds?: string[];
+  peers?: CallParticipant[];
 }
 
 interface CallSignalMessage {
   callId: string;
   fromUserId: string;
-  kind: "description" | "candidate";
-  signal: RTCSessionDescriptionInit | RTCIceCandidateInit;
+  sealed: string;
 }
 
 function emitWithAck<T>(event: string, payload: unknown): Promise<T> {
@@ -61,8 +62,9 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
   const activeCallRef = useRef<ActiveCall | null>(null);
   const incomingCallRef = useRef<IncomingCall | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
-  const peersRef = useRef(new Map<string, RTCPeerConnection>());
-  const pendingCandidatesRef = useRef(new Map<string, RTCIceCandidateInit[]>());
+  const peersRef = useRef(new Map<string, SecurePeer>());
+  const identityRef = useRef<CallIdentity | null>(null);
+  const openingRef = useRef<symbol | null>(null);
 
   const updateActiveCall = useCallback((call: ActiveCall | null) => {
     activeCallRef.current = call;
@@ -77,7 +79,8 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
   const clearCall = useCallback(() => {
     for (const peer of peersRef.current.values()) peer.close();
     peersRef.current.clear();
-    pendingCandidatesRef.current.clear();
+    openingRef.current = null;
+    identityRef.current = null;
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
     setLocalStream(null);
@@ -91,102 +94,112 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
     updateActiveCall(null);
   }, [updateActiveCall]);
 
-  const sendSignal = useCallback((callId: string, targetUserId: string, kind: CallSignalMessage["kind"], signal: RTCSessionDescriptionInit | RTCIceCandidateInit) => {
-    getSocket().emit("call:signal", { callId, targetUserId, kind, signal });
-  }, []);
-
-  const createPeer = useCallback((peerUserId: string, callId: string, initiator: boolean) => {
-    const existing = peersRef.current.get(peerUserId);
-    if (existing) return existing;
+  const createPeer = useCallback((participant: CallParticipant, callId: string, initiator: boolean) => {
+    const peerId = participant.userId;
+    const local = identityRef.current;
     const stream = localStreamRef.current;
-    if (!stream) return null;
-
-    const peer = new RTCPeerConnection({
-      iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
-    });
-    peersRef.current.set(peerUserId, peer);
-    stream.getTracks().forEach((track) => peer.addTrack(track, stream));
-    peer.onicecandidate = (event) => {
-      if (event.candidate) sendSignal(callId, peerUserId, "candidate", event.candidate.toJSON());
-    };
-    peer.ontrack = (event) => {
-      const remoteStream = event.streams[0];
-      if (remoteStream) setRemoteStreams((current) => ({ ...current, [peerUserId]: remoteStream }));
-    };
-    peer.onconnectionstatechange = () => {
-      if (peer.connectionState === "failed") setCallError("Could not connect. Your network may require a TURN relay.");
-    };
-
-    if (initiator) {
-      void peer.createOffer()
-        .then((offer) => peer.setLocalDescription(offer))
-        .then(() => {
-          if (peer.localDescription) {
-            sendSignal(callId, peerUserId, "description", peer.localDescription.toJSON());
-          }
-        })
-        .catch(() => setCallError("Could not start the media connection."));
+    if (!stream || !local || activeCallRef.current?.callId !== callId || peersRef.current.has(peerId)) return;
+    function fail(message: string) {
+      if (activeCallRef.current?.callId !== callId) return;
+      getSocket().emit("call:leave", { callId });
+      clearCall();
+      setCallError(message);
     }
-    return peer;
-  }, [sendSignal]);
-
-  const receiveSignal = useCallback(async (message: CallSignalMessage) => {
-    const call = activeCallRef.current;
-    if (!call || call.callId !== message.callId || !userId) return;
-    const initiator = userId.localeCompare(message.fromUserId) < 0;
-    const peer = createPeer(message.fromUserId, message.callId, initiator);
-    if (!peer) return;
-
     try {
-      if (message.kind === "candidate") {
-        const candidate = message.signal as RTCIceCandidateInit;
-        if (peer.remoteDescription) {
-          await peer.addIceCandidate(candidate);
-        } else {
-          const pending = pendingCandidatesRef.current.get(message.fromUserId) ?? [];
-          pending.push(candidate);
-          pendingCandidatesRef.current.set(message.fromUserId, pending);
-        }
-        return;
-      }
+      peersRef.current.set(peerId, connectSecurePeer({
+        callId, local, participant, stream, initiator,
+        onSignal: (sealed) => getSocket().emit("call:signal", { callId, targetUserId: peerId, sealed }),
+        onStream: (remote) => setRemoteStreams((current) => ({ ...current, [peerId]: remote })),
+        onFailure: fail,
+      }));
+    } catch { fail("Your browser could not start a secure connection."); }
+  }, [clearCall]);
 
-      const description = message.signal as RTCSessionDescriptionInit;
-      await peer.setRemoteDescription(description);
-      const pending = pendingCandidatesRef.current.get(message.fromUserId) ?? [];
-      pendingCandidatesRef.current.delete(message.fromUserId);
-      for (const candidate of pending) await peer.addIceCandidate(candidate);
+  function joined(result: CallAcknowledgement, callId: string) {
+    if (activeCallRef.current?.callId !== callId) return;
+    if (!result.ok || !result.peers) throw new Error(result.error ?? "Could not join this encrypted call.");
+    const participants = result.peers.map((peer) => peer.userId);
+    setActiveCall((current) => current && current.callId === callId
+      ? { ...current, participantIds: [...new Set([...current.participantIds, ...participants])] }
+      : current);
+    for (const peer of result.peers) createPeer(peer, callId, false);
+  }
 
-      if (description.type === "offer") {
-        const answer = await peer.createAnswer();
-        await peer.setLocalDescription(answer);
-        if (peer.localDescription) {
-          sendSignal(message.callId, message.fromUserId, "description", peer.localDescription.toJSON());
-        }
-      }
-    } catch {
-      setCallError("Could not establish the media connection.");
+  async function announce(event: "call:start" | "call:join", payload: {
+    callId: string;
+    conversationId: string;
+    hello: CallIdentity["hello"];
+    callType?: CallType;
+    isRoom?: boolean;
+    audience?: LiveRoomAudience;
+  }) {
+    try {
+      const result = await emitWithAck<CallAcknowledgement>(event, payload);
+      if (activeCallRef.current?.callId !== payload.callId) return;
+      if (!result.ok) throw new Error(result.error ?? "Could not connect this call.");
+      if (event === "call:join") joined(result, payload.callId);
+    } catch (error) {
+      // A late timeout from an ended call must not close a newer one.
+      if (activeCallRef.current?.callId !== payload.callId) return;
+      getSocket().emit("call:leave", { callId: payload.callId });
+      throw error;
     }
-  }, [createPeer, sendSignal, userId]);
+  }
+
+  async function prepareMedia(accountId: string, type: CallType) {
+    requireSecureMedia();
+    const ticket = Symbol();
+    openingRef.current = ticket;
+    let granted: MediaStream | undefined;
+    try {
+      const [stream, identity] = await Promise.all([
+        requestUserMedia({ audio: true, video: type === "video" ? { facingMode: { ideal: "user" } } : false })
+          .then((media) => {
+            granted = media;
+            // A decline, an answer in another tab, or a disconnect can occur
+            // while permissions or device registration are still pending.
+            if (openingRef.current !== ticket) media.getTracks().forEach((track) => track.stop());
+            else localStreamRef.current = media;
+            return media;
+          }),
+        import("./callEncryption.js").then(({ prepareCallIdentity }) => prepareCallIdentity(accountId)),
+      ]);
+      if (openingRef.current !== ticket) return null;
+      identityRef.current = identity;
+      setLocalStream(stream);
+      return identity.hello;
+    } catch (error) {
+      granted?.getTracks().forEach((track) => track.stop());
+      if (openingRef.current !== ticket) return null;
+      throw error;
+    } finally {
+      if (openingRef.current === ticket) openingRef.current = null;
+    }
+  }
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      setCallError(null);
+      return;
+    }
     const currentUserId = userId;
     const socket = getSocket();
     function onIncoming(call: IncomingCall) {
       if (ignoreIncomingCalls) return;
-      if (activeCallRef.current) {
+      if (incomingCallRef.current?.callId === call.callId || activeCallRef.current?.callId === call.callId) return;
+      if (activeCallRef.current || openingRef.current || incomingCallRef.current) {
         socket.emit("call:decline", { callId: call.callId });
         return;
       }
       updateIncomingCall(call);
     }
-    function onParticipantJoined(payload: { callId: string; userId: string }) {
+    function onParticipantJoined(payload: { callId: string; userId: string; participant: CallParticipant }) {
       const call = activeCallRef.current;
       if (!call || call.callId !== payload.callId || payload.userId === currentUserId) return;
       setActiveCall((current) => current && current.callId === payload.callId
         ? { ...current, participantIds: [...new Set([...current.participantIds, payload.userId])] }
         : current);
-      createPeer(payload.userId, payload.callId, currentUserId.localeCompare(payload.userId) < 0);
+      createPeer(payload.participant, payload.callId, true);
       // Newcomers can't know who is already muted, so repeat our state for them.
       if (microphoneMutedRef.current || !cameraEnabledRef.current) {
         socket.emit("call:media-state", {
@@ -206,14 +219,14 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
       }
     }
     function onSignal(message: CallSignalMessage) {
-      void receiveSignal(message);
+      if (message.callId !== activeCallRef.current?.callId) return;
+      peersRef.current.get(message.fromUserId)?.receive(message.sealed);
     }
     function onParticipantLeft(payload: { callId: string; userId: string }) {
       const call = activeCallRef.current;
       if (!call || call.callId !== payload.callId) return;
       peersRef.current.get(payload.userId)?.close();
       peersRef.current.delete(payload.userId);
-      pendingCandidatesRef.current.delete(payload.userId);
       setRemoteMuted((current) => {
         const next = { ...current };
         delete next[payload.userId];
@@ -235,10 +248,10 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
     }
     function onCallEnded(payload: { callId: string }) {
       if (activeCallRef.current?.callId === payload.callId) clearCall();
-      if (incomingCallRef.current?.callId === payload.callId) updateIncomingCall(null);
-    }
-    function onCallDeclined(payload: { callId: string }) {
-      if (activeCallRef.current?.callId === payload.callId && !activeCallRef.current.isRoom) clearCall();
+      if (incomingCallRef.current?.callId === payload.callId) {
+        if (openingRef.current) clearCall();
+        updateIncomingCall(null);
+      }
     }
 
     socket.on("call:incoming", onIncoming);
@@ -247,11 +260,17 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
     socket.on("call:participant-left", onParticipantLeft);
     socket.on("call:media-state", onMediaState);
     socket.on("call:ended", onCallEnded);
-    socket.on("call:declined", onCallDeclined);
     function checkPendingCall() {
       if (ignoreIncomingCalls) return;
       socket.emit("call:pending", (pending: IncomingCall | null) => { if (pending) onIncoming(pending); });
     }
+    function onDisconnect() {
+      updateIncomingCall(null);
+      if (!activeCallRef.current && !openingRef.current) return;
+      clearCall();
+      setCallError("Connection lost. Start a new encrypted call.");
+    }
+    socket.on("disconnect", onDisconnect);
     socket.on("connect", checkPendingCall);
     if (socket.connected) checkPendingCall();
     return () => {
@@ -261,14 +280,13 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
       socket.off("call:participant-left", onParticipantLeft);
       socket.off("call:media-state", onMediaState);
       socket.off("call:ended", onCallEnded);
-      socket.off("call:declined", onCallDeclined);
       socket.off("connect", checkPendingCall);
-      if (activeCallRef.current) {
-        socket.emit("call:leave", { callId: activeCallRef.current.callId });
-        clearCall();
-      }
+      socket.off("disconnect", onDisconnect);
+      if (activeCallRef.current) socket.emit("call:leave", { callId: activeCallRef.current.callId });
+      if (activeCallRef.current || openingRef.current) clearCall();
+      updateIncomingCall(null);
     };
-  }, [clearCall, createPeer, ignoreIncomingCalls, receiveSignal, updateIncomingCall, userId]);
+  }, [clearCall, createPeer, ignoreIncomingCalls, updateIncomingCall, userId]);
 
   async function startCall(
     conversationId: string,
@@ -276,13 +294,11 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
     isRoom = false,
     audience: LiveRoomAudience = "invited"
   ) {
-    if (!userId || activeCallRef.current) return;
+    if (!userId || activeCallRef.current || openingRef.current) return;
     setCallError(null);
     try {
-      const stream = await requestUserMedia({
-        audio: true,
-        video: callType === "video" ? { facingMode: { ideal: "user" } } : false,
-      });
+      const hello = await prepareMedia(userId, callType);
+      if (!hello) return;
       const callId = crypto.randomUUID();
       const call: ActiveCall = {
         callId,
@@ -293,11 +309,8 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
         isRoom,
         audience,
       };
-      localStreamRef.current = stream;
-      setLocalStream(stream);
       updateActiveCall(call);
-      const result = await emitWithAck<CallAcknowledgement>("call:start", { callId, conversationId, callType, isRoom, audience });
-      if (!result.ok) throw new Error(result.error ?? "Could not start the call");
+      await announce("call:start", { callId, conversationId, callType, isRoom, audience, hello });
     } catch (error) {
       clearCall();
       setCallError(error instanceof Error ? error.message : "Could not access the microphone or camera.");
@@ -305,12 +318,11 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
   }
 
   async function joinLiveRoom(room: LiveRoom) {
-    if (!userId || activeCallRef.current) return;
+    if (!userId || activeCallRef.current || openingRef.current) return;
     setCallError(null);
     try {
-      const stream = await requestUserMedia({ audio: true, video: true });
-      localStreamRef.current = stream;
-      setLocalStream(stream);
+      const hello = await prepareMedia(userId, "video");
+      if (!hello) return;
       updateIncomingCall(null);
       updateActiveCall({
         callId: room.callId,
@@ -321,18 +333,11 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
         isRoom: true,
         audience: room.audience,
       });
-      const result = await emitWithAck<CallAcknowledgement>("call:join", {
+      await announce("call:join", {
         callId: room.callId,
         conversationId: room.conversationId,
+        hello,
       });
-      if (!result.ok) throw new Error(result.error ?? "Could not join the room");
-      const peerIds = result.peerIds ?? [];
-      setActiveCall((current) => current?.callId === room.callId
-        ? { ...current, participantIds: [...new Set([...current.participantIds, ...peerIds])] }
-        : current);
-      for (const peerUserId of peerIds) {
-        createPeer(peerUserId, room.callId, userId.localeCompare(peerUserId) < 0);
-      }
     } catch (error) {
       clearCall();
       setCallError(error instanceof Error ? error.message : "Could not access the camera or join this room.");
@@ -341,15 +346,11 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
 
   async function acceptCall() {
     const incoming = incomingCallRef.current;
-    if (!userId || !incoming || activeCallRef.current) return;
+    if (!userId || !incoming || activeCallRef.current || openingRef.current) return;
     setCallError(null);
     try {
-      const stream = await requestUserMedia({
-        audio: true,
-        video: incoming.callType === "video" ? { facingMode: { ideal: "user" } } : false,
-      });
-      localStreamRef.current = stream;
-      setLocalStream(stream);
+      const hello = await prepareMedia(userId, incoming.callType);
+      if (!hello) return;
       updateActiveCall({
         ...incoming,
         hostUserId: incoming.callerId,
@@ -358,14 +359,11 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
         audience: "invited",
       });
       updateIncomingCall(null);
-      const result = await emitWithAck<CallAcknowledgement>("call:join", {
+      await announce("call:join", {
         callId: incoming.callId,
         conversationId: incoming.conversationId,
+        hello,
       });
-      if (!result.ok) throw new Error(result.error ?? "Could not join the call");
-      for (const peerUserId of result.peerIds ?? []) {
-        createPeer(peerUserId, incoming.callId, userId.localeCompare(peerUserId) < 0);
-      }
     } catch (error) {
       clearCall();
       setCallError(error instanceof Error ? error.message : "Could not access the microphone or camera.");
@@ -374,6 +372,7 @@ export function useWebRtcCall(userId: string | undefined, ignoreIncomingCalls = 
 
   function declineCall() {
     const incoming = incomingCallRef.current;
+    if (incoming && openingRef.current) clearCall();
     if (incoming) getSocket().emit("call:decline", { callId: incoming.callId });
     updateIncomingCall(null);
   }

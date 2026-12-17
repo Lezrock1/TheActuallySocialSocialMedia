@@ -1,4 +1,10 @@
-const SHELL_CACHE = "intouch-shell-v10";
+// The production build supplies a self-contained, same-origin HPKE reader.
+// Browsers without it only show the generic fallback below.
+if (typeof importScripts === "function") {
+  try { importScripts("/push-crypto.js"); } catch { /* an older installation */ }
+}
+
+const SHELL_CACHE = "intouch-shell-v11";
 const MEDIA_CACHE = "intouch-media-v2";
 
 self.addEventListener("install", (event) => {
@@ -86,18 +92,25 @@ self.addEventListener("push", (event) => {
   } catch {
     payload = {};
   }
-  if (payload.type === "notifications:clear" && Array.isArray(payload.tags)) {
+  if (payload?.type === "notifications:clear" && Array.isArray(payload.tags)) {
     event.waitUntil(clearDisplayedNotifications(payload.tags));
     return;
   }
 
-  event.waitUntil(self.registration.showNotification(payload.title || "InTouch", {
-    body: payload.body || "You have a new notification.",
-    icon: "/icon-192.png?v=6",
-    badge: "/badge-96.png?v=6",
-    tag: payload.tag,
-    data: { url: payload.url || "/notifications" },
-  }));
+  event.waitUntil((async () => {
+    let details = {};
+    if (payload?.version === 1 && typeof payload.sealed === "string" && typeof self.openInTouchAlert === "function") {
+      try { details = await self.openInTouchAlert(payload.sealed) ?? {}; }
+      catch { /* Missing, changed or invalid key. Never display unverified details. */ }
+    }
+    await self.registration.showNotification(details.title || "InTouch", {
+      body: details.body || "You have a new notification.",
+      icon: "/icon-192.png?v=6",
+      badge: "/badge-96.png?v=6",
+      tag: details.tag,
+      data: { url: details.url || "/notifications" },
+    });
+  })());
 });
 
 self.addEventListener("notificationclick", (event) => {

@@ -9,16 +9,18 @@ const bestPracticeItems = [
 
 const protectedNowItems = [
   "New messages and Snaps use hybrid end-to-end encryption with ML-KEM-768 and X25519. Everyone needs an updated device to receive them.",
-  "Connections use HTTPS (transport encryption).",
+  "Calls and Live Rooms use the same hybrid key exchange to protect audio and video. Browsers without frame encryption cannot join.",
+  "Push alerts use a separate key on this device. Without it, you only see a generic notification.",
+  "HTTPS can use a hybrid key exchange on supported browsers. Server certificates still use traditional signatures.",
   "Sign-in uses an httpOnly session cookie (not readable by JavaScript).",
   "Rate limits protect login, registration, uploads, AI calls, and socket events against spam and brute-force attempts.",
-  "Invitation checks run before expensive password hashing (better protection against CPU abuse).",
   "AI provider URLs are validated: no internal/private networks and no unsafe redirect chains.",
   "Personal AI API keys are encrypted at rest on the server.",
   "Block and privacy rules limit who can view your content or contact you.",
 ];
 
 const missingItems = [
+  "Forum, stories, profiles, radio messages and delivery details are visible to the service. Post-quantum protection does not cover all of InTouch.",
   "Older content keeps the protection it had when sent. Keep your original device keys to open older encrypted content.",
   "This encryption protects new content in transit and at rest. A compromised device key can expose content previously sent to that key.",
   "No two-factor authentication (2FA) yet.",

@@ -1,13 +1,13 @@
 import { Aes256Gcm, CipherSuite, HkdfSha256 } from "@hpke/core";
 import { XWing } from "@hpke/hybridkem-x-wing";
-import { PQ_DEVICE_KEY_FORMAT, PQ_WRAPPED_KEY_BYTES, XWING_ENCAPSULATION_BYTES } from "@app/shared";
+import { XWING_FORMAT, PQ_WRAPPED_KEY_BYTES, PUSH_PADDED_BYTES, XWING_ENCAPSULATION_BYTES } from "@app/shared/encryption";
 
 const kem = new XWing();
 const suite = new CipherSuite({ kem, kdf: new HkdfSha256(), aead: new Aes256Gcm() });
 const encoder = new TextEncoder();
 
 export interface PostQuantumDeviceKey {
-  format: typeof PQ_DEVICE_KEY_FORMAT;
+  format: typeof XWING_FORMAT;
   id: string;
   userId: string;
   fingerprint: string;
@@ -17,10 +17,10 @@ export interface PostQuantumDeviceKey {
   sealedPrivateKey: ArrayBuffer;
 }
 
-export type ContentPurpose = "message" | "snap";
+export type ContentPurpose = "message" | "snap" | `call-media:${string}`;
 
 function encodeContext(...fields: string[]) {
-  return encoder.encode(JSON.stringify(["InTouch", PQ_DEVICE_KEY_FORMAT, ...fields]));
+  return encoder.encode(JSON.stringify(["InTouch", XWING_FORMAT, ...fields]));
 }
 
 export function toBase64(bytes: Uint8Array): string {
@@ -38,15 +38,15 @@ export async function generatePostQuantumDeviceKey(userId: string): Promise<Post
   const pair = await kem.generateKeyPair();
   const publicBytes = new Uint8Array(await kem.serializePublicKey(pair.publicKey));
   const fingerprint = await fingerprintFor(publicBytes);
-  const privateBytes = new Uint8Array(await kem.serializePrivateKey(pair.privateKey));
   const vaultKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const vaultIv = crypto.getRandomValues(new Uint8Array(12));
+  const privateBytes = new Uint8Array(await kem.serializePrivateKey(pair.privateKey));
   try {
     const sealedPrivateKey = await crypto.subtle.encrypt({
       name: "AES-GCM", iv: vaultIv, additionalData: encodeContext("device", userId, fingerprint),
     }, vaultKey, privateBytes);
     return {
-      format: PQ_DEVICE_KEY_FORMAT, id: `${userId}:${PQ_DEVICE_KEY_FORMAT}`, userId, fingerprint,
+      format: XWING_FORMAT, id: `${userId}:${XWING_FORMAT}`, userId, fingerprint,
       publicKey: toBase64(publicBytes), vaultKey, vaultIv, sealedPrivateKey,
     };
   } finally {
@@ -67,6 +67,17 @@ export async function sealContentKey(rawKey: ArrayBuffer, publicBytes: Uint8Arra
 
 export async function unsealContentKey(envelope: Uint8Array<ArrayBuffer>, key: PostQuantumDeviceKey, purpose: ContentPurpose) {
   if (envelope.byteLength !== PQ_WRAPPED_KEY_BYTES) throw new Error("Invalid wrapped content key");
+  return openDeviceEnvelope(envelope, key, purpose);
+}
+
+export async function openPushAlert(envelope: Uint8Array<ArrayBuffer>, key: PostQuantumDeviceKey) {
+  if (envelope.byteLength !== XWING_ENCAPSULATION_BYTES + PUSH_PADDED_BYTES + 16) throw new Error("Invalid push alert");
+  const raw = await openDeviceEnvelope(envelope, key, "push");
+  try { return JSON.parse(new TextDecoder().decode(raw)); }
+  finally { new Uint8Array(raw).fill(0); }
+}
+
+async function openDeviceEnvelope(envelope: Uint8Array<ArrayBuffer>, key: PostQuantumDeviceKey, purpose: ContentPurpose | "push") {
   const privateBytes = new Uint8Array(await crypto.subtle.decrypt({
     name: "AES-GCM", iv: key.vaultIv, additionalData: encodeContext("device", key.userId, key.fingerprint),
   }, key.vaultKey, key.sealedPrivateKey));
@@ -80,4 +91,32 @@ export async function unsealContentKey(envelope: Uint8Array<ArrayBuffer>, key: P
   } finally {
     privateBytes.fill(0);
   }
+}
+
+// Ephemeral HPKE for call signaling (including ICE). The separately wrapped
+// SFrame key inside each description is addressed to the registered device.
+export async function makeCallKey() {
+  const { publicKey, privateKey } = await kem.generateKeyPair();
+  return { temporaryKey: toBase64(new Uint8Array(await kem.serializePublicKey(publicKey))), privateKey };
+}
+
+export async function createCallCipher(privateKey: CryptoKey, remote: Uint8Array<ArrayBuffer>, outbound: string, inbound: string) {
+  const recipientPublicKey = await kem.deserializePublicKey(remote);
+  return {
+    async seal(payload: Uint8Array<ArrayBuffer>) {
+      const { enc, ct } = await suite.seal({ recipientPublicKey, info: encodeContext("call-signal", outbound) }, payload);
+      const envelope = new Uint8Array(enc.byteLength + ct.byteLength);
+      envelope.set(new Uint8Array(enc));
+      envelope.set(new Uint8Array(ct), enc.byteLength);
+      return toBase64(envelope);
+    },
+    async open(payload: Uint8Array<ArrayBuffer>) {
+      if (payload.length <= XWING_ENCAPSULATION_BYTES + 16) throw new Error("Missing encrypted call data");
+      return suite.open({
+        recipientKey: privateKey,
+        enc: payload.subarray(0, XWING_ENCAPSULATION_BYTES),
+        info: encodeContext("call-signal", inbound),
+      }, payload.subarray(XWING_ENCAPSULATION_BYTES));
+    },
+  };
 }

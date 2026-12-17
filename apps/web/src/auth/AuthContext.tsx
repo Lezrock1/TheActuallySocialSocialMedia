@@ -4,6 +4,8 @@ import { COMMUNITY_RULES_VERSION } from "@app/shared";
 import type { PublicUser } from "@app/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiFetch, ApiError } from "../lib/api.js";
+import { closeSessionSocket } from "../lib/socket.js";
+import { clearPushSession } from "../lib/push.js";
 import { registerDeviceEncryptionKey } from "../lib/encryptionRegistration.js";
 import { preloadMediaKeys } from "../lib/upload.js";
 
@@ -39,7 +41,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(res.user);
     } catch (error) {
       setUser(null);
-      if (!(error instanceof ApiError && error.status === 401)) {
+      if (error instanceof ApiError && error.status === 401) {
+        closeSessionSocket();
+        await clearPushSession().catch(() => undefined);
+      } else {
         setBootError("InTouch cannot reach the server right now.");
       }
     } finally {
@@ -83,6 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await apiFetch("/auth/logout", { method: "POST" });
+    closeSessionSocket();
+    await clearPushSession().catch(() => undefined);
     queryClient.clear();
     setUser(null);
   }, [queryClient]);
