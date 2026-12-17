@@ -1,6 +1,7 @@
-import type { QueryClient } from "@tanstack/react-query";
-import type { ConversationSummary, FeedPage } from "@app/shared";
+import { infiniteQueryOptions, type QueryClient } from "@tanstack/react-query";
+import type { ConversationSummary, FeedPage, NewsEditionPage, NotificationsPage } from "@app/shared";
 import { apiFetch } from "./api.js";
+import { constrainedConnection } from "./mediaPreload.js";
 
 // Dynamic imports share the chunks that React.lazy uses in App.tsx, so warming them removes the loading flash on first visit.
 const chunkLoaders: Record<string, () => Promise<unknown>> = {
@@ -26,22 +27,69 @@ export function fetchFriendsFeed(cursor: string | null = null, signal?: AbortSig
   return apiFetch<FeedPage>(`/feed?${params}`, { signal });
 }
 
-export function preloadMainRoutes(): (() => void) | undefined {
-  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  if (connection?.saveData) return;
-  const run = () => { for (const path of ["/", "/snaps", "/dms", "/news", "/notifications"]) preloadRoute(path); };
-  if (typeof window.requestIdleCallback === "function") {
-    const request = window.requestIdleCallback(run, { timeout: 1600 });
-    return () => window.cancelIdleCallback(request);
+export const notificationsQuery = infiniteQueryOptions({
+  queryKey: ["notifications", "list"],
+  initialPageParam: null as string | null,
+  queryFn: ({ pageParam, signal }) =>
+    apiFetch<NotificationsPage>(`/notifications?${pageParam ? new URLSearchParams({ cursor: pageParam }) : ""}`, { signal }),
+  getNextPageParam: (page) => page.nextCursor ?? undefined,
+});
+
+export function newsQuery(userId: string) {
+  return infiniteQueryOptions({
+    queryKey: ["news", userId, "editions"],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam, signal }) => apiFetch<NewsEditionPage>(pageParam
+      ? `/news/editions?before=${encodeURIComponent(pageParam)}` : "/news/editions", { signal }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+}
+
+// Only static code is requested before we know who is signed in.
+export function preloadEntryRoute(path: string) {
+  if (constrainedConnection()) return;
+  preloadRoute(path.startsWith("/u/") ? "/profile" : path.startsWith("/post/") ? "/post" : path);
+}
+
+export function preloadMainRoutes(): () => void {
+  if (constrainedConnection()) return () => {};
+  const paths = ["/", "/snaps", "/dms", "/news", "/notifications"].filter((path) => path !== location.pathname);
+  let cancelled = false;
+  let idle: number | undefined;
+  let timer: number | undefined;
+  // Leave the active route and its first visible media at the front of the queue.
+  function schedule() {
+    if (cancelled || !paths.length) return;
+    if (typeof window.requestIdleCallback === "function") {
+      idle = window.requestIdleCallback(next, { timeout: 1600 });
+    } else {
+      timer = window.setTimeout(next, 350);
+    }
   }
-  const timer = window.setTimeout(run, 700);
-  return () => window.clearTimeout(timer);
+  function next() {
+    const path = paths.shift();
+    if (path && !cancelled) void chunkLoaders[path]().then(schedule, schedule);
+  }
+  timer = window.setTimeout(schedule, 300);
+  return () => {
+    cancelled = true;
+    if (idle !== undefined) window.cancelIdleCallback(idle);
+    clearTimeout(timer);
+  };
 }
 
 // Warms what the destination of a tap needs, so the page opens with its content.
-export function warmTab(queryClient: QueryClient, path: string): void {
+export function warmTab(queryClient: QueryClient, path: string, userId?: string): void {
   preloadRoute(path);
-  if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  if (constrainedConnection()) return;
+  // Don't re-fetch an entire paginated history on a pointer or focus event.
+  if (path === "/notifications" && !queryClient.getQueryState(notificationsQuery.queryKey)) {
+    void queryClient.prefetchInfiniteQuery(notificationsQuery);
+  }
+  if (path === "/news" && userId) {
+    const editions = newsQuery(userId);
+    if (!queryClient.getQueryState(editions.queryKey)) void queryClient.prefetchInfiniteQuery(editions);
+  }
   if (path === "/") {
     void queryClient.prefetchQuery({ queryKey: ["feed", "first"], queryFn: ({ signal }) => fetchFriendsFeed(null, signal) });
   }
@@ -59,6 +107,7 @@ export function warmTab(queryClient: QueryClient, path: string): void {
 
 export function warmProfile(queryClient: QueryClient, username: string): void {
   preloadRoute("/profile");
+  if (constrainedConnection()) return;
   void queryClient.prefetchQuery({
     queryKey: ["profile", username],
     queryFn: async () => (await apiFetch<{ profile: unknown }>(`/users/${username}`)).profile,

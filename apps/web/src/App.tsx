@@ -39,7 +39,7 @@ import { restorePushSubscription } from "./lib/push.js";
 import { RouteSkeleton } from "./components/LoadingSkeleton.js";
 import CommunityRulesNotice from "./components/CommunityRulesNotice.js";
 import OfflineBanner from "./components/OfflineBanner.js";
-import { preloadMainRoutes } from "./lib/prefetch.js";
+import { preloadMainRoutes, warmTab } from "./lib/prefetch.js";
 import { getSocket } from "./lib/socket.js";
 import { apiFetch } from "./lib/api.js";
 import CallProvider from "./components/CallProvider.js";
@@ -270,8 +270,15 @@ function AppRoutes() {
     transitionRef.current = { path: location.pathname, className, offset: direction < 0 ? "-8px" : "8px" };
   }
   useEffect(() => {
-    if (user) return preloadMainRoutes();
-  }, [user?.id]);
+    if (!user) return;
+    // The destination may still be downloading. Its queries can start now,
+    // with the same keys as the mounted page and only after authentication.
+    const { pathname, search } = window.location;
+    if (pathname !== "/news" || !new URLSearchParams(search).get("edition")) {
+      warmTab(queryClient, pathname, user.id);
+    }
+    return preloadMainRoutes();
+  }, [queryClient, user?.id]);
   useEffect(() => {
     if (!user || !("serviceWorker" in navigator)) return;
     let cancelled = false;

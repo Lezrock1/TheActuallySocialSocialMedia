@@ -6,6 +6,7 @@ import App from "./App.js";
 import "./index.css";
 import { startQualityMonitoring } from "./lib/quality.js";
 import { initializeTheme } from "./lib/theme.js";
+import { preloadEntryRoute } from "./lib/prefetch.js";
 
 initializeTheme();
 
@@ -21,39 +22,7 @@ const queryClient = new QueryClient({
   },
 });
 
-function primeApiConnection(): void {
-  if (typeof document === "undefined" || typeof window === "undefined") return;
-  const apiBase = import.meta.env.VITE_API_BASE;
-  if (!apiBase) return;
-
-  let apiOrigin: string;
-  try {
-    apiOrigin = new URL(apiBase, window.location.href).origin;
-  } catch {
-    return;
-  }
-
-  if (apiOrigin === window.location.origin) return;
-
-  const rels: Array<["dns-prefetch" | "preconnect", string | null]> = [
-    ["dns-prefetch", null],
-    ["preconnect", "use-credentials"],
-  ];
-
-  rels.forEach(([rel, crossOrigin]) => {
-    const existing = document.head.querySelector(`link[rel=\"${rel}\"][href=\"${apiOrigin}\"]`);
-    if (existing) return;
-    const link = document.createElement("link");
-    link.rel = rel;
-    link.href = apiOrigin;
-    if (crossOrigin) {
-      link.crossOrigin = crossOrigin;
-    }
-    document.head.append(link);
-  });
-}
-
-primeApiConnection();
+preloadEntryRoute(window.location.pathname);
 startQualityMonitoring();
 
 if ("serviceWorker" in navigator) {

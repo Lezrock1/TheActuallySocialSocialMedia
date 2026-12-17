@@ -1,8 +1,8 @@
 import type { CircleRef, FeedPost, MediaType, PostVisibility } from "@app/shared";
-import { toPublicUser } from "./serializers.js";
+import { publicUserSelect, toPublicUser } from "./serializers.js";
 
 export const postWithCountsInclude = {
-  author: true,
+  author: { select: publicUserSelect },
   poll: { select: { id: true } },
   circle: { select: { id: true, name: true } },
   _count: { select: { replies: true, comments: true } },

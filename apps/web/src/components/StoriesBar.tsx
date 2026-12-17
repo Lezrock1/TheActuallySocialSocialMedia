@@ -12,6 +12,7 @@ import { STORY_REACTIONS } from "@app/shared";
 import type { MomentFeed, MomentPostItem, StoryGroup, StoryMeetup, StoryViewer } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { useViewerDrag } from "../lib/viewerDrag.js";
+import { useMediaPreview } from "../lib/useMediaPreview.js";
 import { getTimeZone } from "../lib/theme.js";
 import { mediaPosterUrl, mediaPreviewUrl, mediaUrl, preloadMediaKeys, preloadMediaUrl } from "../lib/upload.js";
 import Avatar from "./Avatar.js";
@@ -191,6 +192,7 @@ function StoryThumbnail({ imageKey, username }: { imageKey: string; username: st
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
+  const preview = useMediaPreview(imageKey, loaded, failed);
   return (
     <span className="friends-story-thumb relative block bg-gray-100">
       {!loaded && (
@@ -198,11 +200,12 @@ function StoryThumbnail({ imageKey, username }: { imageKey: string; username: st
           {username.slice(0, 1).toUpperCase()}
         </span>
       )}
-      {!previewFailed && (
+      {preview && !previewFailed && (
         <img
           src={mediaPreviewUrl(imageKey)}
           alt=""
           aria-hidden="true"
+          fetchPriority="low"
           loading="lazy"
           decoding="async"
           onError={() => setPreviewFailed(true)}
@@ -217,7 +220,7 @@ function StoryThumbnail({ imageKey, username }: { imageKey: string; username: st
           decoding="async"
           onLoad={() => setLoaded(true)}
           onError={() => setFailed(true)}
-          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ease-out ${loaded ? "opacity-100" : "opacity-0"}`}
+          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-150 ease-out ${loaded ? "opacity-100" : "opacity-0"}`}
         />
       )}
     </span>
@@ -494,7 +497,6 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
   }, [viewing, storyIndex, groups, viewersOpen]);
 
   useEffect(() => {
-    const storyKeysToWarm = groups.slice(0, loadingPolicy.preloadCount).map((group) => group.stories[0]?.imageKey ?? null);
     const keysToWarm: Array<string | null> = [];
     const adjacentStoryPreviews: string[] = [];
 
@@ -516,7 +518,6 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
       keysToWarm.push(...momentViewer.posts.slice(0, loadingPolicy.preloadCount).map((post) => post.mediaType === "video" ? null : post.imageKey));
     }
 
-    storyKeysToWarm.forEach((key) => { if (key) preloadMediaUrl(mediaPreviewUrl(key), { priority: "high" }); });
     adjacentStoryPreviews.forEach((key) => preloadMediaUrl(mediaPreviewUrl(key), { priority: "low" }));
     preloadMediaKeys(keysToWarm, { priority: viewing ? "high" : "low" });
   }, [groups, loadingPolicy.preloadCount, momentViewer, myMoment, storyIndex, viewing]);

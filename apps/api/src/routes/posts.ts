@@ -280,7 +280,13 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
 
       const [user, following, blockedIds, grants] =
         await Promise.all([
-          prisma.user.findUniqueOrThrow({ where: { id: viewerId } }),
+          prisma.user.findUniqueOrThrow({
+            where: { id: viewerId },
+            select: {
+              feedMode: true, filterFeedByMode: true, showShorts: true,
+              hiddenExternalPlatforms: true, lastSeenPostCreatedAt: true,
+            },
+          }),
           prisma.follow.findMany({
             where: { followerId: viewerId },
             select: { followeeId: true },
@@ -302,7 +308,10 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
         ? { text: { not: null }, imageKey: null }
         : format === "entertainment" ? { imageKey: { not: null } } : {};
       const fetchLimit = promoteActivity ? Math.min(limit * 3, 60) : limit;
-      const posts = await prisma.post.findMany({
+      // Both reads use the same permission and preference snapshot. External
+      // sources are served from the database, never awaited over the network.
+      const [posts, external] = await Promise.all([
+        prisma.post.findMany({
           where: {
             ...postFormat,
             AND: [
@@ -327,7 +336,12 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
           include: postWithCountsInclude,
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           take: fetchLimit + 1,
-        });
+        }),
+        externalFeedItems(viewerId, {
+          limit, cursor, authorIds, format, showShorts: user.showShorts,
+          hiddenExternalPlatforms: user.hiddenExternalPlatforms,
+        }),
+      ]);
 
       const fetchedBeyondWindow = posts.length > fetchLimit;
       const windowPosts = fetchedBeyondWindow ? posts.slice(0, fetchLimit) : posts;
@@ -343,7 +357,7 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
         // from followed Bluesky/Mastodon/YouTube profiles merge into the feed.
         void syncStaleExternalFollows(viewerId).catch(() => undefined);
       }
-      items.push(...(await externalFeedItems(viewerId, { limit, cursor, authorIds, format, showShorts: user.showShorts })));
+      items.push(...external);
 
       if (promoteActivity && items.length > 1) {
         const friendIds = following

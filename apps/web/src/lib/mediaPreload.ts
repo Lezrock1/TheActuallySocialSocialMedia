@@ -3,6 +3,12 @@ const warmedMediaUrls = new Set<string>();
 const MAX_WARMED_MEDIA_URLS = 2000;
 const MAX_KEYS_PER_SCAN = 12;
 
+export function constrainedConnection(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  return !!connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "slow-2g";
+}
+
 export interface PreloadMediaOptions {
   priority?: "high" | "low";
 }
@@ -14,6 +20,7 @@ function mediaUrlForKey(key: string): string {
 // Same request mode as a plain <img>, so the warmed response is reused from the HTTP cache.
 export function preloadMediaUrl(url: string, options: PreloadMediaOptions = {}): void {
   if (typeof window === "undefined" || !url || warmedMediaUrls.has(url)) return;
+  if (options.priority === "low" && constrainedConnection()) return;
   if (warmedMediaUrls.size >= MAX_WARMED_MEDIA_URLS) warmedMediaUrls.clear();
   warmedMediaUrls.add(url);
 
@@ -35,6 +42,7 @@ export function preloadMediaKeys(
 
 // Warm avatars near the start of the response while visible content gets priority.
 export function preloadAvatarsFromPayload(payload: unknown): void {
+  if (constrainedConnection()) return;
   const keys = new Set<string>();
   const stack: unknown[] = [payload];
   let visited = 0;
