@@ -29,10 +29,17 @@ test.beforeEach(async ({ context }, info) => {
 // worker and its generated, content-addressed dependency list.
 test("a fresh installation can show the login page offline after one visit", async ({ browser }) => {
   test.skip(!process.env.CI && process.env.E2E_USE_EXTERNAL_SERVERS !== "1", "Requires the built web app");
-  const fresh = await browser.newContext({ baseURL: WEB, serviceWorkers: "allow" });
+  // newContext inherits the test account unless storage is explicitly empty.
+  const fresh = await browser.newContext({
+    baseURL: WEB, serviceWorkers: "allow", storageState: { cookies: [], origins: [] },
+  });
   try {
     const page = await fresh.newPage();
+    const session = page.waitForResponse((response) =>
+      response.url() === `${API}/auth/me` && response.request().method() === "GET"
+    );
     await page.goto("/login");
+    expect((await session).status()).toBe(401);
     const title = page.getByRole("heading", { name: "Log in", exact: true });
     await expect(title).toBeVisible();
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 15_000 }).toBe(true);
@@ -62,7 +69,9 @@ test("a fresh installation can show the login page offline after one visit", asy
 });
 
 test("public registration, first follow and chat start recover from failed responses", async ({ browser, browserName }) => {
-  const guest = await browser.newContext({ baseURL: WEB, serviceWorkers: "block" });
+  const guest = await browser.newContext({
+    baseURL: WEB, serviceWorkers: "block", storageState: { cookies: [], origins: [] },
+  });
   try {
     const page = await guest.newPage();
     const username = `qa${browserName}${Date.now().toString(36)}`;
@@ -493,6 +502,9 @@ test("encrypted Snap reconnects after a lost response and reaches its recipient 
       expect((await retried.json()).snapId).toBe(snapId);
       return route.fulfill({ response: retried });
     });
+    const senderRegistration = page.waitForResponse((response) =>
+      response.url() === `${API}/users/me/encryption-keys` && response.request().method() === "POST"
+    );
     await page.goto("/snaps?camera=1&snapTo=mia");
     // This 1 x 1 BMP is decodable by both browsers but not accepted by /media.
     // Even when JPEG is larger, conversion has to happen before encryption.
@@ -503,6 +515,7 @@ test("encrypted Snap reconnects after a lost response and reaches its recipient 
     }
     await page.locator("#camera-file-picker").setInputFiles({ name: "tiny.bmp", mimeType: "image/bmp", buffer: bmp });
     await page.getByRole("button", { name: "Send Snap", exact: true }).click();
+    expect((await senderRegistration).status(), "Snap sender device registration").toBe(201);
     await expect(page.getByRole("status").filter({ hasText: "Your encrypted Snap is queued" })).toBeVisible();
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(page.getByRole("status").filter({ hasText: "Queued Snaps have been sent" })).toBeVisible();
