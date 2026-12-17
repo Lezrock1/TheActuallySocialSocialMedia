@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectSuggestions, SIGNAL_LIMIT, trainingExample, trainingKey } from "@app/shared";
+import { rankSuggestionCandidates, selectSuggestions, SIGNAL_LIMIT, trainingExample, trainingKey } from "@app/shared";
 import type { FeedItem } from "@app/shared";
 
 function post(id: string, authorId: string, text: string, hoursAgo: number): FeedItem {
@@ -90,6 +90,26 @@ describe("explicit training", () => {
     const more = card("pottery", "bob", "Throwing porcelain bowls", 4);
     expect(selectSuggestions([recent, other], [trainingExample(voted, "more")], "reader")[0].item.id).toBe("other");
     expect(selectSuggestions([recent, more], [trainingExample(hobby, "more")], "reader")[0].item.id).toBe("pottery");
+  });
+
+  it("ignores distribution tags in training and keeps the first four relevant tags", () => {
+    const sample = card("one", "sample", "#Shorts #YouTubeShorts #FYP #trending #pottery");
+    const plain = card("one", "sample", "#pottery");
+    expect(trainingExample(sample, "more")).toEqual(trainingExample(plain, "more"));
+    const noTopic = card("plain", "other", "#shorts #viral");
+    const relevant = card("seen", "person", "#pottery", 12);
+    const ranked = rankSuggestionCandidates([noTopic, relevant], [trainingExample(sample, "more")], "reader");
+    expect(ranked.map(p => p.item.id)).toEqual(["seen", "plain"]);
+    expect(ranked[1].learnedHours).toBe(0);
+  });
+
+  it("one swipe contributes only its strongest shared feature, even for the same creator", () => {
+    const example = card("sample", "hero", "#funny #comedy #satire");
+    const followup = card("joke", "hero", "#funny #comedy #satire");
+    const positive = trainingExample(example, "more");
+    const negative = trainingExample(example, "less");
+    expect(rankSuggestionCandidates([followup], [positive], "reader")[0].learnedHours).toBe(24);
+    expect(rankSuggestionCandidates([followup], [negative], "reader")[0].learnedHours).toBe(-24);
   });
 
   it("a left swipe hides just this post and demotes related work without blocking an author", () => {

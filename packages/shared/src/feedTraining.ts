@@ -65,6 +65,16 @@ const videoGroups: Record<string, string> = {
   "1": "film", "2": "cars", "10": "music", "15": "animals", "17": "sport", "19": "travel",
   "20": "gaming", "23": "comedy", "25": "news", "27": "education",
 };
+// These describe distribution or format, not a subject. A swipe on a
+// #shorts clip should teach its topic across formats. The independent
+// Shorts preference still decides whether short clips are eligible.
+const formatTags = new Set((
+  "short shorts ytshorts youtubeshorts youtubeshort shortvideo shortvideos shortsvideo ytshort " +
+  "reel reels insta instareels tiktok viral viralvideo viralshorts viralvideos trending trend trends trendingnow trendingvideo trendingshorts " +
+  "foryou foryoupage fyp fy fypシ explore explorepage feed recommended subscribe follow share repost " +
+  "video videos youtube bluesky mastodon"
+).split(" "));
+
 const common = new Set(("this that those these their they them with from some just into what when only really like best more " +
   "will have about make made than been your here today there would could should first every which where being after before " +
   "watch video post youtube mastodon bluesky share link shorts thread https " +
@@ -81,8 +91,8 @@ function getSignals(item: PickItem) {
   if (cached) return cached;
   const text = ((item.type === "post" ? item.post.text : item.external.text) ?? "")
     .slice(0, 1600).normalize("NFC").toLowerCase().replace(/https?:\/\/\S+|www\.\S+|@[\w.-]+/gu, " ");
-  const tags = extractHashtags(text).slice(0, 4);
-  const words = [...new Set(text.match(/[\p{L}\p{N}]+/gu) ?? [])].filter(word => !common.has(word));
+  const tags = extractHashtags(text).filter(tag => !formatTags.has(tag)).slice(0, 4);
+  const words = [...new Set(text.match(/[\p{L}\p{N}]+/gu) ?? [])].filter(word => !common.has(word) && !formatTags.has(word));
   const categories = new Set<string>();
   if (item.type === "external" && item.external.platform === "youtube") {
     const group = groups.get(videoGroups[item.external.videoCategoryId ?? ""]);
@@ -113,22 +123,33 @@ const weights = { tag: 24, group: 18, author: 9, word: 6 };
 // Older ratings fade. Repeated matches saturate so unrelated work still
 // has a chance to surface and one swipe never bans an entire creator.
 export function trainRanker(feedback: SuggestionFeedback[]) {
-  const strengths = new Map<string, number>();
-  let age = 0;
+  // Count each swipe once per candidate, using its strongest shared
+  // feature. Multiple tags on a single video must not outweigh a pattern
+  // repeated across several independent choices.
+  const examplesBySignal = new Map<string, number[]>();
+  const votes: number[] = [];
   for (const { vote, signals } of feedback) {
     if (!signals?.length) continue;
-    const weight = (vote === "more" ? 1 : -1) * Math.pow(0.5, age++ / 32);
-    for (const feature of signals) strengths.set(feature, (strengths.get(feature) ?? 0) + weight);
-  }
-  return (item: PickItem) => {
-    if (strengths.size === 0) return 0;
-    let hours = 0;
-    for (const signal of getSignals(item)) {
-      const match = strengths.get(signal);
-      if (!match) continue;
-      const kind = signal.split(":")[0] as keyof typeof weights;
-      hours += weights[kind] * Math.max(-2, Math.min(2, match));
+    const index = votes.length;
+    votes.push((vote === "more" ? 1 : -1) * Math.pow(0.5, index / 32));
+    for (const signal of signals) {
+      const examples = examplesBySignal.get(signal);
+      if (examples) examples.push(index);
+      else examplesBySignal.set(signal, [index]);
     }
+  }
+  const strongest = new Uint8Array(votes.length);
+  return (item: PickItem) => {
+    if (votes.length === 0) return 0;
+    strongest.fill(0);
+    for (const signal of getSignals(item)) {
+      const examples = examplesBySignal.get(signal);
+      if (!examples) continue;
+      const weight = weights[signal.split(":")[0] as keyof typeof weights];
+      for (const index of examples) strongest[index] = Math.max(strongest[index], weight);
+    }
+    let hours = 0;
+    for (let i = 0; i < strongest.length; i++) hours += votes[i] * strongest[i];
     return Math.max(-60, Math.min(60, hours));
   };
 }
