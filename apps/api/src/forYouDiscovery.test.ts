@@ -73,7 +73,10 @@ describe("public For You suggestions", () => {
   it("finds less frequent travel videos without repeating the training examples or crowding out new work", () => {
     const video = (i: number, days: number, travel: boolean) => post("video-" + i, {
       platform: "youtube", profileUrl: "https://www.youtube.com/@creator" + i,
-      videoCategoryId: travel ? "19" : "24", text: travel ? "Episode " + i : "Programme " + i,
+      videoCategoryId: travel ? "19" : "24",
+      // Reproduce real cross-category noise. The first four examples and
+      // new unrelated uploads share a format tag the other trips lack.
+      text: travel && i >= 104 ? "Episode " + i : "Video " + i + " #shorts #fyp",
       publishedAt: new Date(now - days * 86_400_000).toISOString(),
     });
     const current = Array.from({ length: 60 }, (_, i) => video(i, 0, false));
