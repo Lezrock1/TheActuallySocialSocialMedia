@@ -88,6 +88,8 @@ export default function Sheet({
     function onKeyDown(event: KeyboardEvent) {
       const sheets = document.querySelectorAll("[data-app-overlay] > [role='dialog']");
       if (!sheet || sheets.item(sheets.length - 1) !== sheet) return;
+      // A native photo dialog can be above this sheet (e.g. in For You).
+      if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
       if (event.target instanceof HTMLElement && event.target.getAttribute("aria-autocomplete") === "list") {
         const popup = document.getElementById(event.target.getAttribute("aria-controls") ?? "");
         if (popup?.getAttribute("role") === "listbox" && !sheet.contains(popup)) return;

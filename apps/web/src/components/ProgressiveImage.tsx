@@ -21,12 +21,13 @@ export default function ProgressiveImage({ mediaKey, className = "", priority = 
   }, [mediaKey]);
 
   if (previewFailed && !framed) {
-    return <img src={mediaUrl(mediaKey)} alt="" loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "low"} decoding="async" onLoad={() => setLoaded(true)} className={`${className} w-full object-cover`} />;
+    return <img draggable={false} src={mediaUrl(mediaKey)} alt="" loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "low"} decoding="async" onLoad={() => setLoaded(true)} className={`${className} w-full object-cover`} />;
   }
 
   return (
     <div className={`relative overflow-hidden ${framed ? "feed-image-frame" : "bg-gray-100"} ${className}`}>
       {!previewFailed && <img
+        draggable={false}
         src={mediaPreviewUrl(mediaKey)}
         alt=""
         aria-hidden="true"

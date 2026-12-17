@@ -182,8 +182,12 @@ export default function FeedPage() {
   useEffect(() => {
     function updateScrollMargin() {
       if (!feedListRef.current) return;
-      const rect = feedListRef.current.getBoundingClientRect();
-      setVirtualScrollMargin(Math.round(rect.top + window.scrollY));
+      // Measure layout positions, independent of temporary pull and route transforms.
+      let top = 0;
+      for (let node: HTMLElement | null = feedListRef.current; node; node = node.offsetParent as HTMLElement | null) {
+        top += node.offsetTop;
+      }
+      setVirtualScrollMargin(top);
     }
     updateScrollMargin();
     window.addEventListener("resize", updateScrollMargin);
@@ -241,7 +245,10 @@ export default function FeedPage() {
     return () => cancelAnimationFrame(frame);
   }, [feedRows.length, virtualScrollMargin]);
   const virtualRows = rowVirtualizer.getVirtualItems();
-  const firstMediaIndex = feedRows.findIndex((row) => row.kind === "post" && row.item.post.imageKey !== null);
+  const firstMediaIndex = feedRows.findIndex((row) =>
+    (row.kind === "post" && row.item.post.imageKey) ||
+    (row.kind === "external" && (row.item.external.mediaUrl || row.item.external.thumbnailUrl))
+  );
 
   useEffect(() => {
     const cursor = lastPage?.nextCursor;
@@ -307,8 +314,7 @@ export default function FeedPage() {
   return (
     <div ref={pageRef} {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0">
       <PullToRefresh onRefresh={async () => {
-        setPages([]);
-        setLoadMoreError(false);
+        onFeedChanged();
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["feed", "first"] }),
           queryClient.invalidateQueries({ queryKey: ["stories"] }),
@@ -383,7 +389,8 @@ export default function FeedPage() {
                   compact
                 />
               ) : row.kind === "external" ? (
-                <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])} compact />
+                <ExternalPostCard item={row.item.external} onRepostChanged={() => setPages([])}
+                  mediaPriority={virtualRow.index === firstMediaIndex} compact />
               ) : (
                 <div className="pb-3">
                   <FollowActivityCard item={row.item} />

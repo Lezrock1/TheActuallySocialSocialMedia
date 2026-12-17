@@ -22,7 +22,7 @@ import { detectPostLanguage } from "../lib/translationLanguage.js";
 import type { TranslationLanguage } from "@app/shared";
 import ReportButton from "./ReportButton.js";
 import AppDialog from "./AppDialog.js";
-import ImageLightbox from "./ImageLightbox.js";
+import { PhotoButton } from "./ImageLightbox.js";
 import { warmProfile } from "../lib/prefetch.js";
 
 const languageCodes: Record<string, string> = {
@@ -59,7 +59,6 @@ function PostCard({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [photoOpen, setPhotoOpen] = useState(false);
   const [selfieOpen, setSelfieOpen] = useState(false);
   const queryClient = useQueryClient();
   const { data: translationPreferences } = useQuery({
@@ -176,50 +175,56 @@ function PostCard({
     </div>
   );
 
+  const media = post.imageKey && (post.mediaType === "video" ? (
+    <PostVideo key={`${post.id}:${post.imageKey}`} mediaKey={post.imageKey} priority={mediaPriority} framed={compact} />
+  ) : (
+    <PhotoButton mediaKey={post.imageKey} label={`Enlarge photo by @${post.author.username}`}
+      className="feed-card-media mt-2 w-full rounded-lg text-left">
+      <ProgressiveImage mediaKey={post.imageKey} className="rounded-lg" priority={mediaPriority} framed={compact} />
+    </PhotoButton>
+  ));
+
   return (
     <article className={compact ? "feed-entry" : `${card} ${seen ? "opacity-60" : ""}`}
-      data-post-format={compact && !post.imageKey && !post.pollId ? "text" : undefined}>
-      <div className={compact ? "feed-entry-header gap-2" : "mb-2 flex items-center justify-between"}>
-        <div className="flex min-w-0 items-center gap-2">
-          <Link to={`/u/${post.author.username}`} title={`@${post.author.username}`}
-            onPointerDown={() => warmProfile(queryClient, post.author.username)}
-            onMouseEnter={() => warmProfile(queryClient, post.author.username)}
-            className="pressable flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg text-sm">
-            <Avatar avatarKey={post.author.avatarKey} username={post.author.username} size={compact ? 39 : 36} />
-            <span className="min-w-0">
-              <span className="flex items-center gap-1">
-                <span className={compact ? "feed-byline truncate" : "truncate font-semibold"}>{compact && post.author.displayName || `@${post.author.username}`}</span>
-                {post.author.joinedByInvitation && <InvitationBadge />}
+      data-post-format={compact ? media ? "media" : post.pollId ? "poll" : "text" : undefined}>
+      {compact && media}
+      <div className={compact ? "feed-entry-details" : "contents"}>
+        <div className={compact ? "feed-entry-header gap-2" : "mb-2 flex items-center justify-between"}>
+          <div className="flex min-w-0 items-center gap-2">
+            <Link to={`/u/${post.author.username}`} title={`@${post.author.username}`}
+              onPointerDown={() => warmProfile(queryClient, post.author.username)}
+              onMouseEnter={() => warmProfile(queryClient, post.author.username)}
+              className={compact ? "feed-author" : "pressable flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg text-sm"}>
+              <span className={compact ? "feed-author-avatar" : "shrink-0"}>
+                <Avatar avatarKey={post.author.avatarKey} username={post.author.username} size={36} />
               </span>
-              {compact && post.author.displayName && <span className="block truncate text-[13px] text-gray-500">@{post.author.username}</span>}
-            </span>
-          </Link>
-          {post.visibility === "close_friends" && (
-            <span className="rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-800">
-              Close friends
-            </span>
-          )}
-          {post.visibility === "circle" && (
-            <span className="max-w-[9rem] truncate rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-800">
-              {post.circle?.name ?? "Private"}
-            </span>
-          )}
+              <span className={compact ? "feed-author-name" : "min-w-0"}>
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className={compact ? "feed-byline truncate" : "truncate font-semibold"}>{compact && post.author.displayName || `@${post.author.username}`}</span>
+                  {post.author.joinedByInvitation && <InvitationBadge />}
+                </span>
+                {compact && post.author.displayName && <span className="feed-author-handle truncate">@{post.author.username}</span>}
+              </span>
+            </Link>
+            {post.visibility === "close_friends" && (
+              <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-medium text-green-800">
+                Close friends
+              </span>
+            )}
+            {post.visibility === "circle" && (
+              <span className="max-w-[42%] truncate rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-800">
+                {post.circle?.name ?? "Private"}
+              </span>
+            )}
+          </div>
+          {compact ? publishedAt : isOwn ? (
+            <button onClick={() => setDeleteDialogOpen(true)} className={btnDanger}>Delete</button>
+          ) : report}
         </div>
-        {compact ? publishedAt : isOwn ? (
-          <button onClick={() => setDeleteDialogOpen(true)} className={btnDanger}>Delete</button>
-        ) : report}
+        {caption}
       </div>
-      {(!compact || !post.imageKey) && caption}
       {post.pollId && <PollCard pollId={post.pollId} />}
-      {post.imageKey && post.mediaType === "video" ? (
-        <PostVideo key={`${post.id}:${post.imageKey}`} mediaKey={post.imageKey} priority={mediaPriority} framed={compact} />
-      ) : post.imageKey && (
-        <button type="button" aria-label={`Enlarge photo by @${post.author.username}`} onClick={() => setPhotoOpen(true)} className="feed-card-media mt-2 block w-full cursor-zoom-in rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600">
-          <ProgressiveImage mediaKey={post.imageKey} className="rounded-lg" priority={mediaPriority} framed={compact} />
-        </button>
-      )}
-      {compact && post.imageKey && caption}
-      {photoOpen && post.imageKey && <ImageLightbox mediaKey={post.imageKey} onClose={() => setPhotoOpen(false)} />}
+      {!compact && media}
       <AiChatPanel
         postId={post.id}
         compact={compact}

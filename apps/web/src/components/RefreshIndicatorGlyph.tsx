@@ -154,13 +154,17 @@ export default function RefreshIndicatorGlyph({
       )}
       {bird === "flappy" && (
         <g shapeRendering="crispEdges">
-          <path d="M58 50h10V40h10V30h40v10h10v10h10v20h-10v10h-10v10H80V80H70V70H60V60H50V50Z" fill="currentColor" />
-          <path d="M60 60H40V50H30v20h10v10h20V70h8v-7h-8Z" fill="#d7ae2e" />
-          <path className={wingClassName} d="M78 60H68V50H58V45H48V55H40V65H50V72H68V68h10Z" fill="#fff4d5" />
-          <path d="M140 53h10v5h10v10h-10v5h-10Z" fill="#ef7948" />
-          <path d="M108 38h12v12h-12Z" fill="#fffaf0" />
-          <path d="M115 41h5v5h-5Z" fill="#26343b" />
-          <path d="M88 74h18v6H88Z" fill="#e3bd4d" />
+          <path d="M56 52H32v-8H20v12h8v8h12v8h24Z" fill="#7057d9" />
+          <path d="M80 24h40v8h12v12h8v28h-8v12h-12v8H72v-8H56v-8H44V60h12v-8h8V36h16Z" fill="currentColor" />
+          <path d="M56 76h20v8h44v8H72v-8H56Z" fill="#913512" opacity=".27" />
+          <path d="M140 52h12v6h12v6h-12v6h-12Z" fill="#fa7337" />
+          <path d="M110 35h15v17h-15Z" fill="#fffdf3" />
+          <path d="M116 39h9v10h-9Z" fill="#252036" />
+          <path d="M102 57h13v6h-13Z" fill="#f88548" />
+          <g className={wingClassName}>
+            <path d="M95 57H80V45H63v-8H40v19h8v11h10v8h25v-6h12Z" fill="#5649c2" />
+            <path d="M89 57H76v-9H60v-7H44v11h8v8h12v6h15v-5h10Z" fill="#b3c9ff" />
+          </g>
         </g>
       )}
     </svg>
