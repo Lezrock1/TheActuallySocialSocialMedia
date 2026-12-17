@@ -4,7 +4,7 @@ const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
 const RELEASE = import.meta.env.VITE_RELEASE || "development";
 
 const routeNames: ReadonlyMap<string, QualityRoute> = new Map([
-  ["", "friends"], ["news", "news"], ["snaps", "snaps"], ["dms", "chats"],
+  ["", "friends"], ["for-you", "friends"], ["news", "news"], ["snaps", "snaps"], ["dms", "chats"],
   ["people", "people"], ["u", "profile"], ["post", "post"], ["tags", "tag"],
   ["settings", "settings"], ["login", "auth"], ["register", "auth"], ["reset-password", "auth"],
   ["notifications", "notifications"], ["invitations", "invitations"], ["circles", "circles"], ["dashboard", "dashboard"],

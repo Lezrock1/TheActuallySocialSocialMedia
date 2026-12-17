@@ -1,5 +1,5 @@
 import { extractHashtags } from "./hashtags.js";
-import type { ExternalFeedPost, FeedItem, SuggestionFeedback } from "./index.js";
+import type { ExternalFeedPost, FeedItem, FeedMode, SuggestionFeedback } from "./index.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -7,7 +7,7 @@ export function externalSuggestionKey(post: ExternalFeedPost): string {
   return JSON.stringify([post.platform, post.externalId, post.platform === "mastodon" ? post.url : null]);
 }
 
-export function rankSuggestionCandidates(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string) {
+export function rankSuggestionCandidates(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string, mode: FeedMode = "classic") {
   const votes = new Map(feedback.map(({ key, vote }) => [key, vote]));
   return items.flatMap((item) => {
     if (item.type === "follow" || (item.type === "post" && item.post.author.id === viewerId)) return [];
@@ -21,6 +21,9 @@ export function rankSuggestionCandidates(items: FeedItem[], feedback: Suggestion
     const key = topic ? `topic:${topic}` : source;
     const vote = votes.get(key);
     if (vote === "less") return [];
+    const media = item.type === "post" ? !!item.post.imageKey
+      : !!item.external.mediaUrl || !!item.external.thumbnailUrl || item.external.platform === "youtube";
+    const matchesMode = mode === "reading" ? !!text?.trim() && !media : mode === "entertainment" && media;
     return [{
       item,
       source,
@@ -28,28 +31,33 @@ export function rankSuggestionCandidates(items: FeedItem[], feedback: Suggestion
       context: topic ? `#${topic}` : item.type === "post"
         ? `@${item.post.author.username}` : item.external.authorName ?? item.external.authorHandle,
       vote,
-      score: Date.parse(item.createdAt) + (vote === "more" ? 36 * HOUR_MS : 0),
+      matchesMode,
+      score: Date.parse(item.createdAt) + ((vote === "more" ? 36 : 0) + (matchesMode ? 12 : 0)) * HOUR_MS,
     }];
   }).sort((a, b) => b.score - a.score);
 }
 
-export function selectSuggestions(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string) {
-  const candidates = rankSuggestionCandidates(items, feedback, viewerId);
-
-  const sources = new Map<string, number>();
+export function selectSuggestions(items: FeedItem[], feedback: SuggestionFeedback[], viewerId: string, mode: FeedMode = "classic") {
+  const candidates = rankSuggestionCandidates(items, feedback, viewerId, mode);
   const seen = new Set<string>();
-  const results: typeof candidates = [];
+  const sources = new Set<string>();
+  const first: typeof candidates = [];
+  const seconds: typeof candidates = [];
+  const repeated = new Set<string>();
+  // Give each source a turn before filling empty places with a second post.
   for (const candidate of candidates) {
-    const item = candidate.item;
-    const content = item.type === "post"
-      ? item.id
-      : externalSuggestionKey(item.external);
-    const count = sources.get(candidate.source) ?? 0;
-    if (count >= 2 || seen.has(content)) continue;
-    results.push(candidate);
-    seen.add(content);
-    sources.set(candidate.source, count + 1);
-    if (results.length === 6) break;
+    const { item, source } = candidate;
+    const id = item.type === "post" ? `post:${item.id}` : externalSuggestionKey(item.external);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (!sources.has(source)) {
+      sources.add(source);
+      first.push(candidate);
+      if (first.length === 6) break;
+    } else if (!repeated.has(source)) {
+      repeated.add(source);
+      seconds.push(candidate);
+    }
   }
-  return results;
+  return [...first, ...seconds].slice(0, 6);
 }

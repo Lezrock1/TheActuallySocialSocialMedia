@@ -332,7 +332,7 @@ export function RouteSkeleton() {
   const { pathname } = useLocation();
   return (
     <div aria-busy="true" className="app-content app-page" data-feed-mode={pathname === "/" ? "classic" : undefined}>
-      <HeaderSkeleton feed={pathname === "/" || pathname === "/news"} />
+      <HeaderSkeleton feed={pathname === "/" || pathname === "/news" || pathname === "/for-you"} />
       {routeBody(pathname)}
     </div>
   );

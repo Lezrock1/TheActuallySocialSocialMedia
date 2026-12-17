@@ -6,6 +6,7 @@ import { constrainedConnection } from "./mediaPreload.js";
 // Dynamic imports share the chunks that React.lazy uses in App.tsx, so warming them removes the loading flash on first visit.
 const chunkLoaders: Record<string, () => Promise<unknown>> = {
   "/": () => import("../pages/FeedPage.js"),
+  "/for-you": () => import("../pages/ForYouPage.js"),
   "/news": () => import("../pages/NewsPage.js"),
   "/snaps": () => import("../pages/SnapsPage.js"),
   "/dms": () => import("../pages/DMsPage.js"),

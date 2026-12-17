@@ -909,6 +909,95 @@ test.describe("Forum touch", () => {
   });
 });
 
+test.describe("Forum preferences", () => {
+  // Each test browser is a new device. Keep layout tests separate from the
+  // accounts that exercise encryption and the real per-account device limit.
+  test.use({ storageState: ".auth/ivy.json" });
+
+  test("Feed settings keep the centered column, scroll range and last choice during rapid saves", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1496, height: 888 });
+    const preferences = {
+      feedMode: "classic", filterFeedByMode: false, suggestionsEnabled: true, showShorts: true,
+      forYouDiscoveryPlatforms: [], forYouDailyMinutes: 10, suggestionRevision: 0, suggestionFeedback: [],
+    };
+    const writes = [];
+    const createdAt = new Date().toISOString();
+    await page.route(`${API}/media/mode-check.png*`, (route) => route.fulfill({ path: image, headers: problem.headers }));
+    await page.route(/\/feed\?/, (route) => route.fulfill({
+      headers: problem.headers, json: {
+        items: [{ type: "post", id: "mode-check", createdAt, post: {
+          id: "mode-check", author: { id: "creator", username: "creator", avatarKey: null, displayName: "Creator" },
+          text: "A photo for the weekend", mediaType: "image", imageKey: "mode-check.png", createdAt, visibility: "public",
+          replyCount: 0, commentCount: 0, factCheckCount: 0,
+        } }],
+        nextCursor: null, caughtUp: false, boundaryIndex: null,
+      },
+    }));
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    await page.route(`${API}/feed/preferences`, async (route) => {
+      const method = route.request().method();
+      if (method === "GET") return route.fulfill({ json: preferences, headers: problem.headers });
+      if (method !== "PATCH") return route.continue();
+      const patch = route.request().postDataJSON();
+      writes.push(patch.feedMode);
+      if (writes.length === 1) await gate;
+      Object.assign(preferences, patch);
+      return route.fulfill({ status: 204, headers: problem.headers });
+    });
+    await page.goto("/");
+    const header = page.locator(".app-page-header");
+    await page.getByRole("button", { name: "Write a post", exact: true }).click();
+    const post = page.getByRole("dialog", { name: "New post" });
+    await expect(post).toBeVisible();
+    const [column, composer, nav] = await Promise.all([
+      header.boundingBox(), post.boundingBox(), page.getByRole("navigation", { name: "Primary navigation" }).boundingBox(),
+    ]);
+    expect(Math.abs(column.x + column.width / 2 - composer.x - composer.width / 2)).toBeLessThan(1);
+    expect(nav.x).toBeLessThan(24);
+    await post.getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Feed settings", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "Feed settings" });
+    const option = (name) => settings.getByRole("button", { name, exact: true });
+    await expect(option("Classic")).toHaveAttribute("aria-pressed", "true");
+    await settings.evaluate((sheet) => Promise.all(sheet.getAnimations().map((animation) => animation.finished)));
+    const box = await option("Classic").boundingBox();
+    try {
+      for (const mode of ["Reading", "Entertainment", "Classic", "Reading"]) {
+        await option(mode).click();
+        await expect(option(mode)).toHaveAttribute("aria-pressed", "true");
+        expect(await option("Classic").boundingBox()).toEqual(box);
+      }
+      await expect.poll(() => writes.length).toBe(1);
+    } finally {
+      release();
+    }
+    await expect.poll(() => preferences.feedMode === "reading" && writes.length === 4).toBe(true);
+    await expect(page.locator("[data-feed-mode]")).toHaveAttribute("data-feed-mode", "reading");
+
+    await page.setViewportSize({ width: 1280, height: 515 });
+    await settings.getByText("Platforms in Forum", { exact: true }).click();
+    await option("Entertainment").click();
+    const body = settings.locator(".sheet-body");
+    await expect.poll(() => body.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop;
+    })).toBeGreaterThan(100);
+    await expect(settings.getByLabel("Daily time limit")).toBeInViewport();
+    await settings.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(settings).toHaveCount(0);
+    await expect(page.locator("html")).not.toHaveCSS("overflow-y", "hidden");
+    await expect(page.locator("[data-feed-mode]")).toHaveAttribute("data-feed-mode", "entertainment");
+    const frame = page.locator(".feed-image-frame");
+    await expect(frame).toBeVisible();
+    await expect.poll(() => frame.evaluate((element) => {
+      const image = element.querySelector("img:not([aria-hidden])");
+      return image?.naturalWidth > 0 && image.clientHeight > 160 && image.clientHeight === element.clientHeight;
+    })).toBe(true);
+  });
+});
+
 test("For You adds public posts after Forum and keeps the daily limit on reopening", async ({ page, context }) => {
   const preferencePath = `${API}/feed/preferences`;
   const previous = await context.request.get(preferencePath).then((response) => response.json());
@@ -974,22 +1063,25 @@ test("For You adds public posts after Forum and keeps the daily limit on reopeni
     expect(saved).toMatchObject({ forYouDailyMinutes: 5, forYouDiscoveryPlatforms: platforms });
 
     await settings.getByRole("button", { name: "Close", exact: true }).click();
-    await page.getByRole("button", { name: "For You", exact: true }).click();
-    const forYou = page.getByRole("dialog", { name: "For You", exact: true });
+    const views = page.getByRole("navigation", { name: "Feed views" });
+    await views.getByRole("link", { name: "News", exact: true }).click();
+    await expect(views.getByRole("heading", { name: "News" })).toBeVisible();
+    await views.getByRole("link", { name: "For You", exact: true }).click();
+    const forYou = page.getByRole("main", { name: "For You", exact: true });
     await expect(forYou.getByRole("timer")).toBeVisible();
     const discovery = forYou.getByRole("region", { name: "Public discovery" });
-    const scrollToEnd = () => discovery.evaluate((region) => {
-      let scroller = region.parentElement;
-      while (scroller && !["auto", "scroll"].includes(getComputedStyle(scroller).overflowY)) {
-        scroller = scroller.parentElement;
-      }
-      if (!scroller) throw new Error("For You has no scroll container");
-      scroller.scrollTop = scroller.scrollHeight;
+    const scrollToEnd = () => discovery.evaluate(() => {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
     });
     await scrollToEnd();
     await expect(discovery.getByText("Discovery sample 1", { exact: true })).toBeVisible();
     await expect(discovery.getByText("Discovery sample 8", { exact: true })).toBeVisible();
-    // Closing a photo from a sheet should leave its parent and its limit intact.
+    const less = discovery.getByRole("button", { name: "Less like Public creator", exact: true }).first();
+    await less.click();
+    await expect(discovery.getByText("Discovery sample 1", { exact: true })).toHaveCount(0);
+    await forYou.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(discovery.getByText("Discovery sample 1", { exact: true })).toBeVisible();
+    // Closing a photo from a recommendation should leave its parent and its limit intact.
     await discovery.getByRole("button", { name: "Enlarge photo by @fixture" }).tap();
     const photo = page.getByRole("dialog", { name: "Photo", exact: true });
     await expect(photo.getByRole("img")).toHaveAttribute("src", `${WEB}/apple-touch-icon.png`);
@@ -1001,9 +1093,9 @@ test("For You adds public posts after Forum and keeps the daily limit on reopeni
     await expect(forYou.getByRole("link", { name: /on YouTube/ }).first()).toHaveAttribute("href", /^https:\/\/example\.test\/youtube/);
 
     limitReached = true;
-    await forYou.getByRole("button", { name: "Close", exact: true }).click();
+    await views.getByRole("link", { name: "Forum", exact: true }).click();
     await expect(page.getByText("Discovery sample 1", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "For You", exact: true }).click();
+    await views.getByRole("link", { name: "For You", exact: true }).click();
     await expect(forYou.getByRole("status")).toContainText("You’ve reached your For You limit");
     await expect(forYou.getByRole("region", { name: "Public discovery" })).toHaveCount(0);
   } finally {

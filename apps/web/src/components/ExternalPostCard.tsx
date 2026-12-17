@@ -15,10 +15,11 @@ import FeedPostComments from "./FeedPostComments.js";
 import LinkedMentions from "./LinkedMentions.js";
 
 /** Feed card for a post from a followed Bluesky/Mastodon/YouTube profile. */
-export default function ExternalPostCard({ item, onRepostChanged, compact = false, mediaPriority = false }: {
+export default function ExternalPostCard({ item, onRepostChanged, compact = false, mediaPriority = false, discovery = false }: {
   item: ExternalFeedPost;
   onRepostChanged?: () => void;
   compact?: boolean;
+  discovery?: boolean;
   mediaPriority?: boolean;
 }) {
   const meta = PLATFORM_META[item.platform];
@@ -40,7 +41,7 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
     },
   });
   const publishedAt = <PostTime value={item.publishedAt} compact={compact} />;
-  const repostControl = item.platform !== "twitch" && (
+  const repostControl = !discovery && item.platform !== "twitch" && (
     <button
       type="button"
       title={reposted ? "Undo repost" : "Repost to your followers"}

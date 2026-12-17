@@ -27,6 +27,25 @@ describe("For You", () => {
     expect(selectSuggestions(items, [], "viewer").map(({ item }) => item.id)).toEqual(["fresh", "second", "old"]);
   });
 
+  it("prefers reading or media without dropping other formats or overriding explicit feedback", () => {
+    const photo = post("photo", "dani", "A quiet view", 4);
+    if (photo.type !== "post") throw new Error("Missing test post");
+    photo.post.imageKey = "sample";
+    const recent = [items[0], photo, post("story", "emma", "A longer read", 5)];
+    const ids = (mode: "reading" | "entertainment" | "classic") =>
+      selectSuggestions(recent, [], "viewer", mode).map(({ item }) => item.id);
+    expect(ids("classic")).toEqual(["fresh", "photo", "story"]);
+    expect(ids("reading")).toEqual(["fresh", "story", "photo"]);
+    expect(ids("entertainment")).toEqual(["photo", "fresh", "story"]);
+    const votes = [{ key: "person:dani", vote: "less" as const }];
+    expect(selectSuggestions(recent, votes, "viewer", "entertainment").map(({ item }) => item.id)).toEqual(["fresh", "story"]);
+  });
+
+  it("shows a first post from every available author before repeating a source", () => {
+    const recent = [items[0], items[0], post("another", "alex", "Another post", 1), items[1], items[2]];
+    expect(selectSuggestions(recent, [], "viewer").map(({ item }) => item.id)).toEqual(["fresh", "second", "old", "another"]);
+  });
+
   it("applies less feedback to matching topics across authors", () => {
     const ordered = selectSuggestions(items, [{ key: "topic:architecture", vote: "less" }], "viewer");
     expect(ordered.map(({ item }) => item.id)).toEqual(["fresh"]);

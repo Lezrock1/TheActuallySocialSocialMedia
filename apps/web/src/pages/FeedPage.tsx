@@ -17,8 +17,7 @@ import StoriesBar from "../components/StoriesBar.js";
 import PostCard from "../components/PostCard.js";
 import ExternalPostCard from "../components/ExternalPostCard.js";
 import { useFeedSourcePreferences } from "../components/FeedSourceSettings.js";
-import FeedControls from "../components/FeedControls.js";
-import FeedSuggestions from "../components/FeedSuggestions.js";
+import FeedControls, { FeedSettingsButton } from "../components/FeedControls.js";
 import { useFeedPreferences } from "../lib/feedPreferences.js";
 import Avatar from "../components/Avatar.js";
 import PullToRefresh from "../components/PullToRefresh.js";
@@ -104,7 +103,6 @@ export default function FeedPage() {
   pagesRef.current = pages;
   const [musicOpen, setMusicOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [postSuccess, setPostSuccess] = useState(false);
   const postSuccessTimeoutRef = useRef<number | null>(null);
   const feedListRef = useRef<HTMLDivElement>(null);
@@ -322,24 +320,13 @@ export default function FeedPage() {
         ]);
       }} />
       <div ref={introRef} className="flow-root">
-        <PageHeader title="Forum" leading={<FeedViews onLeaveForum={trackScroll}>
-          {feedPreferences?.suggestionsEnabled && (
-            <button type="button" className="feed-view-link pressable" aria-haspopup="dialog"
-              aria-expanded={suggestionsOpen} onClick={() => setSuggestionsOpen(true)}>For You</button>
-          )}
-        </FeedViews>} onMusic={() => setMusicOpen(true)} tools={(
+        <PageHeader title="Forum" leading={<FeedViews onLeaveForum={trackScroll} />} onMusic={() => setMusicOpen(true)} tools={(
           <div className="feed-tools">
             <button type="button" aria-label="Open music" title="Music" aria-haspopup="dialog" aria-expanded={musicOpen}
               onClick={() => setMusicOpen(true)} className="desktop-music friends-quick-tool pressable">
               <MusicIcon />
             </button>
-            <button type="button" aria-label="Feed settings" title="Feed settings" aria-haspopup="dialog" aria-expanded={sourcesOpen}
-              onClick={() => setSourcesOpen(true)} data-marked={sourcesFiltered} className="friends-quick-tool pressable">
-              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="22" height="22" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
-                <path d="M3 7h3m6 0h9M3 17h9m6 0h3" />
-                <circle cx="9" cy="7" r="2.8" /><circle cx="15" cy="17" r="2.8" />
-              </svg>
-            </button>
+            <FeedSettingsButton open={sourcesOpen} marked={sourcesFiltered} onClick={() => setSourcesOpen(true)} />
             <PostComposer onPublished={onPublished} musicOpen={musicOpen} onMusic={() => setMusicOpen(true)} />
           </div>
         )} />
@@ -352,15 +339,6 @@ export default function FeedPage() {
         {user && <Sheet open={sourcesOpen} title="Feed settings" className="feed-settings-sheet" tall onClose={() => setSourcesOpen(false)}>
           <FeedControls userId={user.id} hiddenCount={sourcePreferences?.hiddenPlatforms.length} onFeedChanged={onFeedChanged} />
         </Sheet>}
-        {user && feedPreferences?.suggestionsEnabled && (
-          <Sheet open={suggestionsOpen} title="For You" onClose={() => setSuggestionsOpen(false)} tall>
-            <FeedSuggestions userId={user.id} preferences={feedPreferences} onOpenSettings={() => {
-              setSuggestionsOpen(false);
-              setSourcesOpen(true);
-            }} />
-          </Sheet>
-        )}
-
         {firstPageQuery.isLoading && <CardListSkeleton rows={3} compact />}
         {firstPageQuery.isError && (
           <p role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
