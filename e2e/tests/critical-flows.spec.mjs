@@ -948,9 +948,18 @@ test.describe("Forum touch", () => {
     let requests = 0;
     let release;
     const hold = new Promise((resolve) => { release = resolve; });
+    const author = { id: "reader", username: "reader", displayName: "Reader", avatarKey: null };
+    const photo = (id) => {
+      const createdAt = new Date().toISOString();
+      return { type: "post", id, createdAt, post: { id, author, text: id, createdAt, visibility: "public",
+        imageKey: "refresh-view.png", mediaType: "image", replyCount: 0, commentCount: 0, factCheckCount: 0 } };
+    };
+    const photos = ["Earlier", "Older", "Oldest"].map(photo);
+    await page.route(/\/media\/refresh-view\.png/, (route) => route.fulfill({ path: image, headers: problem.headers }));
     await page.route(/\/feed\?/, async (route) => {
       if (++requests === 4) await hold;
-      await route.fulfill({ headers: problem.headers, json: { items: [], nextCursor: null, caughtUp: true, boundaryIndex: null } });
+      const items = requests > 4 ? [photo("Newest"), ...photos] : photos;
+      await route.fulfill({ headers: problem.headers, json: { items, nextCursor: null, caughtUp: true, boundaryIndex: null } });
     });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
@@ -980,6 +989,22 @@ test.describe("Forum touch", () => {
     await expect(indicator).toHaveAttribute("data-phase", "idle");
     await expect(page.locator(".app-page[data-refresh]")).toHaveCSS("transform", "none");
     expect(requests).toBe(4);
+    // A cached photo can be measured before WebKit delivers the next scroll
+    // event. The previous row's offset must not be added back after the jump.
+    await page.evaluate(() => window.scrollTo({ top: 410, behavior: "instant" }));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(410);
+    await forum("Primary navigation").click();
+    await expect(page.locator("article.feed-entry").first()).toContainText("Newest");
+    const offsets = await page.evaluate(async () => {
+      const values = [];
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        values.push(window.scrollY);
+      } while (performance.now() - start < 420);
+      return values;
+    });
+    expect(Math.max(...offsets)).toBe(0);
   });
 
   test("Pull to refresh has no disc, respects cancellation and keeps the dock steady", async ({ page }) => {

@@ -344,6 +344,12 @@ export default function FeedPage() {
     <div {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0">
       <PullToRefresh triggerEvent={FORUM_REFRESH} onRefresh={async () => {
         void queryClient.invalidateQueries({ queryKey: ["stories"] });
+        if (window.scrollY > 0 || (rowVirtualizer.scrollOffset ?? 0) > 0) {
+          // A fast response can replace measured photos before WebKit delivers
+          // the scroll event. Reset the list's anchor before measuring new rows.
+          rowVirtualizer.scrollToOffset(0, { behavior: "instant" });
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
         const result = await firstPageQuery.refetch({ cancelRefetch: false });
         if (result.isSuccess) onFeedChanged();
       }} />

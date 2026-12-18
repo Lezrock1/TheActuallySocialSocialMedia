@@ -174,8 +174,8 @@ export default function PullToRefresh({
 
     const onTouchEnd = () => { if (start) finish(); };
     const onTrigger = () => {
-      window.scrollTo({ top: 0, behavior: "instant" });
       if (!busy) finish(true);
+      else window.scrollTo({ top: 0, behavior: "instant" });
     };
 
     // Safari can commit the scroll before dispatching a passive wheel event.
