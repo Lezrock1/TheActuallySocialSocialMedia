@@ -76,7 +76,7 @@ export async function createUserNotification(input: {
   }
 }
 
-export async function createPostNotifications(input: {
+export async function createPostNotifications(io: Server, input: {
   authorId: string;
   postId: string;
   visibility: "public" | "close_friends" | "circle";
@@ -92,6 +92,7 @@ export async function createPostNotifications(input: {
       where: { circleId: input.circleId, userId: { notIn: blockedIds } },
       select: { userId: true },
     });
+    emitToUsers(io, [input.authorId, ...members.map(({ userId }) => userId)], "feed:changed", {});
     await Promise.all(members.map(({ userId }) => createUserNotification({
       recipientId: userId,
       actorId: input.authorId,
@@ -102,17 +103,25 @@ export async function createPostNotifications(input: {
     return;
   }
   const [followers, closeFriends] = await Promise.all([
-    input.visibility === "public"
-      ? prisma.follow.findMany({
-          where: { followeeId: input.authorId, followerId: { notIn: blockedIds } },
-          select: { followerId: true },
-        })
-      : Promise.resolve([]),
+    prisma.follow.findMany({
+      where: {
+        followeeId: input.authorId,
+        followerId: { notIn: blockedIds },
+        ...(input.visibility === "close_friends"
+          ? { follower: { closeFriendedBy: { some: { ownerId: input.authorId } } } }
+          : {}),
+      },
+      select: { followerId: true },
+    }),
     prisma.closeFriend.findMany({
       where: { ownerId: input.authorId, friendId: { notIn: blockedIds } },
       select: { friendId: true },
     }),
   ]);
+  // Only signal a possible change. The authenticated feed read applies the
+  // current filters. A muted push notification never changes feed visibility.
+  const followerIds = followers.map(({ followerId }) => followerId);
+  emitToUsers(io, [input.authorId, ...followerIds], "feed:changed", {});
   const savedPreferences = closeFriends.length
     ? await prisma.notificationPreference.findMany({
         where: { userId: { in: closeFriends.map((friend) => friend.friendId) } },
@@ -120,16 +129,16 @@ export async function createPostNotifications(input: {
       })
     : [];
   const preferencesByUserId = new Map(savedPreferences.map((preference) => [preference.userId, preference]));
-    const recipients = selectPostNotificationRecipients({
-      authorId: input.authorId,
-      visibility: input.visibility,
-      followerIds: followers.map((follower) => follower.followerId),
-      closeFriendIds: closeFriends.map((friend) => friend.friendId),
-      blockedIds,
-      preferencesByUserId,
-    });
+  const recipients = selectPostNotificationRecipients({
+    authorId: input.authorId,
+    visibility: input.visibility,
+    followerIds,
+    closeFriendIds: closeFriends.map((friend) => friend.friendId),
+    blockedIds,
+    preferencesByUserId,
+  });
 
-    await Promise.all(recipients.map(({ recipientId, type }) =>
+  await Promise.all(recipients.map(({ recipientId, type }) =>
     createUserNotification({
       recipientId,
       actorId: input.authorId,

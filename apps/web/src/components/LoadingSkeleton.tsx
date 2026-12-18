@@ -127,7 +127,7 @@ export function ConversationRowsSkeleton({ rows = 6, snaps = false }: { rows?: n
     <div aria-hidden="true">
       {Array.from({ length: rows }, (_, index) => (
         <div key={index} className="conversation-row gap-3">
-          <Bone className={snaps ? "skeleton-round h-[52px] w-[52px] shrink-0" : "skeleton-round h-12 w-12 shrink-0"} />
+          <Bone className="inbox-avatar skeleton-round" />
           <div className="min-w-0 flex-1 space-y-2">
             <Bone className="h-3.5" style={width(index, 40, 30)} />
             <Bone className="h-3" style={width(index + 2, 56, 30)} />

@@ -1739,7 +1739,7 @@ export default function DMsPage() {
             {conversationsLoading && <ChatListSkeleton />}
             {conversationsFailed && <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600"><span>Could not load chats.</span><button type="button" onClick={() => void retryConversations()} className="min-h-11 shrink-0 px-2 font-semibold">Retry</button></div>}
             {visibleConversations.map((c, rowIndex) => (
-              <div key={c.id} data-conversation-id={c.id} style={{ animationDelay: `${Math.min(rowIndex, 8) * 28}ms` }} className={`conversation-row chat-list-row-press snap-row-enter ${activeId === c.id ? "chat-list-selected" : ""}`}>
+              <div key={c.id} data-conversation-id={c.id} className={`conversation-row chat-list-row-press ${activeId === c.id ? "chat-list-selected" : ""}`}>
                 <button
                   type="button"
                   onPointerDown={() => warmChat(c.id)}
@@ -1761,6 +1761,7 @@ export default function DMsPage() {
                         avatarKey={c.otherMember?.avatarKey ?? null}
                         username={c.otherMember?.username ?? "?"}
                         size={52}
+                        lazy={rowIndex >= 12}
                       />
                     </span>
                   )}

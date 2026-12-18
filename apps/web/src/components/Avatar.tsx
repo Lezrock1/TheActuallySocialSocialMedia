@@ -13,36 +13,60 @@ function initialsPalette(username: string) {
   return swatches[index % swatches.length];
 }
 
-// Images are protected from drag/save/long-press (deterrent only; the browser still receives the file).
+// Never expose a partially painted row of pixels. A cached image can finish
+// before React attaches the load handler, so check it on mount as well.
+async function revealAvatar(image: HTMLImageElement, animate: boolean) {
+  if (!image.complete || !image.naturalWidth || image.dataset.loaded || image.dataset.decoding) return;
+  image.dataset.decoding = "1";
+  try {
+    await image.decode?.();
+  } catch {
+    // WebKit can reject decode() for a successfully loaded image.
+    if (!image.complete || !image.naturalWidth) return;
+  }
+  if (!image.isConnected) return;
+  delete image.dataset.decoding;
+  if (animate) image.dataset.animate = "1";
+  image.dataset.loaded = "1";
+}
+
+function checkCachedAvatar(image: HTMLImageElement | null) {
+  if (image) void revealAvatar(image, false);
+}
+
 function Avatar({
   avatarKey,
   username,
   size = 36,
+  lazy = false,
 }: {
   avatarKey: string | null;
   username: string;
   size?: number;
+  lazy?: boolean;
 }) {
   const [unavailable, setUnavailable] = useState<string | null>(null);
   if (avatarKey && unavailable !== avatarKey) {
     return (
-      <img
-        ref={(image) => { if (image?.complete && image.naturalWidth > 0) image.dataset.loaded = "1"; }}
-        onLoad={(event) => { event.currentTarget.dataset.loaded = "1"; event.currentTarget.dataset.animate = "1"; }}
-        key={avatarKey}
-        onError={() => setUnavailable(avatarKey)}
-        src={mediaUrl(avatarKey)}
-        alt={username}
-        loading="eager"
-        decoding="async"
-        fetchPriority="high"
-        draggable={false}
-        onContextMenu={(event) => event.preventDefault()}
-        width={size}
-        height={size}
-        style={{ width: size, height: size, WebkitTouchCallout: "none" }}
-        className="avatar-fade pointer-events-none shrink-0 select-none rounded-full bg-gray-200 object-cover"
-      />
+      <span className="avatar-frame pointer-events-none inline-block shrink-0 select-none overflow-hidden rounded-full"
+        style={{ width: size, height: size, WebkitTouchCallout: "none" }}>
+        <img
+          key={avatarKey}
+          ref={checkCachedAvatar}
+          onLoad={(event) => void revealAvatar(event.currentTarget, true)}
+          onError={() => setUnavailable(avatarKey)}
+          src={mediaUrl(avatarKey)}
+          alt={username}
+          loading={lazy ? "lazy" : "eager"}
+          decoding="async"
+          fetchPriority={lazy ? "auto" : "high"}
+          draggable={false}
+          onContextMenu={(event) => event.preventDefault()}
+          width={size}
+          height={size}
+          className="avatar-fade block h-full w-full object-cover"
+        />
+      </span>
     );
   }
   const [backgroundColor, color] = initialsPalette(username);

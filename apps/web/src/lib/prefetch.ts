@@ -91,7 +91,9 @@ export function warmTab(queryClient: QueryClient, path: string, userId?: string)
     const editions = newsQuery(userId);
     if (!queryClient.getQueryState(editions.queryKey)) void queryClient.prefetchInfiniteQuery(editions);
   }
-  if (path === "/") {
+  // Hover, focus or an interrupted dock gesture must not change the feed
+  // underneath someone reading it. Returning to Forum handles stale data.
+  if (path === "/" && !queryClient.getQueryState(["feed", "first"])) {
     void queryClient.prefetchQuery({ queryKey: ["feed", "first"], queryFn: ({ signal }) => fetchFriendsFeed(null, signal) });
   }
   if (path === "/snaps") {

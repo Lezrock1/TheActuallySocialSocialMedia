@@ -54,7 +54,7 @@ function encodeFeedCursor(item: FeedItem): string {
   ).toString("base64url");
 }
 
-function compareFeedItems(a: FeedItem, b: FeedItem): number {
+function compareFeedItems(a: FeedCursor, b: FeedCursor): number {
   const dateOrder = b.createdAt.localeCompare(a.createdAt);
   if (dateOrder) return dateOrder;
   if (a.type !== b.type) return a.type === "post" ? -1 : 1;
@@ -170,7 +170,7 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
         postId: post.id,
       }).catch((error) => request.log.error(error, "Post mention notification creation failed")),
       ...(!post.parentPostId
-        ? [createPostNotifications({
+        ? [createPostNotifications(app.io, {
             authorId: request.userId!,
             postId: post.id,
             visibility,
@@ -264,7 +264,7 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
     }
   );
 
-  app.get<{ Querystring: { cursor?: string; limit?: string; view?: string } }>(
+  app.get<{ Querystring: { cursor?: string; limit?: string; view?: string; head?: string } }>(
     "/feed",
     { preHandler: requireAuth },
     async (request, reply) => {
@@ -310,37 +310,55 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
       const fetchLimit = promoteActivity ? Math.min(limit * 3, 60) : limit;
       // Both reads use the same permission and preference snapshot. External
       // sources are served from the database, never awaited over the network.
+      const postQuery = {
+        where: {
+          ...postFormat,
+          AND: [
+            {
+              OR: [
+                { authorId: { in: authorIds }, OR: visibleContentClauses(viewerId, grants) },
+                circleMemberClause(grants, blockedIds),
+              ],
+            },
+            ...(cursor && cursorDate
+              ? [{
+                  OR: [
+                    { createdAt: { lt: cursorDate } },
+                    ...(cursor.type === "post"
+                      ? [{ createdAt: cursorDate, id: { lt: cursor.id } }]
+                      : []),
+                  ],
+                }]
+              : []),
+          ],
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: fetchLimit + 1,
+      } satisfies Prisma.PostFindManyArgs;
+      const externalQuery = externalFeedItems(viewerId, {
+        limit, cursor, authorIds, format, showShorts: user.showShorts,
+        hiddenExternalPlatforms: user.hiddenExternalPlatforms,
+      });
+      if (isFirstPage) {
+        // Never block a feed read on an external platform.
+        void syncStaleExternalFollows(viewerId).catch(() => undefined);
+      }
+      if (isFirstPage && request.query.view === "friends" && request.query.head === "1") {
+        // Check for new rows without shipping posts, reading media or moving
+        // the seen marker. Keep exactly the same audience and ordering as /feed.
+        const [recent, sources] = await Promise.all([
+          prisma.post.findMany({ ...postQuery, select: { id: true, createdAt: true } }),
+          externalQuery,
+        ]);
+        const items: FeedCursor[] = [
+          ...recent.map(({ id, createdAt }) => ({ type: "post" as const, id, createdAt: createdAt.toISOString() })),
+          ...sources.map(({ type, id, createdAt }) => ({ type, id, createdAt })),
+        ];
+        return reply.header("Cache-Control", "private, no-store").send({ items: items.sort(compareFeedItems).slice(0, limit) });
+      }
       const [posts, external] = await Promise.all([
-        prisma.post.findMany({
-          where: {
-            ...postFormat,
-            AND: [
-              {
-                OR: [
-                  { authorId: { in: authorIds }, OR: visibleContentClauses(viewerId, grants) },
-                  circleMemberClause(grants, blockedIds),
-                ],
-              },
-              ...(cursor && cursorDate
-                ? [{
-                    OR: [
-                      { createdAt: { lt: cursorDate } },
-                      ...(cursor.type === "post"
-                        ? [{ createdAt: cursorDate, id: { lt: cursor.id } }]
-                        : []),
-                    ],
-                  }]
-                : []),
-            ],
-          },
-          include: postWithCountsInclude,
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          take: fetchLimit + 1,
-        }),
-        externalFeedItems(viewerId, {
-          limit, cursor, authorIds, format, showShorts: user.showShorts,
-          hiddenExternalPlatforms: user.hiddenExternalPlatforms,
-        }),
+        prisma.post.findMany({ ...postQuery, include: postWithCountsInclude }),
+        externalQuery,
       ]);
 
       const fetchedBeyondWindow = posts.length > fetchLimit;
@@ -352,11 +370,6 @@ export async function postRoutes(app: FastifyInstance): Promise<void> {
         post: toFeedPost(post),
       }));
 
-      if (isFirstPage) {
-        // Refresh stale external follows in the background; the cached posts
-        // from followed Bluesky/Mastodon/YouTube profiles merge into the feed.
-        void syncStaleExternalFollows(viewerId).catch(() => undefined);
-      }
       items.push(...external);
 
       if (promoteActivity && items.length > 1) {

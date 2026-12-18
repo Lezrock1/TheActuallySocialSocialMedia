@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "../lib/api.js";
 import { useDockSlide } from "../lib/useDockSlide.js";
 import { warmTab } from "../lib/prefetch.js";
+import { refreshForum } from "../lib/forumRefresh.js";
 import { getSocket } from "../lib/socket.js";
 import BrandMark from "./BrandMark.js";
 import Avatar from "./Avatar.js";
@@ -54,8 +55,9 @@ function useTabProps() {
     onFocus: () => warmTab(queryClient, path),
     onClick: (event: MouseEvent) => {
       if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || location.pathname !== path || location.search) return;
+      if (path === "/") return refreshForum(event);
       event.preventDefault();
-      const instant = path === "/" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const instant = matchMedia("(prefers-reduced-motion: reduce)").matches;
       window.scrollTo({ top: 0, behavior: instant ? "instant" : "smooth" });
     },
   });

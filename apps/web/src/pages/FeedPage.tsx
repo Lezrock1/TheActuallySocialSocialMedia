@@ -12,6 +12,7 @@ import { useAuth } from "../auth/AuthContext.js";
 import PageHeader from "../components/PageHeader.js";
 import FeedViews, { useFeedSwipe } from "../components/FeedViews.js";
 import { fetchFriendsFeed } from "../lib/prefetch.js";
+import { FORUM_REFRESH, refreshForum, useForumUpdates } from "../lib/forumRefresh.js";
 import { getTimeZone } from "../lib/theme.js";
 import StoriesBar from "../components/StoriesBar.js";
 import PostCard from "../components/PostCard.js";
@@ -81,6 +82,27 @@ function FeedCaughtUp({ hasEarlierPosts = false }: { hasEarlierPosts?: boolean }
   );
 }
 
+function NewPosts({ count }: { count: number }) {
+  const german = navigator.language.startsWith("de");
+  const total = count >= 20 ? "20+" : String(count);
+  const label = german
+    ? count === 1 ? "1 neuer Beitrag" : `${total} neue Beiträge`
+    : count === 1 ? "1 new post" : `${total} new posts`;
+  return (
+    <div className="forum-updates" aria-live="polite" aria-atomic="true">
+      {count > 0 && <button type="button" className="pressable" onClick={refreshForum} lang={german ? "de" : "en"}>
+        <span className="glass-surface">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 20V4m-7 7 7-7 7 7" />
+          </svg>
+          {label}
+        </span>
+      </button>}
+    </div>
+  );
+}
+
 // Lets browser Back return to the same spot in the feed instead of the top.
 const SNAPSHOT_MAX_AGE_MS = 30 * 60_000;
 let feedSnapshot: { userId: string; pages: FeedPageType[]; scrollY: number; measurements: VirtualItem[]; savedAt: number } | null = null;
@@ -127,7 +149,9 @@ export default function FeedPage() {
   const firstPageQuery = useQuery({
     queryKey: ["feed", "first"],
     queryFn: ({ signal }) => fetchFriendsFeed(null, signal),
+    refetchOnMount: !restoreRef.current,
   });
+  const newPosts = useForumUpdates(firstPageQuery.data, firstPageQuery.dataUpdatedAt, !!restoreRef.current);
 
   const allPages = useMemo(() => firstPageQuery.data ? [firstPageQuery.data, ...pages] : pages, [firstPageQuery.data, pages]);
   const lastPage = allPages[allPages.length - 1];
@@ -294,10 +318,16 @@ export default function FeedPage() {
   const newestItemKey = allPages[0]?.items[0]
     ? `${allPages[0].items[0].type}:${allPages[0].items[0].id}`
     : null;
+  // Returning to a cached page hasn't shown the reader any incoming posts.
+  const markedKey = useRef(restoreRef.current ? newestItemKey : null);
   useEffect(() => {
-    if (newestItemKey) void markCaughtUp();
+    if (!newestItemKey || markedKey.current === newestItemKey) return;
+    markedKey.current = newestItemKey;
+    void markCaughtUp().catch(() => {
+      if (markedKey.current === newestItemKey) markedKey.current = null;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newestItemKey]);
+  }, [newestItemKey, firstPageQuery.dataUpdatedAt]);
 
   const onPostDeleted = useCallback((_postId: string) => {
     setPages([]);
@@ -312,12 +342,10 @@ export default function FeedPage() {
 
   return (
     <div {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0">
-      <PullToRefresh onRefresh={async () => {
-        onFeedChanged();
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["feed", "first"] }),
-          queryClient.invalidateQueries({ queryKey: ["stories"] }),
-        ]);
+      <PullToRefresh triggerEvent={FORUM_REFRESH} onRefresh={async () => {
+        void queryClient.invalidateQueries({ queryKey: ["stories"] });
+        const result = await firstPageQuery.refetch({ cancelRefetch: false });
+        if (result.isSuccess) onFeedChanged();
       }} />
       <div ref={introRef} className="flow-root">
         <PageHeader title="Forum" leading={<FeedViews onLeaveForum={trackScroll} />} onMusic={() => setMusicOpen(true)} tools={(
@@ -347,6 +375,7 @@ export default function FeedPage() {
         )}
       </div>
 
+      <NewPosts count={newPosts} />
       <div ref={feedListRef} className="relative" style={{ height: `${rowVirtualizer.getTotalSize()}px` }}>
         {virtualRows.map((virtualRow) => {
           const row = feedRows[virtualRow.index];
