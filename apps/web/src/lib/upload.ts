@@ -1,7 +1,8 @@
 import { measureQualityRequest } from "./quality.js";
 import { apiFetch } from "./api.js";
+import { mediaUrl } from "./mediaPreload.js";
 
-export { preloadMediaKeys, preloadMediaUrl } from "./mediaPreload.js";
+export { mediaUrl, preloadMediaKeys, preloadMediaUrl, thumbnailUrl } from "./mediaPreload.js";
 
 export interface MediaUploadInfo {
   key: string;
@@ -116,11 +117,6 @@ export async function uploadMediaWithInfo(
 
 export async function uploadMedia(file: File, options: { resize?: boolean } = {}): Promise<string> {
   return (await uploadMediaWithInfo(file, options)).key;
-}
-
-export function mediaUrl(key: string): string {
-  const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
-  return `${API_BASE}/media/${key}`;
 }
 
 // Tiny blurred stand-in that arrives long before the full image.

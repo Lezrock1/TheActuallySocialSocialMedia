@@ -7,7 +7,7 @@ import { apiFetch, ApiError } from "../lib/api.js";
 import { closeSessionSocket } from "../lib/socket.js";
 import { clearPushSession } from "../lib/push.js";
 import { registerDeviceEncryptionKey } from "../lib/encryptionRegistration.js";
-import { preloadMediaKeys } from "../lib/upload.js";
+import { clearPreloadHistory } from "../lib/mediaPreload.js";
 
 interface AuthContextValue {
   user: PublicUser | null;
@@ -59,7 +59,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (user) {
       void registerDeviceEncryptionKey(user.id).catch(() => undefined);
-      preloadMediaKeys([user.avatarKey], { priority: "high" });
     }
   }, [user]);
 
@@ -90,6 +89,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await apiFetch("/auth/logout", { method: "POST" });
     closeSessionSocket();
     await clearPushSession().catch(() => undefined);
+    clearPreloadHistory();
     queryClient.clear();
     setUser(null);
   }, [queryClient]);

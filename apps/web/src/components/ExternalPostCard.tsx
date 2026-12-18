@@ -2,6 +2,7 @@ import type { ExternalFeedPost } from "@app/shared";
 import PostTime from "./PostTime.js";
 import { useEffect, useState, type ReactNode } from "react";
 import ExternalPhoto, { externalPhotoUrl } from "./ExternalPhoto.js";
+import ReadyImage from "./ReadyImage.js";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../lib/api.js";
@@ -65,7 +66,7 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
   };
   const name = item.authorName || item.authorHandle;
   const avatar = item.authorAvatarUrl ? (
-    <img referrerPolicy="no-referrer" draggable={false} loading="lazy" src={item.authorAvatarUrl} alt=""
+    <ReadyImage referrerPolicy="no-referrer" loading="lazy" src={item.authorAvatarUrl} alt=""
       className="h-9 w-9 shrink-0 rounded-full object-cover" />
   ) : (
     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-500">
@@ -75,11 +76,11 @@ export default function ExternalPostCard({ item, onRepostChanged, compact = fals
   const photo = externalPhotoUrl(item);
   const mediaClass = "feed-card-media mt-2 block w-full overflow-hidden rounded-lg";
   const media = photo ? (
-    <ExternalPhoto key={photo} priority={mediaPriority} src={photo} thumbnail={item.thumbnailUrl} author={item.authorHandle}
+    <ExternalPhoto key={photo} priority={mediaPriority} src={photo} thumbnail={item.thumbnailUrl} author={item.authorHandle} framed={compact}
       className={mediaClass} imageClassName={compact ? "feed-image-frame w-full object-cover" : "max-h-96 w-full object-cover"} />
   ) : image && (
     <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Watch on ${meta.label}`} className={mediaClass}>
-      <img referrerPolicy="no-referrer" loading={mediaPriority ? "eager" : "lazy"} draggable={false}
+      <ReadyImage referrerPolicy="no-referrer" loading={mediaPriority ? "eager" : "lazy"}
         fetchPriority={mediaPriority ? "high" : "auto"} decoding="async" src={image} alt=""
         className="aspect-video w-full object-cover" />
     </a>

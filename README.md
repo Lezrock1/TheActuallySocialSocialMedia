@@ -66,6 +66,12 @@ Set `QUALITY_METRICS_TOKEN` in the API environment to read the aggregates. For e
 
 The maintenance workflow can merge a signed Dependabot security patch after **Checks** succeeds for the same commit, when the PR only updates `pnpm-lock.yaml` and includes a GitHub advisory. It requires a protected default branch with **Checks** required, GitHub Auto-merge enabled and a repository that permits squash merges. Package manifest changes, larger updates and application vulnerabilities remain in the regular review process. Repository automation and production deployment are separate.
 
+### Profile pictures and Story covers
+
+The authenticated `GET /media/:key?thumb=160` returns a centered 160 × 160 WebP. The API checks access to the original before every request, including cache hits. Saving a profile starts thumbnail generation. Existing uploads are processed on demand. The API shares concurrent requests and keeps up to 32 MiB of derivatives in memory. Restarting it requires no backfill. Animated uploads use a still frame for the circle. The original remains available in the large view.
+
+On Forum, the client can preload up to twelve recent contact pictures from `GET /users/me/inbox-avatars` during idle time. This endpoint returns only image keys. Data Saver and 2G connections skip speculative preloading. The client uses the browser's private HTTP cache and keeps authenticated images out of the service worker cache. If a thumbnail fails, the circle tries the original once and then shows initials.
+
 ## Post-quantum messaging rollout
 
 New direct messages, group messages and Snaps use AES-256-GCM for content. Each recipient device receives a separately wrapped content key through [HPKE](https://www.rfc-editor.org/rfc/rfc9180.html) with the [X-Wing draft](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/), which combines X25519 and [ML-KEM-768](https://www.nist.gov/publications/module-lattice-based-key-encapsulation-mechanism-standard). Messages and Snaps have separate key-wrapping contexts. Device secrets stay in the browser's IndexedDB and are protected there by a non-exportable Web Crypto key.
@@ -87,7 +93,7 @@ Run `pnpm test` for the RFC example, replay, tampering, device and context check
 ## Prerequisites
 
 Tested with:
-- Node.js 20.15.1 (requires >= 20, see the `engines` field in `apps/api/package.json`)
+- Node.js 20.15.1 locally and Node.js 22 in production. The image processor requires Node.js 20.9.0 or later.
 - pnpm 12.8.1 (other 9.x/12.x versions should also work)
 - Docker 29.x (for Postgres + SeaweedFS locally)
 
@@ -256,7 +262,9 @@ The project's original code is licensed under **GNU Affero General Public Licens
 
 ## Third-Party Components / Dependency Licenses
 
-Automatically checked (`pnpm -r licenses list`, as of this session): installed dependencies report **MIT** (240 packages), **Apache-2.0** (37), **BSD-3-Clause** (5), **ISC** (10), **0BSD** (1), and **CC-BY-4.0** (1). No GPL/AGPL/LGPL dependencies were reported. The CC-BY-4.0 package is the transitive build-data dependency `caniuse-lite`; its upstream project says the data is from [caniuse.com](https://caniuse.com/) and is available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). If redistributing that data or an artifact containing it, attribute the source as caniuse.com, link the license, and identify modifications as required by the license. The dependency package includes its license text. No third-party images, fonts, or icons are included in this repository.
+Run `pnpm -r licenses list` after installing the locked dependencies on each target platform. The API uses `sharp` (Apache-2.0). The prebuilt `@img/sharp-libvips` package for macOS arm64 reports LGPL-3.0-or-later. Native binaries and their bundled notices depend on the target platform.
+
+The transitive build-data dependency `caniuse-lite` reports CC-BY-4.0. Its upstream project says the data is from [caniuse.com](https://caniuse.com/) and is available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). If redistributing that data or an artifact containing it, attribute the source as caniuse.com, link the license, and identify modifications as required by the license. The dependency package includes its license text.
 
 This automated metadata check does not replace a legal license review, verify every dependency's bundled notices, or cover future package versions. Redistributing built bundles may require shipping third-party license notices.
 

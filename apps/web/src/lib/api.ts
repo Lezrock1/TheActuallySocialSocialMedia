@@ -62,6 +62,6 @@ export async function apiFetch<T>(
     }
     return (await res.json()) as T;
   });
-  preloadAvatarsFromPayload(data);
+  preloadAvatarsFromPayload(data, path.startsWith("/auth/") ? "high" : "low");
   return data;
 }

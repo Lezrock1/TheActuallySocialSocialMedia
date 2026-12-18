@@ -5,6 +5,8 @@ import type { FeedItem, SuggestionFeedback } from "@app/shared";
 import { mediaPosterUrl, mediaUrl } from "../lib/upload.js";
 import { PLATFORM_META } from "../lib/platforms.js";
 import ResetSuggestions from "./ResetSuggestions.js";
+import Avatar from "./Avatar.js";
+import ReadyImage from "./ReadyImage.js";
 import Sheet from "./Sheet.js";
 
 type Card = Exclude<FeedItem, { type: "follow" }>;
@@ -23,15 +25,16 @@ function CardContent({ item, queued }: { item: Card; queued?: boolean }) {
   const external = item.type === "external" ? item.external : null;
   const name = author ? author.displayName || author.username : external?.authorName || external?.authorHandle || "";
   const text = item.type === "post" ? item.post.text : item.external.text;
-  const avatar = author?.avatarKey ? mediaUrl(author.avatarKey) : external?.authorAvatarUrl;
+  const avatar = external?.authorAvatarUrl;
   const [missingAvatar, setMissingAvatar] = useState(false);
   const [failed, setFailed] = useState(false);
   const media = preview(item);
   const hasMedia = media && !failed;
   return <div className="train-content" data-media={hasMedia || undefined}>
     <div className="train-byline">
-      {avatar && !missingAvatar
-        ? <img src={avatar} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setMissingAvatar(true)} />
+      {author ? <Avatar avatarKey={author.avatarKey} username={author.username} size={32} />
+        : avatar && !missingAvatar
+        ? <ReadyImage src={avatar} alt="" referrerPolicy="no-referrer" onError={() => setMissingAvatar(true)} />
         : <span aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>}
       <strong className="truncate">{name}</strong>
       {external && !queued ? <a href={external.url} target="_blank" rel="noopener noreferrer" draggable={false}>

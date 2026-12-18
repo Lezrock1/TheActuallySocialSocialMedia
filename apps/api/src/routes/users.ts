@@ -14,6 +14,7 @@ import {
   isBlocked,
 } from "../visibility.js";
 import { ownsMedia } from "../mediaAccess.js";
+import { getMediaDerivative } from "../mediaDerivatives.js";
 import { rankMentionCandidates } from "../mentionSuggestions.js";
 
 const DEFAULT_LIMIT = 20;
@@ -62,6 +63,33 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       select: { translationLanguage: true },
     });
     return reply.send(user);
+  });
+
+  // Warm only the first few contacts. Never transfer message summaries,
+  // Snap payloads or account details for a speculative navigation.
+  app.get("/users/me/inbox-avatars", { preHandler: requireAuth }, async (request, reply) => {
+    const userId = request.userId!;
+    const visible = {
+      id: { not: userId },
+      avatarKey: { not: null },
+      blockedBy: { none: { blockerId: userId } },
+      blockedUsers: { none: { blockedId: userId } },
+    };
+    const avatar = { select: { avatarKey: true } };
+    const [recent, contacts] = await Promise.all([
+      prisma.notification.findMany({
+        where: { recipientId: userId, type: { in: ["snap", "message"] }, actor: visible },
+        orderBy: { createdAt: "desc" }, take: 36, select: { actor: avatar },
+      }),
+      prisma.conversationMember.findMany({
+        where: { conversation: { name: null, members: { some: { userId } } }, user: visible },
+        orderBy: { joinedAt: "desc" }, take: 12, select: { user: avatar },
+      }),
+    ]);
+    const keys = new Set([...recent.map(({ actor }) => actor.avatarKey), ...contacts.map(({ user }) => user.avatarKey)]);
+    return reply.header("Cache-Control", "private, no-store").send({
+      avatars: [...keys].slice(0, 12).map((avatarKey) => ({ avatarKey })),
+    });
   });
 
   app.get("/users/suggestions", { preHandler: requireAuth }, async (request, reply) => {
@@ -210,6 +238,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       where: { id: request.userId! },
       data: parsed.data,
     });
+    // The first reader shares this job. Saving a profile never waits for it.
+    if (parsed.data.avatarKey) void getMediaDerivative(parsed.data.avatarKey, "thumbnail");
     return reply.send({ user: toPublicUser(user) });
   });
 

@@ -55,6 +55,7 @@ export function preloadEntryRoute(path: string) {
 export function preloadMainRoutes(): () => void {
   if (constrainedConnection()) return () => {};
   const paths = ["/", "/snaps", "/dms", "/news", "/notifications"].filter((path) => path !== location.pathname);
+  const avatars = new AbortController();
   let cancelled = false;
   let idle: number | undefined;
   let timer: number | undefined;
@@ -69,11 +70,18 @@ export function preloadMainRoutes(): () => void {
   }
   function next() {
     const path = paths.shift();
-    if (path && !cancelled) void chunkLoaders[path]().then(schedule, schedule);
+    if (!path || cancelled || constrainedConnection()) return;
+    // apiFetch warms the returned avatar keys. Leave inbox data untouched
+    // until the user actually heads to Snaps or Chats.
+    if (path === "/snaps" && location.pathname === "/" && !document.hidden) {
+      void apiFetch("/users/me/inbox-avatars", { signal: avatars.signal }).catch(() => undefined);
+    }
+    void chunkLoaders[path]().then(schedule, schedule);
   }
   timer = window.setTimeout(schedule, 300);
   return () => {
     cancelled = true;
+    avatars.abort();
     if (idle !== undefined) window.cancelIdleCallback(idle);
     clearTimeout(timer);
   };
@@ -102,7 +110,7 @@ export function warmTab(queryClient: QueryClient, path: string, userId?: string)
   if (path === "/dms") {
     void queryClient.prefetchQuery({
       queryKey: ["conversations"],
-      queryFn: async () => (await apiFetch<{ conversations: ConversationSummary[] }>("/conversations")).conversations,
+      queryFn: async ({ signal }) => (await apiFetch<{ conversations: ConversationSummary[] }>("/conversations", { signal })).conversations,
       staleTime: 15_000,
     });
   }

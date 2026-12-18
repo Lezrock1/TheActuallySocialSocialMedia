@@ -12,7 +12,8 @@ import { STORY_REACTIONS } from "@app/shared";
 import type { MomentFeed, MomentPostItem, StoryGroup, StoryMeetup, StoryViewer } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
 import { useViewerDrag } from "../lib/viewerDrag.js";
-import { useMediaPreview } from "../lib/useMediaPreview.js";
+import { constrainedConnection, thumbnailUrl } from "../lib/mediaPreload.js";
+import Thumbnail from "./Thumbnail.js";
 import { getTimeZone } from "../lib/theme.js";
 import { mediaPosterUrl, mediaPreviewUrl, mediaUrl, preloadMediaKeys, preloadMediaUrl } from "../lib/upload.js";
 import Avatar from "./Avatar.js";
@@ -39,6 +40,12 @@ import { getSocket } from "../lib/socket.js";
 
 async function fetchStoryGroups(): Promise<StoryGroup[]> {
   const res = await apiFetch<{ groups: StoryGroup[] }>("/stories");
+  if (!constrainedConnection()) {
+    for (const group of res.groups.slice(0, 5)) {
+      const key = group.stories[0]?.imageKey;
+      if (key) preloadMediaUrl(thumbnailUrl(key), { priority: "high" });
+    }
+  }
   return res.groups;
 }
 
@@ -188,41 +195,15 @@ function StoryImage({ imageKey, alt, onReady }: { imageKey: string; alt: string;
   );
 }
 
-function StoryThumbnail({ imageKey, username }: { imageKey: string; username: string }) {
-  const [loaded, setLoaded] = useState(false);
+function StoryThumbnail({ imageKey, username, lazy = false }: { imageKey: string; username: string; lazy?: boolean }) {
   const [failed, setFailed] = useState(false);
-  const [previewFailed, setPreviewFailed] = useState(false);
-  const preview = useMediaPreview(imageKey, loaded, failed);
   return (
-    <span className="friends-story-thumb relative block bg-gray-100">
-      {!loaded && (
-        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center bg-gray-100 text-sm font-semibold text-gray-400">
+    <span className="friends-story-thumb block">
+      {failed ? (
+        <span aria-hidden="true" className="flex h-full items-center justify-center text-sm font-semibold text-gray-400">
           {username.slice(0, 1).toUpperCase()}
         </span>
-      )}
-      {preview && !previewFailed && (
-        <img
-          src={mediaPreviewUrl(imageKey)}
-          alt=""
-          aria-hidden="true"
-          fetchPriority="low"
-          loading="lazy"
-          decoding="async"
-          onError={() => setPreviewFailed(true)}
-          className={`absolute inset-0 h-full w-full scale-110 object-cover blur-sm transition-opacity duration-300 ${loaded ? "opacity-0" : "opacity-100"}`}
-        />
-      )}
-      {!failed && (
-        <img
-          src={mediaUrl(imageKey)}
-          alt={username}
-          loading="lazy"
-          decoding="async"
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
-          className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-150 ease-out ${loaded ? "opacity-100" : "opacity-0"}`}
-        />
-      )}
+      ) : <Thumbnail mediaKey={imageKey} alt={username} lazy={lazy} instant onUnavailable={() => setFailed(true)} />}
     </span>
   );
 }
@@ -502,7 +483,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
 
     if (viewing) {
       const currentStory = viewing.stories[storyIndex];
-      keysToWarm.push(currentStory?.imageKey ?? null, currentStory?.videoKey ?? null, viewing.author.avatarKey);
+      keysToWarm.push(currentStory?.imageKey ?? null, currentStory?.videoKey ?? null);
       const previousStory = viewing.stories[storyIndex - 1];
       const nextStory = viewing.stories[storyIndex + 1];
       if (previousStory) adjacentStoryPreviews.push(previousStory.imageKey);
@@ -511,16 +492,13 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
       if (nextGroupImage) adjacentStoryPreviews.push(nextGroupImage);
     }
 
-    if (myMoment) {
-      keysToWarm.push(myMoment.imageKey, myMoment.user.avatarKey);
-    }
     if (momentViewer) {
       keysToWarm.push(...momentViewer.posts.slice(0, loadingPolicy.preloadCount).map((post) => post.mediaType === "video" ? null : post.imageKey));
     }
 
     adjacentStoryPreviews.forEach((key) => preloadMediaUrl(mediaPreviewUrl(key), { priority: "low" }));
     preloadMediaKeys(keysToWarm, { priority: viewing ? "high" : "low" });
-  }, [groups, loadingPolicy.preloadCount, momentViewer, myMoment, storyIndex, viewing]);
+  }, [groups, loadingPolicy.preloadCount, momentViewer, storyIndex, viewing]);
 
   function openMomentCircle() {
     if (!momentSummary || (!momentStarted && !momentSummary.previousMoment)) return;
@@ -730,7 +708,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
           className="pressable flex shrink-0 flex-col items-center gap-1"
         >
           <span className="friends-story-tile friends-story-create">
-            {user && <Avatar username={user.username} avatarKey={user.avatarKey} size={62} />}
+            {user && <Avatar username={user.username} avatarKey={user.avatarKey} size={62} instant />}
             <span className="friends-story-plus">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" width="17" height="17">
                 <path d="M12 5v14M5 12h14" />
@@ -755,15 +733,12 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
           >
             {myMoment ? (
               <span className="friends-story-tile">
-                <span className="friends-story-thumb block">
-                  <DecodedImage
-                    key={myMoment.imageKey}
-                    src={myMoment.mediaType === "video" ? mediaPosterUrl(myMoment.imageKey) : mediaUrl(myMoment.imageKey)}
-                    alt=""
-                    className="h-full w-full"
-                    imageClassName="object-cover"
-                  />
-                </span>
+                {myMoment.mediaType === "video" ? (
+                  <span className="friends-story-thumb block">
+                    <DecodedImage key={myMoment.imageKey} src={mediaPosterUrl(myMoment.imageKey)}
+                      alt="" className="h-full w-full" imageClassName="object-cover" />
+                  </span>
+                ) : <StoryThumbnail key={myMoment.imageKey} imageKey={myMoment.imageKey} username={myMoment.user.username} />}
               </span>
             ) : (
               <span className={`friends-story-tile friends-story-create ${momentStarted ? "text-[color:var(--glass-accent-text)]" : "text-gray-500"}`}>
@@ -781,7 +756,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
             )}
           </button>
         )}
-        {groups.map((group) => {
+        {groups.map((group, index) => {
           const unseenCount = group.stories.filter((story) => !isSeen(story)).length;
           return (
             <button
@@ -792,7 +767,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
               className="pressable flex shrink-0 flex-col items-center gap-1"
             >
               <span data-unseen={unseenCount > 0} className="friends-story-tile">
-                <StoryThumbnail key={group.stories[0].imageKey} imageKey={group.stories[0].imageKey} username={group.author.username} />
+                <StoryThumbnail lazy={index >= 5} key={group.stories[0].imageKey} imageKey={group.stories[0].imageKey} username={group.author.username} />
               </span>
               <span className="friends-story-name truncate font-medium" title={group.author.displayName || group.author.username}>
                 {group.author.displayName?.trim().split(/\s+/)[0] || group.author.username}

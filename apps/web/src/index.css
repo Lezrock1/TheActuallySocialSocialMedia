@@ -1117,7 +1117,7 @@ html[data-theme="dark"] .feed-layout-options::before { background: var(--surface
   padding: 1rem 1rem 0.75rem;
   font-size: 0.94rem;
 }
-.train-byline :first-child {
+.train-byline > :first-child {
   display: grid;
   place-items: center;
   flex: none;
@@ -1129,7 +1129,7 @@ html[data-theme="dark"] .feed-layout-options::before { background: var(--surface
   background: var(--glass-accent-fill);
   color: var(--glass-accent-text);
 }
-.train-byline :last-child { margin-left: auto; font-size: 0.8rem; color: var(--secondary-text); white-space: nowrap; }
+.train-byline > :last-child { margin-left: auto; font-size: 0.8rem; color: var(--secondary-text); white-space: nowrap; }
 .train-content p {
   margin: 0.1rem 1rem 1rem;
   font-size: clamp(1.05rem, 3dvh, 1.35rem);
@@ -3128,9 +3128,18 @@ html[data-theme="dark"] .refresh-flight > svg:not(.refresh-bird-glyph-flappy) {
 
 /* The reserved circle stays opaque while a browser decodes progressive images. */
 .avatar-frame { background: var(--skeleton-base); }
-.avatar-fade:not([data-loaded]) { opacity: 0; }
-.avatar-fade[data-animate] { animation: avatar-fade-in 150ms var(--ease-arrive); }
-@keyframes avatar-fade-in { from { opacity: 0; } }
+.ready-image:not([data-loaded]) { opacity: 0; }
+.photo-preview { filter: blur(7px); transform: scale(1.05); }
+.reaction-bubble .photo-detail { height: 100%; min-height: 0; }
+.avatar-frame .photo-preview { filter: blur(1.25px); transform: none; }
+.photo-preview[data-replaced] { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .ready-image[data-animate] { animation: image-arrive 150ms var(--ease-arrive); }
+  .photo-detail[data-animate] { animation-duration: 200ms; }
+  /* Keep the preview opaque under the whole dissolve, including at mid-fade. */
+  .photo-preview[data-replaced] { transition: visibility 0s 200ms; }
+}
+@keyframes image-arrive { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   .skeleton { animation: none; }
@@ -3138,7 +3147,7 @@ html[data-theme="dark"] .refresh-flight > svg:not(.refresh-bird-glyph-flappy) {
   .refresh-bird-indicator { top: calc(env(safe-area-inset-top) + 17px); transform: translate(-50%, -50%) scale(.78) !important; }
   .refresh-bird-indicator .refresh-flight, .refresh-bird-wing, .refresh-arrows-rotation { animation: none !important; transform: none !important; }
   .refresh-trail::before, .refresh-trail::after { display: none; }
-  .sheet-exit, .sheet-backdrop-enter, .sheet-backdrop-exit, .route-enter-detail, .lightbox-enter, .avatar-fade[data-animate] { animation: none; }
+  .sheet-exit, .sheet-backdrop-enter, .sheet-backdrop-exit, .route-enter-detail, .lightbox-enter { animation: none; }
 }
 
 @keyframes menu-enter {
