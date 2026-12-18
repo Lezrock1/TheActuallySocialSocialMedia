@@ -731,7 +731,9 @@ test("Story rings survive failed saves and refresh, synchronize devices and reve
     await page.route(viewUrl, (route) => { failedWrites++; return route.abort("failed"); });
     await page.goto(`/?story=${first.id}`);
     const other = await otherDevice.newPage(); await other.goto("/");
-    await expect.poll(() => other.evaluate(async () => (await import("/src/lib/socket.ts")).getSocket().connected)).toBe(true);
+    // Verify what the second device actually sees. Production does not serve
+    // source modules, and a connected socket alone doesn't prove delivery.
+    await expect(other.getByRole("button", { name: "Stories from @mia · Unseen stories", exact: true })).toBeVisible();
     await expect(page.getByRole("dialog", { name: "Stories from @mia" }).getByRole("img", { name: /^Story/ })).toBeVisible();
     await expect.poll(() => failedWrites).toBeGreaterThan(0);
     await expect(page.getByRole("button", { name: "Stories from @mia · All seen", exact: true })).toBeVisible();
@@ -744,8 +746,12 @@ test("Story rings survive failed saves and refresh, synchronize devices and reve
       return groups.flatMap((group) => group.stories).find((story) => story.id === first.id)?.viewedAt;
     }).toBeTruthy();
     await expect(other.getByRole("button", { name: "Stories from @mia · All seen", exact: true })).toBeVisible();
-    await expect.poll(() => page.evaluate(async () => (await import("/src/lib/socket.ts")).getSocket().connected)).toBe(true);
+    // Both clients must see the new story before the 15-second polling interval.
+    const updates = [page, other].map((client) => client.waitForResponse(
+      (response) => response.url() === `${API}/stories` && response.request().method() === "GET", { timeout: 5000 }
+    ));
     await create();
+    await Promise.all(updates);
     await expect(page.getByRole("button", { name: "Stories from @mia · Unseen stories", exact: true })).toBeVisible();
     await expect(other.getByRole("button", { name: "Stories from @mia · Unseen stories", exact: true })).toBeVisible();
   } finally {
@@ -990,18 +996,28 @@ test("loading placeholders mirror the page that is loading", async ({ page }) =>
     { route: "/notifications", selector: ".skeleton-card > div", count: 6 },
     { route: "/people", selector: ".skeleton-card > div", count: 5 },
     { route: "/circles", selector: ".skeleton-card > div", count: 3 },
-    { route: "/dms", selector: '.app-page[aria-busy="true"] .skeleton.h-12.w-12', count: 6 },
+    ...["/snaps", "/dms"].map((route) => ({
+      route, selector: '.app-page[aria-busy="true"] .skeleton.inbox-avatar', count: 6,
+      loaded: ".conversation-row .inbox-avatar:not(.skeleton)",
+    })),
     { route: "/settings/notifications", selector: ".skeleton-card", count: 2 },
-    { route: "/u/mia", selector: ".skeleton.h-20.w-20", count: 1 },
+    { route: "/u/mia", selector: ".profile-identity > .skeleton-round", count: 1, loaded: ".profile-identity > :first-child:not(.skeleton)" },
   ];
-  await page.route(`${API}/**`, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    await route.continue();
-  });
-  for (const { route, selector, count } of cases) {
-    await page.goto(route, { waitUntil: "commit" });
-    // Auth bootstrap is delayed as well, so the first placeholder is the route-aware boot one.
-    await expect(page.locator(selector)).toHaveCount(count);
-    await expect(page.locator(selector)).toHaveCount(0, { timeout: 15_000 });
+  const size = (element) => [element.offsetWidth, element.offsetHeight];
+  for (const { route, selector, count, loaded } of cases) {
+    let release, reserved;
+    const gate = new Promise((resolve) => { release = resolve; });
+    await page.route(`${API}/auth/me`, async (request) => { await gate; await request.continue(); }, { times: 1 });
+    try {
+      await page.goto(route, { waitUntil: "commit" });
+      await expect(page.locator(selector)).toHaveCount(count);
+      if (loaded) reserved = await page.locator(selector).first().evaluate(size);
+    } finally { release(); }
+    await expect(page.locator(selector)).toHaveCount(0);
+    if (loaded) {
+      const circle = page.locator(loaded).first();
+      await expect(circle).toBeVisible();
+      expect(await circle.evaluate(size), route).toEqual(reserved);
+    }
   }
 });

@@ -1,56 +1,72 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { mediaPreviewUrl, mediaUrl } from "../lib/upload.js";
+import { wasDecoded } from "../lib/mediaPreload.js";
 import { useMediaPreview } from "../lib/useMediaPreview.js";
+import ReadyImage from "./ReadyImage.js";
 
-// Feed media can reserve its space before either image arrives.
-export default function ProgressiveImage({ mediaKey, className = "", priority = false, framed = false }: {
+type PhotoProps = {
+  src: string;
+  previewSrc: string;
+  alt?: string;
+  className?: string;
+  priority?: boolean;
+  kind: "feed" | "inline" | "profile";
+  referrerPolicy?: ReferrerPolicy;
+  onUnavailable?: () => void;
+};
+
+// A keyed pair keeps late decode completions tied to the correct photo.
+export function ProgressivePhoto(props: PhotoProps) {
+  return <PhotoLayers key={props.src} {...props} />;
+}
+
+function PhotoLayers({ src, previewSrc, alt = "", className = "", priority = false, kind,
+  referrerPolicy, onUnavailable }: PhotoProps) {
+  const [loaded, setLoaded] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const profile = kind === "profile";
+  const framed = kind === "feed";
+  const [previewImmediately] = useState(() => profile && !wasDecoded(src));
+  const preview = useMediaPreview(src, loaded, previewImmediately || imageFailed);
+  const unavailable = imageFailed && previewFailed;
+
+  useEffect(() => {
+    if (unavailable) onUnavailable?.();
+  }, [unavailable, onUnavailable]);
+
+  const container = profile ? "absolute inset-0" : framed ? "feed-image-frame relative" : "relative bg-gray-100";
+  const Frame = profile ? "span" : "div";
+  const fit = profile || framed ? "absolute inset-0 h-full" : "min-h-28 max-h-96";
+  const loading = priority ? "eager" : "lazy";
+  return (
+    <Frame className={`block overflow-hidden ${container} ${className}`}>
+      {preview && !previewFailed && (
+        <ReadyImage src={previewSrc} alt={imageFailed ? alt : ""} aria-hidden={!imageFailed || undefined}
+          referrerPolicy={referrerPolicy} loading={loading} fetchPriority={profile ? "high" : "low"}
+          fade={false} onError={() => setPreviewFailed(true)}
+          data-replaced={loaded || undefined}
+          className={`block w-full object-cover ${imageFailed ? fit : "photo-preview absolute inset-0 h-full"}`} />
+      )}
+      {!imageFailed && (
+        <ReadyImage src={src} alt={alt} referrerPolicy={referrerPolicy} loading={loading}
+          fetchPriority={priority ? "high" : "auto"} fade={preview && !previewFailed}
+          onReady={() => setLoaded(true)} onError={() => setImageFailed(true)}
+          className={`photo-detail block w-full object-cover ${fit}`} />
+      )}
+      {unavailable && !onUnavailable && (
+        <span className="grid h-full min-h-14 place-items-center text-sm text-gray-500">Photo unavailable</span>
+      )}
+    </Frame>
+  );
+}
+
+export default function ProgressiveImage({ mediaKey, className, priority, framed = false }: {
   mediaKey: string;
   className?: string;
   priority?: boolean;
   framed?: boolean;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [previewFailed, setPreviewFailed] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
-  const fullRef = useRef<HTMLImageElement>(null);
-  const preview = useMediaPreview(mediaKey, loaded, !framed || imageFailed);
-
-  useEffect(() => {
-    setLoaded(false);
-    setPreviewFailed(false);
-    setImageFailed(false);
-    if (fullRef.current?.complete && fullRef.current.naturalWidth > 0) setLoaded(true);
-  }, [mediaKey]);
-
-  if (previewFailed && !framed) {
-    return <img draggable={false} src={mediaUrl(mediaKey)} alt="" loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : "low"} decoding="async" onLoad={() => setLoaded(true)} className={`${className} w-full object-cover`} />;
-  }
-
-  return (
-    <div className={`relative overflow-hidden ${framed ? "feed-image-frame" : "bg-gray-100"} ${className}`}>
-      {preview && !previewFailed && <img
-        draggable={false}
-        src={mediaPreviewUrl(mediaKey)}
-        alt=""
-        aria-hidden="true"
-        loading={priority ? "eager" : "lazy"}
-        fetchPriority="low"
-        decoding="async"
-        onError={() => setPreviewFailed(true)}
-        className={`block w-full object-cover transition-opacity duration-200 ${framed ? "absolute inset-0 h-full" : "min-h-28 max-h-96"} ${loaded ? "opacity-0" : "scale-105 blur-md opacity-100"}`}
-      />}
-      <img
-        ref={fullRef}
-        src={mediaUrl(mediaKey)}
-        alt=""
-        loading={priority ? "eager" : "lazy"}
-        fetchPriority={priority ? "high" : "low"}
-        decoding="async"
-        onLoad={() => setLoaded(true)}
-        onError={() => setImageFailed(true)}
-        className={`absolute inset-0 h-full w-full object-cover ${preview ? "transition-opacity duration-150" : ""} ${loaded ? "opacity-100" : "opacity-0"}`}
-      />
-      {framed && imageFailed && previewFailed && <span className="absolute inset-0 grid place-items-center text-sm text-gray-500">Photo unavailable</span>}
-    </div>
-  );
+  return <ProgressivePhoto src={mediaUrl(mediaKey)} previewSrc={mediaPreviewUrl(mediaKey)}
+    className={className} priority={priority} kind={framed ? "feed" : "inline"} />;
 }

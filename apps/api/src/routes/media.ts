@@ -121,7 +121,7 @@ export async function mediaRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.get<{ Params: { key: string }; Querystring: { preview?: string; poster?: string } }>(
+  app.get<{ Params: { key: string }; Querystring: { thumb?: string; preview?: string; poster?: string } }>(
     "/media/:key",
     { preHandler: requireAuth },
     async (request, reply) => {
@@ -134,11 +134,13 @@ export async function mediaRoutes(app: FastifyInstance): Promise<void> {
       const cacheControl = access.maxAgeSeconds > 0
         ? `private, max-age=${access.maxAgeSeconds}${access.maxAgeSeconds >= 3600 ? ", immutable" : ", must-revalidate"}`
         : "private, no-store";
-      const derivativeKind = request.query.preview === "1" ? "preview" : request.query.poster === "1" ? "poster" : null;
+      const derivativeKind = request.query.thumb === "160" ? "thumbnail"
+        : request.query.preview === "1" ? "preview"
+        : request.query.poster === "1" ? "poster" : null;
       if (derivativeKind) {
         const image = await getMediaDerivative(key, derivativeKind);
         if (!image) return reply.code(404).send({ error: "Not found" });
-        reply.header("Content-Type", "image/jpeg");
+        reply.header("Content-Type", derivativeKind === "thumbnail" ? "image/webp" : "image/jpeg");
         reply.header("Cache-Control", cacheControl);
         reply.header("Vary", "Cookie");
         reply.header("X-Content-Type-Options", "nosniff");

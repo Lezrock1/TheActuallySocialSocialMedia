@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ExternalStoryItem } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
+import ReadyImage from "./ReadyImage.js";
 
 /**
  * Story-bar chips for external content: live Twitch streamers (purple, LIVE)
@@ -33,7 +34,7 @@ export default function ExternalStoryChips({ showShorts = true }: { showShorts?:
             <span className="friends-story-tile">
               <span className="friends-story-thumb block">
                 {image ? (
-                  <img src={image} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  <ReadyImage src={image} alt="" loading="lazy" referrerPolicy="no-referrer" fade={false} className="h-full w-full object-cover" />
                 ) : (
                   <span className="flex h-full w-full items-center justify-center text-lg font-semibold text-gray-400">
                     {item.authorName.slice(0, 1).toUpperCase()}

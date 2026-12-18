@@ -1,6 +1,7 @@
 import type { ExternalProfile } from "@app/shared";
 import { activityRow, btnSecondary } from "../lib/ui.js";
 import { PLATFORM_META } from "../lib/platforms.js";
+import ReadyImage from "./ReadyImage.js";
 
 /** One row for an external profile: avatar, name, platform badge, follow toggle. */
 export default function ExternalProfileRow({
@@ -26,7 +27,7 @@ export default function ExternalProfileRow({
         className="flex min-w-0 flex-1 items-center gap-3"
       >
         {profile.avatarUrl ? (
-          <img src={profile.avatarUrl} alt="" loading="lazy" className="h-[42px] w-[42px] shrink-0 rounded-full object-cover" />
+          <ReadyImage src={profile.avatarUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-[42px] w-[42px] shrink-0 rounded-full object-cover" />
         ) : (
           <span className="flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full bg-gray-100 text-sm font-semibold text-gray-500">
             {(profile.displayName ?? profile.handle).slice(0, 1).toUpperCase()}

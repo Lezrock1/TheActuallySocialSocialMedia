@@ -25,6 +25,7 @@
     "argon2": "^0.41.1",
     "fastify": "^5.12.5",
     "jsonwebtoken": "^9.0.2",
+    "sharp": "0.35.6",
     "socket.io": "^4.7.5",
     "web-push": "^3.6.7",
     "zod": "^4.6.6"

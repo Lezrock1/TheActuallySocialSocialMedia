@@ -102,7 +102,7 @@ function TypingDots() {
 
 function ChatListSkeleton() {
   return (
-    <div role="status" className="px-1">
+    <div role="status">
       <span className="sr-only">Loading chats...</span>
       <ConversationRowsSkeleton rows={6} />
     </div>

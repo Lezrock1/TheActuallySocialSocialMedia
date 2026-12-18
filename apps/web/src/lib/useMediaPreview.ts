@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 // The original starts immediately. A separate low-resolution derivative can
 // require server-side rendering, so skip it when the original is already here.
-// Unframed images still need the preview for their intrinsic dimensions.
+// Large profile photos can reuse an existing small circle immediately.
 export function useMediaPreview(key: string, ready: boolean, immediate = false): boolean {
   const [delayedKey, setDelayedKey] = useState<string>();
   const show = immediate || delayedKey === key;

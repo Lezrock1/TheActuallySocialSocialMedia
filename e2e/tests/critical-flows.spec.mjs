@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test, expect } from "@playwright/test";
 import { API, PASSWORD, email } from "../seed.mjs";
 import { fileURLToPath } from "node:url";
@@ -1098,6 +1099,67 @@ test.describe("Forum touch", () => {
   });
 });
 
+test("profile upload delivers private 160px circles and upgrades only the large portrait", async ({ page, context, playwright }) => {
+  const username = "portrait" + randomBytes(5).toString("hex");
+  const peer = await playwright.request.newContext({ storageState: ".auth/ivy.json" });
+  const bytes = await readFile(new URL("../../apps/web/public/icon-512.png", import.meta.url));
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  try {
+    const signup = await context.request.post(`${API}/auth/register`, {
+      data: { email: email(username), username, password: PASSWORD, communityRulesVersion: "2026-12-15" },
+    });
+    expect(signup.status()).toBe(201);
+    await context.request.post(`${API}/users/me/update-notice/acknowledge`);
+    const upload = await context.request.post(`${API}/media`, {
+      multipart: { file: { name: "portrait.png", mimeType: "image/png", buffer: bytes } },
+    });
+    expect(upload.status()).toBe(201);
+    const { key } = await upload.json();
+    const original = `${API}/media/${key}`;
+    const thumb = original + "?thumb=160";
+    expect((await peer.get(thumb)).status()).toBe(404);
+    expect((await context.request.patch(`${API}/users/me`, { data: { avatarKey: key } })).ok()).toBe(true);
+    expect((await context.request.post(`${API}/conversations`, { data: { username: "ivy" } })).ok()).toBe(true);
+    const contactPhotos = async () => (await (await peer.get(`${API}/users/me/inbox-avatars`)).json()).avatars;
+    expect(await contactPhotos()).toContainEqual({ avatarKey: key });
+    const preview = await peer.get(thumb);
+    expect(preview.status()).toBe(200);
+    expect(preview.headers()["content-type"]).toBe("image/webp");
+    expect(preview.headers()["cache-control"]).toContain("private");
+    expect(preview.headers().vary).toContain("Cookie");
+    expect((await preview.body()).length).toBeLessThan(bytes.length);
+
+    await page.route(original, async (route) => { await gate; await route.continue(); });
+    await page.goto(`/u/${username}`, { waitUntil: "domcontentloaded" });
+    const portrait = page.locator(".profile-identity .avatar-frame");
+    const small = portrait.locator(".photo-preview");
+    const detail = portrait.locator(".photo-detail");
+    await expect(small).toHaveAttribute("src", thumb);
+    await expect(small).toHaveCSS("opacity", "1");
+    await expect(small).not.toHaveCSS("filter", "none");
+    expect(await small.evaluate((img) => [img.naturalWidth, img.naturalHeight])).toEqual([160, 160]);
+    await expect(detail).toHaveCSS("opacity", "0");
+    // Measure after the page entrance, while the original is still held.
+    await expect(page.locator(".profile-intro")).toHaveCSS("transform", "none");
+    const before = await portrait.boundingBox();
+    release();
+    await expect(detail).toHaveCSS("opacity", "1");
+    await expect(small).toHaveCSS("visibility", "hidden");
+    expect(await detail.evaluate((img) => [img.naturalWidth, img.naturalHeight])).toEqual([512, 512]);
+    expect(await portrait.boundingBox()).toEqual(before);
+    expect(await (await peer.get(original)).body()).toEqual(bytes);
+
+    expect((await context.request.post(`${API}/users/ivy/block`)).ok()).toBe(true);
+    expect(await contactPhotos()).not.toContainEqual({ avatarKey: key });
+    expect((await peer.get(thumb)).status()).toBe(404);
+    expect((await peer.get(original)).status()).toBe(404);
+  } finally {
+    release();
+    await peer.dispose();
+  }
+});
+
 test.describe("Mobile circles", () => {
   test.use({ storageState: ".auth/mia.json" });
 
@@ -1107,13 +1169,20 @@ test.describe("Mobile circles", () => {
     const story = { id: "ring", imageKey: "ring.png", createdAt, viewedAt: null, visibility: "public",
       expiresAt: new Date(Date.now() + 86400000).toISOString(), reactionCounts: [], myReaction: null };
     await page.route(/\/stories$/, (route) => route.fulfill({ headers: problem.headers, json: { groups: [{ author, stories: [story] }] } }));
-    await page.route(/\/media\/ring.png/, (route) => route.fulfill({ path: image, headers: problem.headers }));
+    const photos = [];
+    await page.route(/\/media\/ring.png/, (route) => {
+      photos.push(route.request().url());
+      return route.fulfill({ path: image, headers: problem.headers });
+    });
     await page.route(/\/feed\/preferences$/, (route) => route.request().method() === "PATCH"
       ? route.fulfill({ headers: problem.headers, status: 204 }) : route.continue());
     await page.goto("/");
     const rail = page.getByRole("region", { name: "Stories and moments" });
     const ring = rail.locator('[data-unseen="true"]');
     await expect(ring).toBeVisible();
+    await expect(ring.locator("img")).toHaveCSS("opacity", "1");
+    await expect(ring.locator("img")).toHaveCSS("animation-name", "none");
+    expect([...new Set(photos)]).toEqual([`${API}/media/ring.png?thumb=160`]);
     const gradient = await ring.evaluate((el) => getComputedStyle(el, "::before").backgroundImage);
     expect(gradient).not.toMatch(/transparent|rgba\([^)]+, 0\)|^none$/);
     const geometry = () => rail.evaluate((row) => [row, ...row.querySelectorAll(".friends-story-tile, .friends-story-name")]
@@ -1132,14 +1201,25 @@ test.describe("Mobile circles", () => {
       const decode = HTMLImageElement.prototype.decode;
       HTMLImageElement.prototype.decode = async function () {
         await decode.call(this);
-        if (this.src.includes("delayed-avatar-")) {
+        if (this.isConnected && this.src.includes("delayed-avatar-")) {
           this.dataset.waitingForTest = "yes";
           await new Promise((resolve) => this.addEventListener("finish-decode", resolve, { once: true }));
         }
       };
     });
     const friend = (key) => ({ id: "peer", username: "peer", displayName: "Peer", avatarKey: "delayed-avatar-" + key + ".png" });
-    await page.route(/\/media\/delayed-avatar-/, (route) => route.fulfill({ path: image, headers: problem.headers }));
+    const requests = [];
+    const inboxRequests = [];
+    page.on("request", (request) => {
+      if (/\/(snaps\/inbox|conversations)$/.test(request.url())) inboxRequests.push(request.url());
+    });
+    await page.route(/\/users\/me\/inbox-avatars$/, (route) => route.fulfill({
+      headers: problem.headers, json: { avatars: ["snap", "chat"].map((key) => ({ avatarKey: friend(key).avatarKey })) },
+    }));
+    await page.route(/\/media\/delayed-avatar-/, (route) => {
+      requests.push(route.request().url());
+      return route.fulfill({ path: image, headers: problem.headers });
+    });
     await page.route(/\/snaps\/inbox$/, (route) => route.fulfill({ headers: problem.headers, json: {
       snaps: [{ id: "incoming", sender: friend("snap"), createdAt: new Date().toISOString() }], recentlyViewed: [],
     } }));
@@ -1147,6 +1227,11 @@ test.describe("Mobile circles", () => {
       { id: "chat", isGroup: false, otherMember: friend("chat"), members: [friend("chat")], unreadCount: 0, lastMessage: null },
     ] } }));
     await page.goto("/");
+    // Both thumbnails start in Forum, before any navigation intent.
+    await expect.poll(() => [...new Set(requests)].sort()).toEqual([
+      `${API}/media/delayed-avatar-chat.png?thumb=160`, `${API}/media/delayed-avatar-snap.png?thumb=160`,
+    ]);
+    expect(inboxRequests).toEqual([]);
     for (const tab of ["Snaps", "Chats"]) {
       await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: new RegExp("^" + tab) }).click();
       const avatar = page.locator('.conversation-row .inbox-avatar img[alt="peer"]');
@@ -1156,8 +1241,106 @@ test.describe("Mobile circles", () => {
       const before = await dimensions();
       await avatar.evaluate((img) => img.dispatchEvent(new Event("finish-decode")));
       await expect(avatar).toHaveCSS("opacity", "1");
+      await expect(avatar).toHaveCSS("animation-name", "none");
       expect(await dimensions()).toEqual(before);
     }
+    expect(requests.every((url) => url.endsWith("?thumb=160"))).toBe(true);
+  });
+
+  test("a soft preview stays under a slow feed photo until the original is ready", async ({ page }) => {
+    const createdAt = new Date().toISOString();
+    const author = { id: "artist", username: "artist", avatarKey: null, displayName: "Artist", createdAt };
+    const post = { id: "layered", author, createdAt, imageKey: "layered.png", mediaType: "image", visibility: "public",
+      text: "A summer evening", replyCount: 0, commentCount: 0, factCheckCount: 0 };
+    await page.route(/\/feed\?/, (route) => route.fulfill({ headers: problem.headers, json: {
+      items: [{ type: "post", id: post.id, createdAt, post }], nextCursor: null, caughtUp: false, boundaryIndex: null,
+    } }));
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    await page.route(/\/media\/layered\.png/, async (route) => {
+      if (!route.request().url().endsWith("?preview=1")) await gate;
+      return route.fulfill({ path: image, headers: problem.headers });
+    });
+    const frame = page.locator(".feed-image-frame");
+    const preview = frame.locator(".photo-preview");
+    const detail = frame.locator(".photo-detail");
+    try {
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await expect(preview).toHaveCSS("opacity", "1");
+      await expect(preview).not.toHaveCSS("filter", "none");
+      await expect(detail).toHaveCSS("opacity", "0");
+    } finally {
+      release();
+    }
+    await expect(detail).toHaveCSS("animation-duration", "0.2s");
+    await expect(detail).toHaveCSS("opacity", "1");
+    await expect(detail).toHaveCSS("filter", "none");
+    await expect(preview).toHaveCSS("visibility", "hidden");
+  });
+
+  test("Data Saver skips speculative inbox photos and a cold contact fades in once", async ({ page }) => {
+    await page.addInitScript(() => {
+      const connection = Object.assign(new EventTarget(), { saveData: true, effectiveType: "4g" });
+      Object.defineProperty(navigator, "connection", { value: connection, configurable: true });
+    });
+    const contact = { id: "data-saver", username: "saver", avatarKey: "saver.png" };
+    const requests = [];
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    await page.route(/\/media\/saver.png/, async (route) => {
+      requests.push(route.request().url());
+      await gate;
+      await route.fulfill({ path: image, headers: problem.headers });
+    });
+    await page.route(/\/users\/mia\/following$/, (route) =>
+      route.fulfill({ headers: problem.headers, json: { users: [contact] } }));
+    await page.route(/\/conversations$/, (route) =>
+      route.fulfill({ headers: problem.headers, json: { conversations: [
+        { id: "user", isGroup: false, otherMember: contact, members: [contact], unreadCount: 0 },
+      ] } }));
+    const following = page.waitForResponse(/\/users\/mia\/following$/);
+    await page.goto("/");
+    await following;
+    expect(requests).toEqual([]);
+    const nav = page.getByRole("navigation", { name: "Primary navigation" });
+    const avatar = page.locator('.inbox-avatar img[alt="saver"]');
+    try {
+      await nav.getByRole("link", { name: /^Chats/ }).click();
+      await expect(avatar).toHaveCSS("opacity", "0");
+      await expect.poll(() => requests).toEqual([`${API}/media/saver.png?thumb=160`]);
+    } finally {
+      release();
+    }
+    await expect(avatar).toHaveCSS("animation-duration", "0.15s");
+    await expect(avatar).toHaveCSS("opacity", "1");
+    await nav.getByRole("link", { name: /^Snaps/ }).click();
+    await expect(avatar).toHaveCSS("opacity", "1");
+    await expect(avatar).toHaveCSS("animation-name", "none");
+  });
+
+  test("a failed thumbnail uses the original once and then stable initials", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const chats = ["legacy", "broken"].map((username) => {
+      const otherMember = { id: username, username, avatarKey: username + ".jpg" };
+      return { id: username, isGroup: false, otherMember, members: [otherMember], unreadCount: 0 };
+    });
+    await page.route(/\/conversations$/, (route) =>
+      route.fulfill({ headers: problem.headers, json: { conversations: chats } }));
+    const originals = [];
+    await page.route(/\/media\/(legacy|broken)\.jpg/, (route) => {
+      const url = new URL(route.request().url());
+      if (url.search) return route.fulfill(problem);
+      originals.push(url.pathname);
+      return url.pathname.includes("legacy")
+        ? route.fulfill({ path: image, headers: problem.headers }) : route.fulfill(problem);
+    });
+    await page.goto("/dms");
+    const legacy = page.locator('.inbox-avatar img[alt="legacy"]');
+    await expect(legacy).toHaveAttribute("src", `${API}/media/legacy.jpg`);
+    await expect(legacy).toHaveCSS("opacity", "1");
+    await expect(legacy).toHaveCSS("animation-name", "none");
+    await expect(page.locator('[data-conversation-id="broken"] .inbox-avatar')).toHaveText("BR");
+    expect(originals.sort()).toEqual(["/media/broken.jpg", "/media/legacy.jpg"]);
   });
 });
 

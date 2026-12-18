@@ -1,5 +1,7 @@
 import { memo, useState } from "react";
-import { mediaUrl } from "../lib/upload.js";
+import { mediaUrl, thumbnailUrl } from "../lib/mediaPreload.js";
+import { ProgressivePhoto } from "./ProgressiveImage.js";
+import Thumbnail from "./Thumbnail.js";
 
 // Initials keep the same contrast and color across every surface, including image failures.
 const swatches = [
@@ -13,59 +15,31 @@ function initialsPalette(username: string) {
   return swatches[index % swatches.length];
 }
 
-// Never expose a partially painted row of pixels. A cached image can finish
-// before React attaches the load handler, so check it on mount as well.
-async function revealAvatar(image: HTMLImageElement, animate: boolean) {
-  if (!image.complete || !image.naturalWidth || image.dataset.loaded || image.dataset.decoding) return;
-  image.dataset.decoding = "1";
-  try {
-    await image.decode?.();
-  } catch {
-    // WebKit can reject decode() for a successfully loaded image.
-    if (!image.complete || !image.naturalWidth) return;
-  }
-  if (!image.isConnected) return;
-  delete image.dataset.decoding;
-  if (animate) image.dataset.animate = "1";
-  image.dataset.loaded = "1";
-}
-
-function checkCachedAvatar(image: HTMLImageElement | null) {
-  if (image) void revealAvatar(image, false);
-}
-
 function Avatar({
   avatarKey,
   username,
   size = 36,
   lazy = false,
+  instant = false,
 }: {
   avatarKey: string | null;
   username: string;
   size?: number;
   lazy?: boolean;
+  instant?: boolean;
 }) {
   const [unavailable, setUnavailable] = useState<string | null>(null);
   if (avatarKey && unavailable !== avatarKey) {
+    const onUnavailable = () => setUnavailable(avatarKey);
     return (
-      <span className="avatar-frame pointer-events-none inline-block shrink-0 select-none overflow-hidden rounded-full"
+      <span className="avatar-frame pointer-events-none relative inline-block shrink-0 select-none overflow-hidden rounded-full"
         style={{ width: size, height: size, WebkitTouchCallout: "none" }}>
-        <img
-          key={avatarKey}
-          ref={checkCachedAvatar}
-          onLoad={(event) => void revealAvatar(event.currentTarget, true)}
-          onError={() => setUnavailable(avatarKey)}
-          src={mediaUrl(avatarKey)}
-          alt={username}
-          loading={lazy ? "lazy" : "eager"}
-          decoding="async"
-          fetchPriority={lazy ? "auto" : "high"}
-          draggable={false}
-          onContextMenu={(event) => event.preventDefault()}
-          width={size}
-          height={size}
-          className="avatar-fade block h-full w-full object-cover"
-        />
+        {size > 72 ? (
+          <ProgressivePhoto src={mediaUrl(avatarKey)} previewSrc={thumbnailUrl(avatarKey)}
+            kind="profile" alt={username} priority onUnavailable={onUnavailable} />
+        ) : (
+          <Thumbnail mediaKey={avatarKey} alt={username} lazy={lazy} instant={instant} onUnavailable={onUnavailable} />
+        )}
       </span>
     );
   }

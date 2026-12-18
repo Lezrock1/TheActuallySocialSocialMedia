@@ -2,6 +2,8 @@ import type { ExternalFeedPost } from "@app/shared";
 import { useState } from "react";
 import { recordQualityRetry } from "../lib/quality.js";
 import { PhotoButton } from "./ImageLightbox.js";
+import { ProgressivePhoto } from "./ProgressiveImage.js";
+import ReadyImage from "./ReadyImage.js";
 
 // Bluesky puts still images in mediaUrl. A video can have a thumbnail alone.
 // Mastodon may also supply a video file in mediaUrl.
@@ -13,7 +15,7 @@ export function externalPhotoUrl(item: ExternalFeedPost) {
   return null;
 }
 
-export default function ExternalPhoto({ src, thumbnail, author, className, imageClassName, small = false, priority = false }: {
+export default function ExternalPhoto({ src, thumbnail, author, className, imageClassName, small = false, priority = false, framed = false }: {
   src: string;
   thumbnail: string | null;
   author: string;
@@ -21,6 +23,7 @@ export default function ExternalPhoto({ src, thumbnail, author, className, image
   imageClassName: string;
   small?: boolean;
   priority?: boolean;
+  framed?: boolean;
 }) {
   const [state, setState] = useState<"preview" | "fallback" | "unavailable">("preview");
   const preview = small && thumbnail ? thumbnail : src;
@@ -36,10 +39,15 @@ export default function ExternalPhoto({ src, thumbnail, author, className, image
   return (
     <PhotoButton className={className} label={`Enlarge photo by @${author}`}
       externalUrl={src} alt={`Photo by @${author}`}>
-      <img referrerPolicy="no-referrer" draggable={false} loading={priority ? "eager" : "lazy"}
-        fetchPriority={priority ? "high" : "auto"} decoding="async" src={state === "fallback" && fallback ? fallback : preview} alt=""
-        onError={() => setState(state === "preview" && fallback && fallback !== preview ? "fallback" : "unavailable")}
-        className={imageClassName} />
+      {framed && !small && thumbnail && thumbnail !== src ? (
+        <ProgressivePhoto src={src} previewSrc={thumbnail} priority={priority} referrerPolicy="no-referrer"
+          kind="feed" onUnavailable={() => setState("unavailable")} />
+      ) : (
+        <ReadyImage referrerPolicy="no-referrer" loading={priority ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : "auto"} src={state === "fallback" && fallback ? fallback : preview} alt=""
+          onError={() => setState(state === "preview" && fallback && fallback !== preview ? "fallback" : "unavailable")}
+          className={imageClassName} />
+      )}
     </PhotoButton>
   );
 }

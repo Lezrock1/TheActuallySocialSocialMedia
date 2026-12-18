@@ -1,7 +1,9 @@
 const API_BASE = import.meta.env.VITE_API_BASE ?? "http://localhost:4000";
 const warmedMediaUrls = new Set<string>();
+const decodedUrls = new Set<string>();
 const MAX_WARMED_MEDIA_URLS = 2000;
 const MAX_KEYS_PER_SCAN = 12;
+const THUMBNAIL_QUERY = "?thumb=160";
 
 export function constrainedConnection(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -13,8 +15,28 @@ export interface PreloadMediaOptions {
   priority?: "high" | "low";
 }
 
-function mediaUrlForKey(key: string): string {
+export function mediaUrl(key: string): string {
   return `${API_BASE}/media/${key}`;
+}
+
+export function thumbnailUrl(key: string): string {
+  return mediaUrl(key) + THUMBNAIL_QUERY;
+}
+
+// Only hints for skipping a repeated entrance, never a cache of private
+// bytes. The browser still checks the normal cookie-scoped HTTP cache.
+export function wasDecoded(url: string): boolean {
+  return decodedUrls.has(url);
+}
+
+export function rememberDecoded(url: string): void {
+  if (decodedUrls.size >= MAX_WARMED_MEDIA_URLS) decodedUrls.clear();
+  decodedUrls.add(url);
+}
+
+export function clearPreloadHistory(): void {
+  warmedMediaUrls.clear();
+  decodedUrls.clear();
 }
 
 // Same request mode as a plain <img>, so the warmed response is reused from the HTTP cache.
@@ -28,6 +50,16 @@ export function preloadMediaUrl(url: string, options: PreloadMediaOptions = {}):
   image.decoding = "async";
   image.fetchPriority = options.priority === "low" ? "low" : "high";
   image.onerror = () => warmedMediaUrls.delete(url);
+  if (url.endsWith(THUMBNAIL_QUERY)) {
+    image.onload = async () => {
+      try {
+        await image.decode?.();
+        if (warmedMediaUrls.has(url)) rememberDecoded(url);
+      } catch {
+        warmedMediaUrls.delete(url);
+      }
+    };
+  }
   image.src = url;
 }
 
@@ -36,12 +68,12 @@ export function preloadMediaKeys(
   options: PreloadMediaOptions = {}
 ): void {
   for (const key of keys) {
-    if (key) preloadMediaUrl(mediaUrlForKey(key), options);
+    if (key) preloadMediaUrl(mediaUrl(key), options);
   }
 }
 
 // Warm avatars near the start of the response while visible content gets priority.
-export function preloadAvatarsFromPayload(payload: unknown): void {
+export function preloadAvatarsFromPayload(payload: unknown, priority: "low" | "high" = "low"): void {
   if (constrainedConnection()) return;
   const keys = new Set<string>();
   const stack: unknown[] = [payload];
@@ -59,5 +91,5 @@ export function preloadAvatarsFromPayload(payload: unknown): void {
       else if (child && typeof child === "object") stack.push(child);
     }
   }
-  preloadMediaKeys([...keys], { priority: "low" });
+  for (const key of keys) preloadMediaUrl(thumbnailUrl(key), { priority });
 }

@@ -157,7 +157,7 @@ export function ProfileHeaderSkeleton() {
   return (
     <div aria-hidden="true" className="profile-intro">
       <div className="profile-identity">
-        <Bone className="skeleton-round h-20 w-20 shrink-0" />
+        <Bone className="skeleton-round h-[86px] w-[86px] shrink-0" />
         <div className="min-w-0 flex-1 space-y-2.5">
           <Bone className="h-5 w-36" />
           <Bone className="h-3 w-24" />
