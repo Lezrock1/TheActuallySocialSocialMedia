@@ -66,7 +66,7 @@ function useTabProps() {
 function CountBadge({ count }: { count: number }) {
   if (!count) return null;
   return (
-    <span key={count} className="dock-count chat-badge-pop absolute -right-2 -top-1.5 z-10 inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold leading-4">
+    <span key={count} aria-hidden="true" className="dock-count chat-badge-pop absolute -right-2 -top-1.5 z-10 inline-flex min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold leading-4">
       {count > 9 ? "9+" : count}
     </span>
   );
@@ -127,6 +127,7 @@ function NavigationTabs({ mobile = false }: { mobile?: boolean }) {
       {items.map((item, index) => item ? (
         <Link key={item.path} to={item.path} draggable={mobile ? false : undefined}
           state={item.path === "/" ? { preserveFeedPosition: true } : undefined}
+          aria-label={item.label} aria-description={item.count ? `${item.count} unread` : undefined}
           aria-current={activeTab === index ? (pathname === item.path ? "page" : "location") : undefined}
           className="dock-link pressable" data-section={item.icon} data-selected={activeTab === index} {...tab(item.path)}>
           <span className="relative inline-flex">

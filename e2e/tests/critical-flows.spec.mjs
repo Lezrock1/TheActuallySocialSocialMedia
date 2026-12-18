@@ -945,6 +945,26 @@ test.describe("Forum touch", () => {
     }
   });
 
+  test("unread badges keep navigation targets stable on phone and laptop", async ({ page }) => {
+    await page.route(/\/notifications\/unread-count$/, (route) => route.fulfill({
+      headers: problem.headers, json: { feedUnreadCount: 1, messageUnreadCount: 4, unreadCount: 105 },
+    }));
+    await page.route(/\/snaps\/unread-count$/, (route) => route.fulfill({ headers: problem.headers, json: { unreadCount: 2 } }));
+    await page.goto("/snaps");
+    const nav = page.getByRole("navigation", { name: "Primary navigation" });
+    for (const width of [393, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      for (const [section, label, count] of [["feed", "Forum", 1], ["snaps", "Snaps", 2], ["messages", "Chats", 4], ["alerts", "Alerts", 105]]) {
+        const link = nav.locator('a[data-section="' + section + '"]');
+        await expect(link.locator(".dock-count")).toHaveText(count > 9 ? "9+" : String(count));
+        await expect(link).toHaveAccessibleName(label);
+        await expect(link).toHaveAccessibleDescription(count + " unread");
+      }
+    }
+    await nav.getByRole("link", { name: "Forum", exact: true }).click();
+    await expect(page).toHaveURL(WEB + "/");
+  });
+
   test("Forum reselect refreshes immediately and one trackpad pull sends one request", async ({ page }) => {
     let requests = 0;
     let release;
