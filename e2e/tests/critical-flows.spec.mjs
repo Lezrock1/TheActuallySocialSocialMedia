@@ -892,6 +892,121 @@ test.describe("Forum touch", () => {
     expect(Math.abs(reflow.gap)).toBeLessThanOrEqual(1);
   });
 
+  test("Forum signals new posts without moving the reader or prematurely marking them seen", async ({ page, playwright }) => {
+    const publisher = await playwright.request.newContext({ baseURL: API, storageState: ".auth/mia.json" });
+    const published = [];
+    async function publish(text, visibility = "public") {
+      const response = await publisher.post("/posts", { data: { text, visibility } });
+      expect(response.status()).toBe(201);
+      const { post } = await response.json();
+      published.push(post.id);
+      return post;
+    }
+    let seen = 0;
+    page.on("request", (request) => { if (request.url() === API + "/feed/mark-seen") seen++; });
+    try {
+      const secret = await publish("Not shared with this reader", "close_friends");
+      await publish("A reading position to keep. ".repeat(20));
+      await page.setViewportSize({ width: 393, height: 600 });
+      await page.goto("/");
+      const first = page.locator("article.feed-entry").first();
+      await expect(first).toContainText("A reading position");
+      await expect.poll(() => seen).toBe(1);
+      await page.evaluate(() => window.scrollTo({ top: 180, behavior: "instant" }));
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(180);
+      const check = page.waitForResponse((response) =>
+        response.url().startsWith(API + "/feed?") && new URL(response.url()).searchParams.has("head"));
+      const incoming = await publish("The next post in Forum");
+      const button = page.getByRole("button", { name: "1 new post", exact: true });
+      await expect(button).toBeVisible({ timeout: 8_000 });
+      const { items } = await (await check).json();
+      expect(items[0].id).toBe(incoming.id);
+      expect(items.some(({ id }) => id === secret.id)).toBe(false);
+      for (const item of items) expect(Object.keys(item).sort()).toEqual(["createdAt", "id", "type"]);
+      // The visible list predates the new post. A short detour must restore
+      // both the reading position and the notice, without acknowledging it.
+      const nav = page.getByRole("navigation", { name: "Primary navigation" });
+      await nav.getByRole("link", { name: /^Snaps/ }).click();
+      await expect(page.getByRole("heading", { name: "Snaps", exact: true })).toBeVisible();
+      await nav.getByRole("link", { name: /^Forum/ }).click();
+      await expect(button).toBeVisible();
+      await expect(first).toContainText("A reading position");
+      expect(seen).toBe(1);
+      expect(await page.evaluate(() => window.scrollY)).toBe(180);
+      await button.click();
+      await expect(first).toContainText(incoming.text);
+      await expect(button).toHaveCount(0);
+      await expect.poll(() => seen).toBe(2);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    } finally {
+      await Promise.all(published.map((id) => publisher.delete("/posts/" + id)));
+      await publisher.dispose();
+    }
+  });
+
+  test("Forum reselect refreshes immediately and one trackpad pull sends one request", async ({ page }) => {
+    let requests = 0;
+    let release;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const author = { id: "reader", username: "reader", displayName: "Reader", avatarKey: null };
+    const photo = (id) => {
+      const createdAt = new Date().toISOString();
+      return { type: "post", id, createdAt, post: { id, author, text: id, createdAt, visibility: "public",
+        imageKey: "refresh-view.png", mediaType: "image", replyCount: 0, commentCount: 0, factCheckCount: 0 } };
+    };
+    const photos = ["Earlier", "Older", "Oldest"].map(photo);
+    await page.route(/\/media\/refresh-view\.png/, (route) => route.fulfill({ path: image, headers: problem.headers }));
+    await page.route(/\/feed\?/, async (route) => {
+      if (++requests === 4) await hold;
+      const items = requests > 4 ? [photo("Newest"), ...photos] : photos;
+      await route.fulfill({ headers: problem.headers, json: { items, nextCursor: null, caughtUp: true, boundaryIndex: null } });
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    const indicator = page.locator(".refresh-bird-indicator");
+    const forum = (name) => page.getByRole("navigation", { name }).getByRole("link", { name: /^Forum/ });
+    await expect.poll(() => requests).toBe(1);
+    await forum("Primary navigation").click();
+    await expect.poll(() => requests).toBe(2);
+    await expect(indicator).toHaveAttribute("data-phase", "idle");
+    await forum("Feed views").click();
+    await expect.poll(() => requests).toBe(3);
+    await expect(indicator).toHaveAttribute("data-phase", "idle");
+    const wheel = (options) => page.evaluate((init) => {
+      document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true, ...init }));
+    }, options);
+    try {
+      await wheel({ deltaY: -120, ctrlKey: true });
+      await wheel({ deltaY: -120, deltaX: 300 });
+      await page.waitForTimeout(240);
+      expect(requests).toBe(3);
+      await wheel({ deltaY: -58 });
+      await wheel({ deltaY: -68 });
+      await expect(indicator).toHaveAttribute("data-phase", "refreshing");
+      await wheel({ deltaY: -200 });
+      await expect.poll(() => requests).toBe(4);
+    } finally { release(); }
+    await expect(indicator).toHaveAttribute("data-phase", "idle");
+    await expect(page.locator(".app-page[data-refresh]")).toHaveCSS("transform", "none");
+    expect(requests).toBe(4);
+    // A cached photo can be measured before WebKit delivers the next scroll
+    // event. The previous row's offset must not be added back after the jump.
+    await page.evaluate(() => window.scrollTo({ top: 410, behavior: "instant" }));
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(410);
+    await forum("Primary navigation").click();
+    await expect(page.locator("article.feed-entry").first()).toContainText("Newest");
+    const offsets = await page.evaluate(async () => {
+      const values = [];
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        values.push(window.scrollY);
+      } while (performance.now() - start < 420);
+      return values;
+    });
+    expect(Math.max(...offsets)).toBe(0);
+  });
+
   test("Pull to refresh has no disc, respects cancellation and keeps the dock steady", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("intouch:theme", "dark"));
     let release;
@@ -980,6 +1095,69 @@ test.describe("Forum touch", () => {
     await expect(indicator.locator(".refresh-bird-wing")).toHaveCSS("animation-name", "none");
     expect(await top(mark)).toBeCloseTo(titleY, 0);
     await pull("touchcancel");
+  });
+});
+
+test.describe("Mobile circles", () => {
+  test.use({ storageState: ".auth/mia.json" });
+
+  test("Unseen stories keep a continuous ring and a fixed rail across all layouts", async ({ page }) => {
+    const createdAt = new Date().toISOString();
+    const author = { id: "friend", username: "friend", displayName: "Friend", avatarKey: null, createdAt };
+    const story = { id: "ring", imageKey: "ring.png", createdAt, viewedAt: null, visibility: "public",
+      expiresAt: new Date(Date.now() + 86400000).toISOString(), reactionCounts: [], myReaction: null };
+    await page.route(/\/stories$/, (route) => route.fulfill({ headers: problem.headers, json: { groups: [{ author, stories: [story] }] } }));
+    await page.route(/\/media\/ring.png/, (route) => route.fulfill({ path: image, headers: problem.headers }));
+    await page.route(/\/feed\/preferences$/, (route) => route.request().method() === "PATCH"
+      ? route.fulfill({ headers: problem.headers, status: 204 }) : route.continue());
+    await page.goto("/");
+    const rail = page.getByRole("region", { name: "Stories and moments" });
+    const ring = rail.locator('[data-unseen="true"]');
+    await expect(ring).toBeVisible();
+    const gradient = await ring.evaluate((el) => getComputedStyle(el, "::before").backgroundImage);
+    expect(gradient).not.toMatch(/transparent|rgba\([^)]+, 0\)|^none$/);
+    const geometry = () => rail.evaluate((row) => [row, ...row.querySelectorAll(".friends-story-tile, .friends-story-name")]
+      .map((el) => [el.offsetWidth, el.offsetHeight, el.offsetTop]));
+    const initial = await geometry();
+    await page.getByRole("button", { name: "Feed settings", exact: true }).click();
+    for (const mode of ["Entertainment", "Reading", "Classic"]) {
+      await page.getByRole("dialog").getByRole("button", { name: mode, exact: true }).click();
+      await expect(page.locator(".app-page[data-feed-mode]")).toHaveAttribute("data-feed-mode", mode.toLowerCase());
+      expect(await geometry()).toEqual(initial);
+    }
+  });
+
+  test("Snaps and Chats reveal only decoded avatars without shifting rows", async ({ page }) => {
+    await page.addInitScript(() => {
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = async function () {
+        await decode.call(this);
+        if (this.src.includes("delayed-avatar-")) {
+          this.dataset.waitingForTest = "yes";
+          await new Promise((resolve) => this.addEventListener("finish-decode", resolve, { once: true }));
+        }
+      };
+    });
+    const friend = (key) => ({ id: "peer", username: "peer", displayName: "Peer", avatarKey: "delayed-avatar-" + key + ".png" });
+    await page.route(/\/media\/delayed-avatar-/, (route) => route.fulfill({ path: image, headers: problem.headers }));
+    await page.route(/\/snaps\/inbox$/, (route) => route.fulfill({ headers: problem.headers, json: {
+      snaps: [{ id: "incoming", sender: friend("snap"), createdAt: new Date().toISOString() }], recentlyViewed: [],
+    } }));
+    await page.route(/\/conversations$/, (route) => route.fulfill({ headers: problem.headers, json: { conversations: [
+      { id: "chat", isGroup: false, otherMember: friend("chat"), members: [friend("chat")], unreadCount: 0, lastMessage: null },
+    ] } }));
+    await page.goto("/");
+    for (const tab of ["Snaps", "Chats"]) {
+      await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: new RegExp("^" + tab) }).click();
+      const avatar = page.locator('.conversation-row .inbox-avatar img[alt="peer"]');
+      await expect(avatar).toHaveAttribute("data-waiting-for-test", "yes");
+      await expect(avatar).toHaveCSS("opacity", "0");
+      const dimensions = () => avatar.evaluate((img) => [img.offsetTop, img.offsetWidth, img.offsetHeight]);
+      const before = await dimensions();
+      await avatar.evaluate((img) => img.dispatchEvent(new Event("finish-decode")));
+      await expect(avatar).toHaveCSS("opacity", "1");
+      expect(await dimensions()).toEqual(before);
+    }
   });
 });
 

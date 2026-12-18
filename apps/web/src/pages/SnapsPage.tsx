@@ -413,7 +413,7 @@ export default function SnapsPage() {
                     : seen ? "opened" : streak?.waitingForThem ? "delivered" : "chat";
                 const activityAt = snap?.createdAt || sentSnap?.createdAt || seen?.viewedAt || seen?.createdAt;
                 return (
-                <div key={friend.id} style={{ animationDelay: `${Math.min(rowIndex, 5) * 12}ms` }} className="conversation-row snap-row-enter" data-incoming={!!snap}>
+                <div key={friend.id} className="conversation-row" data-incoming={!!snap}>
                 <button
                   onClick={() => snap ? void openSnap(snap) : void openFriendChat(friend.username)}
                   onPointerDown={() => { if (snap) warmSnap(snap); }}
@@ -422,7 +422,7 @@ export default function SnapsPage() {
                   className="pressable flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
                 >
                   <span className="inbox-avatar" data-new={!!snap}>
-                    <Avatar avatarKey={friend.avatarKey} username={friend.username} size={52} />
+                    <Avatar avatarKey={friend.avatarKey} username={friend.username} size={52} lazy={rowIndex >= 12} />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate text-base ${snap ? "font-bold" : "font-semibold"}`}>{friend.displayName || `@${friend.username}`}</span>

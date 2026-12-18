@@ -5,15 +5,19 @@ import { resolveRefreshColor, useRefreshAppearance } from "../lib/refreshAppeara
 const THRESHOLD = 108;
 const MAX_LIFT = 96;
 const SLOP = 8;
+const WHEEL_GAP = 180;
+const WHEEL_RELEASE = 100;
 const RETURN = { duration: 360, easing: "cubic-bezier(0.23, 0.64, 0.29, 1)" };
 type Phase = "idle" | "armed" | "refreshing";
 
 export default function PullToRefresh({
   onRefresh,
   enabled = true,
+  triggerEvent,
 }: {
   onRefresh: () => Promise<unknown>;
   enabled?: boolean;
+  triggerEvent?: string;
 }) {
   const refresh = useRef(onRefresh);
   const indicatorRef = useRef<HTMLDivElement>(null);
@@ -36,6 +40,11 @@ export default function PullToRefresh({
     let active = true;
     let frame = 0;
     let initialLift = 0;
+    let wheelTimer: number | undefined;
+    let lastWheel = -Infinity;
+    let wheelBlocked = false;
+    let wheelDistance = 0;
+    let atTopSince = window.scrollY <= 1 ? -Infinity : Infinity;
     let returning: Animation[] = [];
     const interruptReturn = () => {
       for (const animation of returning) animation.cancel();
@@ -65,6 +74,9 @@ export default function PullToRefresh({
 
     const stopTracking = () => {
       start = null;
+      window.clearTimeout(wheelTimer);
+      wheelTimer = undefined;
+      wheelDistance = 0;
       document.removeEventListener("touchmove", onTouchMove);
       cancelAnimationFrame(frame);
       frame = 0;
@@ -95,33 +107,30 @@ export default function PullToRefresh({
     };
 
     const cancelPull = () => {
-      if (!start) return;
       stopTracking();
       if (page.dataset.refresh === "pulling") release(false);
     };
 
-    const onTouchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1) return cancelPull();
-      if (busy || window.scrollY > 1 || document.documentElement.scrollTop > 1) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("input, textarea, select, video, audio, [contenteditable], dialog, [role='dialog'], [data-app-overlay], .chat-conversation, .mobile-dock, .camera-layer, .media-viewer-surface")) return;
+    const canPull = (source: EventTarget | null) => {
+      if (busy || window.scrollY > 1 || document.documentElement.scrollTop > 1) return false;
+      const target = source instanceof Element ? source : null;
+      if (target?.closest("input, textarea, select, video, audio, [contenteditable], dialog, [role='dialog'], [role='menu'], [data-app-overlay], .chat-conversation, .mobile-dock, .camera-layer, .media-viewer-surface")) return false;
+      if (document.querySelector("body > [data-app-overlay], .camera-layer, .media-viewer-surface, [aria-modal='true']")) return false;
       for (let node = target; node && node !== document.body; node = node.parentElement) {
-        if (node.scrollTop > 1 && /auto|scroll/.test(getComputedStyle(node).overflowY)) return;
+        if (node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY)) return false;
       }
+      return true;
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1 || wheelTimer !== undefined) return cancelPull();
+      if (!canPull(event.target)) return;
       const touch = event.touches[0];
       start = { x: touch.clientX, y: touch.clientY };
       document.addEventListener("touchmove", onTouchMove, { passive: false });
     };
 
-    const onTouchMove = (event: TouchEvent) => {
-      if (!start) return;
-      if (event.touches.length !== 1 || window.scrollY > 1) return cancelPull();
-      const touch = event.touches[0];
-      const dy = touch.clientY - start.y;
-      const dx = Math.abs(touch.clientX - start.x);
-      if (dy < -SLOP || dx > Math.max(14, dy * 0.7)) return cancelPull();
-      if (!pull && dy <= SLOP) return;
-      if (event.cancelable) event.preventDefault();
+    const move = (dy: number) => {
       if (page.dataset.refresh !== "pulling") {
         // A second drag can catch a return in progress. Sample once, never per frame.
         const transform = getComputedStyle(page).transform;
@@ -138,11 +147,22 @@ export default function PullToRefresh({
       if (!frame) frame = requestAnimationFrame(paint);
     };
 
-    const onTouchEnd = () => {
+    const onTouchMove = (event: TouchEvent) => {
       if (!start) return;
+      if (event.touches.length !== 1 || window.scrollY > 1) return cancelPull();
+      const touch = event.touches[0];
+      const dy = touch.clientY - start.y;
+      const dx = Math.abs(touch.clientX - start.x);
+      if (dy < -SLOP || dx > Math.max(14, dy * 0.7)) return cancelPull();
+      if (!pull && dy <= SLOP) return;
+      if (event.cancelable) event.preventDefault();
+      move(dy);
+    };
+
+    const finish = (explicit = false) => {
       stopTracking();
-      if (page.dataset.refresh !== "pulling") return;
-      const shouldRefresh = armed;
+      if (!explicit && page.dataset.refresh !== "pulling") return;
+      const shouldRefresh = explicit || armed;
       release(shouldRefresh);
       if (!shouldRefresh) return;
       void Promise.resolve().then(() => refresh.current()).catch(() => undefined).finally(() => {
@@ -152,22 +172,71 @@ export default function PullToRefresh({
       });
     };
 
+    const onTouchEnd = () => { if (start) finish(); };
+    const onTrigger = () => {
+      if (!busy) finish(true);
+      else window.scrollTo({ top: 0, behavior: "instant" });
+    };
+
+    // Safari can commit the scroll before dispatching a passive wheel event.
+    // A flick that just reached the edge is still the previous gesture.
+    const onScroll = () => {
+      if (window.scrollY > 1) {
+        atTopSince = Infinity;
+        if (wheelTimer !== undefined) cancelPull();
+      } else if (atTopSince === Infinity) {
+        atTopSince = performance.now();
+      }
+    };
+
+    // Wheel events have no end phase on the web. Only accept a gesture that
+    // *started* at the top. Discard its momentum until the next quiet gap.
+    const onWheel = (event: WheelEvent) => {
+      const now = performance.now();
+      if (now - lastWheel > WHEEL_GAP) wheelBlocked = false;
+      lastWheel = now;
+      if (wheelBlocked || start) return;
+      if (busy || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+          event.deltaY >= 0 || Math.abs(event.deltaX) > -event.deltaY * 0.7 ||
+          window.scrollY > 1 || now - atTopSince < WHEEL_GAP || (!wheelDistance && !canPull(event.target))) {
+        wheelBlocked = true;
+        if (wheelTimer !== undefined) cancelPull();
+        return;
+      }
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1;
+      wheelDistance = Math.min(THRESHOLD * 2, wheelDistance - event.deltaY * unit);
+      if (wheelDistance > SLOP) move(wheelDistance);
+      window.clearTimeout(wheelTimer);
+      // Start promptly on a decisive pull, even if a trackpad coasts for a second.
+      if (armed) wheelBlocked = true;
+      wheelTimer = window.setTimeout(() => {
+        if (window.scrollY > 1) return cancelPull();
+        finish();
+      }, armed ? 70 : WHEEL_RELEASE);
+    };
+
     document.addEventListener("touchstart", onTouchStart, { passive: true });
     document.addEventListener("touchend", onTouchEnd, { passive: true });
     document.addEventListener("touchcancel", cancelPull, { passive: true });
+    document.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    if (triggerEvent) window.addEventListener(triggerEvent, onTrigger);
     window.addEventListener("blur", cancelPull);
     return () => {
       active = false;
       document.removeEventListener("touchstart", onTouchStart);
       document.removeEventListener("touchend", onTouchEnd);
       document.removeEventListener("touchcancel", cancelPull);
+      document.removeEventListener("wheel", onWheel);
+      window.removeEventListener("scroll", onScroll);
+      if (triggerEvent) window.removeEventListener(triggerEvent, onTrigger);
       window.removeEventListener("blur", cancelPull);
       stopTracking();
       interruptReturn();
       page.style.removeProperty("transform");
       delete page.dataset.refresh;
     };
-  }, [enabled]);
+  }, [enabled, triggerEvent]);
 
   if (!enabled) return null;
   return (

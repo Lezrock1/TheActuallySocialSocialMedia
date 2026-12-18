@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth/AuthContext.js";
 import { warmTab } from "../lib/prefetch.js";
 import { useFeedPreferences } from "../lib/feedPreferences.js";
+import { refreshForum } from "../lib/forumRefresh.js";
 
 function useForYouEnabled() {
   const { user } = useAuth();
@@ -20,7 +21,7 @@ export default function FeedViews({ onLeaveForum }: { onLeaveForum?: () => void 
   return (
     <nav aria-label="Feed views" className="feed-view-switch">
       <NavLink to="/" end className="feed-view-link pressable" state={{ preserveFeedPosition: true, feedDirection: -1 }}
-        onFocus={() => warm("/")} onPointerDown={() => warm("/")}>
+        onFocus={() => warm("/")} onPointerDown={() => warm("/")} onClick={pathname === "/" ? refreshForum : undefined}>
         {({ isActive }) => isActive ? <h1 className="page-title">Forum</h1> : <span>Forum</span>}
       </NavLink>
       <NavLink to="/news" end className="feed-view-link pressable" state={{ feedDirection: pathname === "/for-you" ? -1 : 1 }}
