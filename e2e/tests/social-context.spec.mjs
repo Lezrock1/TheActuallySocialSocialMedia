@@ -54,7 +54,7 @@ async function prepare(context, username) {
 }
 
 async function friend(browser, username = "mia") {
-  return browser.newContext({ baseURL: WEB, storageState: `.auth/${username}.json`, permissions: ["camera", "microphone"], extraHTTPHeaders: { "x-forwarded-for": "198.51.100.20" } });
+  return browser.newContext({ baseURL: WEB, storageState: `.auth/${username}.json`, permissions: ["camera", "microphone"], extraHTTPHeaders: { "x-forwarded-for": `198.51.100.${100 + Math.floor(Math.random() * 100)}` } });
 }
 
 async function uploadImage(context) {

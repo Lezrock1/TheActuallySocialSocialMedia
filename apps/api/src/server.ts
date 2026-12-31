@@ -39,7 +39,10 @@ import { newsRoutes } from "./routes/news.js";
 import { feedPreferenceRoutes } from "./routes/feedPreferences.js";
 import { startNewsJob } from "./news.js";
 import { BusyError } from "./auth/passwords.js";
-import { createRateLimiter, sendRateLimited } from "./rateLimit.js";
+import { sendRateLimited } from "./rateLimit.js";
+import { createRequestBudget } from "./requestBudget.js";
+import { AUTH_COOKIE_NAME } from "./auth/middleware.js";
+import { verifyAuthToken } from "./auth/token.js";
 
 async function main(): Promise<void> {
   // Caddy is the only ingress and sets X-Forwarded-For, so the client IP is trustworthy.
@@ -47,13 +50,6 @@ async function main(): Promise<void> {
     logger: true,
     trustProxy: true,
     logController: new LogController({ disableRequestLogging: true }),
-  });
-
-  const globalLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 600 });
-  app.addHook("onRequest", async (request, reply) => {
-    if (request.url === "/health" || request.method === "OPTIONS") return;
-    const result = globalLimiter.hit(request.ip);
-    if (!result.allowed) sendRateLimited(reply, result.retryAfterSeconds);
   });
 
   app.setErrorHandler((error, request, reply) => {
@@ -76,6 +72,22 @@ async function main(): Promise<void> {
   });
   await app.register(cookie);
   await app.register(multipart);
+
+  const requestBudget = createRequestBudget();
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.url === "/health" || request.method === "OPTIONS") return;
+    let userId: string | undefined;
+    const token = request.cookies[AUTH_COOKIE_NAME];
+    if (token) {
+      try {
+        userId = verifyAuthToken(token).userId;
+      } catch {
+        // An invalid token is simply treated like a visitor.
+      }
+    }
+    const result = requestBudget.hit(request.ip, userId);
+    if (!result.allowed) sendRateLimited(reply, result.retryAfterSeconds);
+  });
 
   await ensureBucket();
   await ensureBootstrapInvitation();

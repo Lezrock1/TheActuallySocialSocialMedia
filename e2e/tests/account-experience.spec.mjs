@@ -567,7 +567,7 @@ test("sent Snaps show Delivered and update to Opened when the recipient views th
 
     await page.goto("/snaps");
     await expect(page.getByRole("tab", { name: "Sent", exact: true })).toHaveCount(0);
-    const miaRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia Sent/ });
+    const miaRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia(?: \d+ days? streak)? Sent/ });
     await expect(miaRow).toBeVisible();
     const unopenedInbox = await mia.request.get(`${API}/snaps/inbox`);
     expect((await unopenedInbox.json()).snaps.some((snap) => snap.id === snapId)).toBe(true);
@@ -583,7 +583,7 @@ test("sent Snaps show Delivered and update to Opened when the recipient views th
     expect((await openedInbox.json()).snaps.some((snap) => snap.id === snapId)).toBe(false);
     await page.goto("/snaps");
     await expect(page.getByRole("heading", { name: "Snaps", exact: true })).toBeVisible();
-    const openedRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia Opened/ });
+    const openedRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia(?: \d+ days? streak)? Opened/ });
     await expect(openedRow).toBeVisible();
   } finally {
     if (snapId) await database.snap.delete({ where: { id: snapId } }).catch(() => undefined);
