@@ -9,12 +9,11 @@ import { EmptyState } from "../components/StateMessage.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InboxSnap, PublicUser, SentSnapReceipt, SnapStreakSummary } from "@app/shared";
 import { apiFetch } from "../lib/api.js";
+import { flushSnapQueue, useOnline, useSnapQueue, useSnapQueueUnavailable } from "../lib/snapQueue.js";
+import { markSnapViewed, withPendingViews, type SnapInboxData } from "../lib/snapViews.js";
 import { downloadMediaBlob } from "../lib/upload.js";
-import {
-  decryptSnap,
-  encryptSnap,
-  getDeviceEncryptionKeys,
-} from "../lib/encryption.js";
+import { decryptSnap, getDeviceEncryptionKeys } from "../lib/encryption.js";
+import SnapOutboxSheet from "../components/SnapOutboxSheet.js";
 import { useAuth } from "../auth/AuthContext.js";
 import PageHeader from "../components/PageHeader.js";
 import Avatar from "../components/Avatar.js";
@@ -28,13 +27,8 @@ import CameraIcon from "../components/CameraIcon.js";
 import { card, formatActivityTime } from "../lib/ui.js";
 import { useViewerDrag } from "../lib/viewerDrag.js";
 
-interface SnapInboxData {
-  snaps: InboxSnap[];
-  recentlyViewed: InboxSnap[];
-}
-
-async function fetchInbox(): Promise<SnapInboxData> {
-  return apiFetch<SnapInboxData>("/snaps/inbox");
+async function fetchInbox({ signal }: { signal: AbortSignal }): Promise<SnapInboxData> {
+  return apiFetch<SnapInboxData>("/snaps/inbox", { signal });
 }
 
 async function fetchSentSnaps(): Promise<SentSnapReceipt[]> {
@@ -50,6 +44,58 @@ async function fetchFollowing(username: string): Promise<PublicUser[]> {
 async function fetchStreaks(): Promise<SnapStreakSummary[]> {
   const res = await apiFetch<{ streaks: SnapStreakSummary[] }>("/snaps/streaks");
   return res.streaks;
+}
+
+type SnapActivity = {
+  kind: "new" | "viewed" | "sent" | "opened" | "sending" | "failed";
+  at: string;
+  reason?: string;
+  queueId?: string;
+};
+
+function latestActivity(snap?: InboxSnap, seen?: InboxSnap, sent?: SentSnapReceipt, local?: SnapActivity): SnapActivity | null {
+  // Never hide an unopened Snap behind a more recent outgoing receipt.
+  if (snap) return { kind: "new", at: snap.createdAt };
+  if (local) return local;
+  const seenAt = seen?.viewedAt ?? seen?.createdAt;
+  const sentAt = sent?.viewedAt ?? sent?.createdAt;
+  const candidates: SnapActivity[] = [
+    ...(seenAt ? [{ kind: "viewed" as const, at: seenAt }] : []),
+    ...(sentAt ? [{ kind: sent?.viewedAt ? "opened" as const : "sent" as const, at: sentAt }] : []),
+  ];
+  return candidates.reduce<SnapActivity | null>((latest, activity) =>
+    !latest || activity.at > latest.at ? activity : latest, null);
+}
+
+function SnapStatus({ activity, count, online }: { activity: SnapActivity; count: number; online: boolean }) {
+  const { kind, at } = activity;
+  const incoming = kind === "new" || kind === "viewed";
+  const filled = kind === "new" || kind === "sent" || kind === "sending";
+  const label = kind === "new" ? `New Snap · ${count}`
+    : kind === "sent" ? "Sent"
+    : kind === "viewed" ? "Opened by you"
+    : kind === "opened" ? "Opened"
+    : kind === "sending" ? (online ? "Sending…" : "Sends when online")
+    : "Not sent";
+  return (
+    <span className="snap-status" data-status={kind} title={activity.reason || undefined}>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
+        stroke="currentColor" strokeLinejoin="round" strokeWidth="2"
+        fill={filled ? "currentColor" : "none"}>
+        {kind === "failed"
+          ? <><circle cx="10" cy="10" r="8" /><path d="M10 5.5v5.5M10 14.2v.3" strokeLinecap="round" /></>
+          : incoming
+          ? <rect x="3" y="3" width="14" height="14" rx="4" />
+          : <path d="M2 2.5 18 10 2 17.5 5 10Z" />}
+      </svg>
+      <span className="truncate">
+        {label}
+        {kind === "opened" && <span className="sr-only"> by recipient</span>}
+      </span>
+      {kind === "failed" && <span className="snap-status-hint"> · Tap to resend</span>}
+      {kind !== "sending" && kind !== "failed" && <time dateTime={at}>{formatActivityTime(at)}</time>}
+    </span>
+  );
 }
 
 export default function SnapsPage() {
@@ -88,11 +134,12 @@ export default function SnapsPage() {
   const [openingChat, setOpeningChat] = useState<string | null>(null);
   const [restartKey, setRestartKey] = useState(0);
 
-  const { data: inbox, isLoading: inboxLoading, isError: inboxFailed, refetch: retryInbox } = useQuery({
+  const { data: received, isLoading: inboxLoading, isError: inboxFailed, refetch: retryInbox } = useQuery({
     queryKey: ["snaps-inbox"],
     queryFn: fetchInbox,
   });
-  const { data: sentSnaps = [] } = useQuery({
+  const inbox = useMemo(() => received && user ? withPendingViews(user.id, received) : received, [received, user]);
+  const { data: sentSnaps = [], isError: sentFailed, refetch: retrySent } = useQuery({
     queryKey: ["snaps-sent"],
     queryFn: fetchSentSnaps,
   });
@@ -126,37 +173,62 @@ export default function SnapsPage() {
     queryKey: ["snap-streaks"],
     queryFn: fetchStreaks,
   });
+  const sendQueue = useSnapQueue(user?.id);
+  const queueUnavailable = useSnapQueueUnavailable(user?.id);
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const reviewing = sendQueue.find((item) => item.id === reviewId);
+  const online = useOnline();
 
   const streakByFriend = new Map(streaks.map((streak) => [streak.friend.id, streak]));
+  const unreadByFriend = new Map<string, { snap: InboxSnap; count: number }>();
+  for (const snap of snaps) {
+    const unread = unreadByFriend.get(snap.sender.id);
+    if (unread) unread.count++;
+    else unreadByFriend.set(snap.sender.id, { snap, count: 1 });
+  }
   const sentSnapByFriend = new Map<string, SentSnapReceipt>();
   for (const receipt of sentSnaps) {
     if (!sentSnapByFriend.has(receipt.recipient.id)) sentSnapByFriend.set(receipt.recipient.id, receipt);
   }
-  const dedupedSeenToday = useMemo(() => {
-    const unreadIds = new Set(snaps.map((snap) => snap.id));
-    return seenToday.filter((snap) => !unreadIds.has(snap.id));
-  }, [seenToday, snaps]);
+  const viewedByFriend = new Map<string, InboxSnap>();
+  for (const seen of seenToday) {
+    if (!viewedByFriend.has(seen.sender.id)) viewedByFriend.set(seen.sender.id, seen);
+  }
+  const localByUsername = new Map<string, SnapActivity>();
+  for (const item of sendQueue) {
+    const activity: SnapActivity = {
+      kind: item.failure ? "failed" : "sending", at: item.failure?.at ?? item.queuedAt,
+      queueId: item.id, reason: item.failure?.reason,
+    };
+    for (const name of item.recipientUsernames) {
+      const current = localByUsername.get(name);
+      if (!current || (activity.kind === "failed" && current.kind !== "failed")) localByUsername.set(name, activity);
+    }
+  }
   const snapFriends = [...new Map([
     ...following,
     ...snaps.map((snap) => snap.sender),
     ...seenToday.map((snap) => snap.sender),
     ...sentSnaps.map((receipt) => receipt.recipient),
   ].map((friend) => [friend.id, friend])).values()]
-    .map((friend) => ({
-      friend,
-      snap: snaps.find((snap) => snap.sender.id === friend.id),
-      seen: dedupedSeenToday.find((snap) => snap.sender.id === friend.id),
-      sentSnap: sentSnapByFriend.get(friend.id),
-      streak: streakByFriend.get(friend.id),
-    }))
-    .filter(({ friend, snap, sentSnap, streak }) =>
+    .map((friend) => {
+      const unread = unreadByFriend.get(friend.id);
+      return {
+        friend,
+        snap: unread?.snap,
+        count: unread?.count ?? 0,
+        activity: latestActivity(unread?.snap, viewedByFriend.get(friend.id), sentSnapByFriend.get(friend.id), localByUsername.get(friend.username)),
+        streak: streakByFriend.get(friend.id),
+      };
+    })
+    .filter(({ friend, snap, streak }) =>
       `${friend.username} ${friend.displayName ?? ""}`.toLowerCase().includes(friendSearch.toLowerCase().replace(/^@/, "")) &&
       (listFilter !== "unread" || !!snap) &&
       (listFilter !== "streaks" || !!streak?.currentStreak)
     )
     .sort((first, second) => Number(!!second.snap) - Number(!!first.snap) ||
-      (second.snap?.createdAt ?? second.sentSnap?.createdAt ?? second.streak?.lastExchangeAt ?? "")
-        .localeCompare(first.snap?.createdAt ?? first.sentSnap?.createdAt ?? first.streak?.lastExchangeAt ?? "") ||
+      (second.activity?.at ?? second.streak?.lastExchangeAt ?? "")
+        .localeCompare(first.activity?.at ?? first.streak?.lastExchangeAt ?? "") ||
       first.friend.username.localeCompare(second.friend.username));
 
   async function openFriendChat(username: string) {
@@ -249,24 +321,12 @@ export default function SnapsPage() {
   }
 
   function revealSnap() {
-    if (!viewing) return;
+    if (!viewing || !user) return;
     setViewerRevealed(true);
     if (markedSnapsRef.current.has(viewing.id)) return;
     const snapId = viewing.id;
     markedSnapsRef.current.add(snapId);
-    // The row flips to "Opened" the moment the Snap shows; the server sync below confirms it.
-    queryClient.setQueryData<SnapInboxData>(["snaps-inbox"], (current) => current && {
-      snaps: current.snaps.filter((snap) => snap.id !== snapId),
-      recentlyViewed: [{ ...viewing, viewedAt: new Date().toISOString() }, ...current.recentlyViewed.filter((snap) => snap.id !== snapId)],
-    });
-    void apiFetch(`/snaps/${snapId}/view`, { method: "POST" }).then(() => Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["snaps-inbox"] }),
-      queryClient.invalidateQueries({ queryKey: ["snaps", "unread-count"] }),
-    ])).catch(() => {
-      markedSnapsRef.current.delete(snapId);
-      void queryClient.invalidateQueries({ queryKey: ["snaps-inbox"] });
-      setSnapError("Could not sync this Snap's view status.");
-    });
+    markSnapViewed(user.id, snapId, queryClient);
   }
 
   function restartSnap() {
@@ -401,69 +461,79 @@ export default function SnapsPage() {
             </div>
           </section>
           <section aria-label="Received Snaps">
+            {queueUnavailable && user && (
+              <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600">
+                Could not sync saved Snaps. Check your account and device storage.
+                <button type="button" className="min-h-11 shrink-0 px-2 font-semibold" onClick={() => void flushSnapQueue(user.id)}>Retry</button>
+              </div>
+            )}
+            {listFilter === "all" && !friendSearch && sendQueue.filter((item) =>
+              loadingRows || !snapFriends.some(({ activity }) => activity?.queueId === item.id)).map((item) => (
+              <button key={item.id} type="button" className="flex min-h-11 w-full items-center gap-2 px-4 text-sm"
+                onClick={() => setReviewId(item.id)}>
+                <span className="truncate">{item.recipientUsernames.map((name) => `@${name}`).join(", ")}</span>
+                <span className="shrink-0 font-semibold">{item.failure ? "Not sent · Review" : "Queued Snap"}</span>
+              </button>
+            ))}
             {snapError && <p role="alert" className="px-4 pt-3 text-sm text-red-600">{snapError}</p>}
             {loadingRows && <><p role="status" className="sr-only">Loading Snaps...</p><ConversationRowsSkeleton snaps /></>}
-            {(inboxFailed || followingFailed) && <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600"><span>Could not load all Snap friends.</span><button type="button" onClick={() => { void retryInbox(); void retryFollowing(); }} className="min-h-11 shrink-0 px-2 font-semibold">Retry</button></div>}
+            {(inboxFailed || followingFailed || sentFailed) && (
+              <div role="alert" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-red-600">
+                <span>{inboxFailed || followingFailed ? "Could not load all Snap friends." : "Could not load sent Snap statuses."}</span>
+                <button type="button" className="min-h-11 shrink-0 px-2 font-semibold" onClick={() => {
+                  if (inboxFailed) void retryInbox();
+                  if (followingFailed) void retryFollowing();
+                  if (sentFailed) void retrySent();
+                }}>Retry</button>
+              </div>
+            )}
             <div>
-              {!loadingRows && snapFriends.map(({ friend, snap, seen, sentSnap, streak }, rowIndex) => {
-                const status = snap
-                  ? "new"
-                  : sentSnap
-                    ? sentSnap.viewedAt ? "sent-opened" : "sent-delivered"
-                    : seen ? "opened" : streak?.waitingForThem ? "delivered" : "chat";
-                const activityAt = snap?.createdAt || sentSnap?.createdAt || seen?.viewedAt || seen?.createdAt;
+              {!loadingRows && snapFriends.map(({ friend, snap, count, activity, streak }, rowIndex) => {
+                const review = activity?.queueId;
                 return (
                 <div key={friend.id} className="conversation-row" data-incoming={!!snap}>
                 <button
-                  onClick={() => snap ? void openSnap(snap) : void openFriendChat(friend.username)}
+                  onClick={() => snap ? void openSnap(snap) : review ? setReviewId(review) : void openFriendChat(friend.username)}
                   onPointerDown={() => { if (snap) warmSnap(snap); }}
                   disabled={!!openingSnapId || !!openingChat}
                   aria-busy={!!snap && openingSnapId === snap.id}
                   className="pressable flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg text-left"
                 >
-                  <span className="inbox-avatar" data-new={!!snap}>
+                  <span className="inbox-avatar">
                     <Avatar avatarKey={friend.avatarKey} username={friend.username} size={52} lazy={rowIndex >= 12} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-base ${snap ? "font-bold" : "font-semibold"}`}>{friend.displayName || `@${friend.username}`}</span>
-                    <span className={`mt-0.5 flex items-center gap-1.5 text-sm ${snap ? "font-semibold text-[color:var(--section-color)]" : "text-gray-500"}`}>
-                      {status !== "chat" && (
-                        <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5 shrink-0" fill={status === "new" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
-                          {status === "new" || status === "opened" ? <rect x="2.5" y="2.5" width="11" height="11" rx="3" /> : <path d="M2.5 8h10m-3.5-3.5L12.5 8 9 11.5" />}
-                        </svg>
+                    <span className="flex items-center gap-2">
+                      <span className={`truncate text-base ${snap ? "font-bold" : "font-semibold"}`}>{friend.displayName || `@${friend.username}`}</span>
+                      {!!streak?.currentStreak && (
+                        <span
+                          aria-label={streak.atRisk ? `${streak.currentStreak} day streak, expires soon` : `${streak.currentStreak} day streak`}
+                          title={streak.atRisk ? "Streak expires soon – send a snap to keep it" : undefined}
+                          className="shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums"
+                        >
+                          🔥 {streak.currentStreak}{streak.atRisk && <span className="animate-pulse motion-reduce:animate-none"> ⌛</span>}
+                        </span>
                       )}
-                      <span className="truncate">
-                        {snap ? `New Snap · ${snaps.filter((item) => item.sender.id === friend.id).length}`
-                          : sentSnap ? sentSnap.viewedAt ? "Opened" : "Sent"
-                          : seen ? "Opened" : streak?.waitingForThem ? "Delivered" : friend.displayName ? `@${friend.username}` : "Chat"}
-                      </span>
                     </span>
-                    {snap?.isEncrypted && <span className="sr-only">End-to-end encrypted</span>}
-                  </span>
-                  {(activityAt || !!streak?.currentStreak) && <span className="snap-time flex shrink-0 flex-col items-end gap-1 whitespace-nowrap text-xs tabular-nums text-gray-500">
-                    {activityAt && <time dateTime={activityAt}>{formatActivityTime(activityAt)}</time>}
-                    {!!streak?.currentStreak && (
-                      <span
-                        aria-label={streak.atRisk ? `${streak.currentStreak} day streak, expires soon` : `${streak.currentStreak} day streak`}
-                        title={streak.atRisk ? "Streak expires soon – send a snap to keep it" : undefined}
-                        className="text-[10px]"
-                      >
-                        🔥 {streak.currentStreak}{streak.atRisk && <span className="animate-pulse motion-reduce:animate-none"> ⌛</span>}
+                    {activity ? <SnapStatus activity={activity} count={count} online={online} /> : (
+                      <span className="mt-0.5 block truncate text-sm text-gray-500">
+                        {friend.displayName ? `@${friend.username}` : "Chat"}
                       </span>
                     )}
-                  </span>}
+                    {snap?.isEncrypted && <span className="sr-only">End-to-end encrypted</span>}
+                  </span>
                   {snap && openingSnapId === snap.id ? (
                     <span aria-label="Opening" className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-yellow-500 border-t-transparent" />
                   ) : (
-                    <span className="sr-only">{snap ? "Unopened" : "Open chat"}</span>
+                    <span className="sr-only">{snap ? "Unopened" : review ? "Review saved Snap" : "Open chat"}</span>
                   )}
                 </button>
-                {snap && <button type="button" aria-label={`Chat with @${friend.username}`} title={`Chat with @${friend.username}`} disabled={!!openingChat} onClick={() => void openFriendChat(friend.username)} className="list-icon-action"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5A8.5 8.5 0 0 1 9.5 3h3A8.5 8.5 0 0 1 21 11.5Z" /></svg></button>}
+                {(snap || review) && <button type="button" aria-label={`Chat with @${friend.username}`} title={`Chat with @${friend.username}`} disabled={!!openingChat} onClick={() => void openFriendChat(friend.username)} className="list-icon-action"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-3 3V11.5A8.5 8.5 0 0 1 9.5 3h3A8.5 8.5 0 0 1 21 11.5Z" /></svg></button>}
                 <button type="button" aria-label={`Send a Snap to @${friend.username}`} title={`Send a Snap to @${friend.username}`} onPointerDown={camera.prepare} onFocus={camera.prepare} onClick={() => camera.openSnap(friend.username)} className="list-icon-action snap-send pressable"><CameraIcon /></button>
                 </div>
                 );
               })}
-              {!snapFriends.length && !loadingRows && !inboxFailed && !followingFailed && (
+              {!snapFriends.length && !loadingRows && !inboxFailed && !followingFailed && !sentFailed && (
                 <EmptyState icon={friendSearch ? "search" : "snaps"}
                   action={!friendSearch && listFilter === "all" && <Link className="empty-action pressable" to="/people">Find friends</Link>}>
                   {friendSearch ? "No matching friends." : listFilter === "unread" ? "No unopened Snaps." : listFilter === "streaks" ? "No active streaks yet." : "Follow friends to start a conversation."}
@@ -474,6 +544,7 @@ export default function SnapsPage() {
           </section>
 
       </div>
+      {reviewing && user && <SnapOutboxSheet key={reviewing.id} userId={user.id} item={reviewing} onClose={() => setReviewId(null)} />}
       <details className="snap-privacy mt-3 text-sm leading-5 text-gray-500">
         <summary className="mx-auto flex min-h-11 w-fit cursor-pointer list-none items-center gap-1.5 text-xs font-medium">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="15" height="15" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>

@@ -8,6 +8,7 @@ import { useDockSlide } from "../lib/useDockSlide.js";
 import { warmTab } from "../lib/prefetch.js";
 import { refreshForum } from "../lib/forumRefresh.js";
 import { getSocket } from "../lib/socket.js";
+import { useSnapViewSync } from "../lib/snapViews.js";
 import BrandMark from "./BrandMark.js";
 import Avatar from "./Avatar.js";
 import { HeaderMenu } from "./PageHeader.js";
@@ -84,7 +85,12 @@ function useNavCounts() {
       void queryClient.invalidateQueries({ queryKey: ["snap-streaks"] });
     };
     socket.on("snaps:changed", refresh);
-    return () => { socket.off("snaps:changed", refresh); };
+    // An opening receipt can arrive between HTTP coming back and the socket rejoining.
+    socket.io.on("reconnect", refresh);
+    return () => {
+      socket.off("snaps:changed", refresh);
+      socket.io.off("reconnect", refresh);
+    };
   }, [queryClient]);
   const { data: { unreadCount: notificationCount = 0, messageUnreadCount = 0, feedUnreadCount = 0 } = {} } = useQuery({
     queryKey: ["notifications", "unread-count"],
@@ -94,7 +100,7 @@ function useNavCounts() {
   });
   const { data: snapUnreadCount = 0 } = useQuery({
     queryKey: ["snaps", "unread-count"],
-    queryFn: () => apiFetch<{ unreadCount: number }>("/snaps/unread-count").then((result) => result.unreadCount),
+    queryFn: ({ signal }) => apiFetch<{ unreadCount: number }>("/snaps/unread-count", { signal }).then((result) => result.unreadCount),
     staleTime: 30_000,
     refetchInterval: 30_000,
   });
@@ -166,6 +172,7 @@ function subscribeToLayout(onChange: () => void) {
 
 // Only one set of unread counters and socket listeners, even while the route is changing.
 export default function NavBar() {
+  useSnapViewSync(useAuth().user?.id);
   const wide = useSyncExternalStore(subscribeToLayout, () => window.matchMedia(wideLayout).matches);
   return wide ? <DesktopNav /> : <MobileNav />;
 }

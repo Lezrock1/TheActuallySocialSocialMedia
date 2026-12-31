@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { Prisma } from "@prisma/client";
-import { newsScheduleSchema, type NewsEdition, type NewsEditionPage, type NewsSource } from "@app/shared";
+import { newsScheduleSchema, type NewsEdition, type NewsEditionPage, type NewsPreview, type NewsSource } from "@app/shared";
 import { requireAuth } from "../auth/middleware.js";
 import { prisma } from "../db.js";
 import { nextNewsDelivery } from "../newsSchedule.js";
@@ -74,6 +74,17 @@ export async function newsRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!updated) return reply.code(404).send({ error: "News source not found" });
     return { source: toSource(updated) };
+  });
+
+  app.get("/news/preview", { preHandler: requireAuth }, async (request): Promise<NewsPreview> => {
+    const row = await prisma.newsEdition.findFirst({
+      where: { userId: request.userId! },
+      orderBy: { scheduledAt: "desc" },
+      select: { id: true, scheduledAt: true, _count: { select: { items: true } } },
+    });
+    return { latest: row && {
+      id: row.id, scheduledAt: row.scheduledAt.toISOString(), itemCount: row._count.items,
+    } };
   });
 
   app.get<{ Querystring: { before?: string } }>("/news/editions", { preHandler: requireAuth }, async (request, reply) => {

@@ -88,7 +88,7 @@ export async function deleteMediaObject(key: string): Promise<void> {
 }
 
 async function hasMediaReferences(key: string): Promise<boolean> {
-  const [posts, stories, snaps, users, messages, comments, moments] = await Promise.all([
+  const [posts, stories, snaps, users, messages, comments, moments, mixes] = await Promise.all([
     prisma.post.count({ where: { imageKey: key } }),
     prisma.story.count({ where: { OR: [{ imageKey: key }, { audioKey: key }, { videoKey: key }] } }),
     prisma.snap.count({ where: { imageKey: key } }),
@@ -96,8 +96,9 @@ async function hasMediaReferences(key: string): Promise<boolean> {
     prisma.message.count({ where: { mediaKey: key } }),
     prisma.comment.count({ where: { imageKey: key } }),
     prisma.momentPost.count({ where: { imageKey: key } }),
+    prisma.musicMix.count({ where: { audioKey: key } }),
   ]);
-  return posts + stories + snaps + users + messages + comments + moments > 0;
+  return posts + stories + snaps + users + messages + comments + moments + mixes > 0;
 }
 
 export async function purgeQueuedMediaDeletions(limit = 50): Promise<void> {
