@@ -101,11 +101,18 @@ export async function invitationRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const conversation = await prisma.conversation.findFirst({
         where: { id: request.params.id, members: { some: { userId: request.userId! } } },
-        select: { name: true, _count: { select: { members: true } } },
+        select: {
+          name: true,
+          _count: { select: { members: true } },
+          members: { where: { userId: request.userId! }, select: { isAdmin: true } },
+        },
       });
       if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
       if (!isGroupConversation({ name: conversation.name, memberCount: conversation._count.members })) {
         return reply.code(400).send({ error: "Invite links are only available for group chats." });
+      }
+      if (!conversation.members[0]?.isAdmin) {
+        return reply.code(403).send({ error: "Only group admins can create invite links." });
       }
       const active = await prisma.invitation.count({
         where: { conversationId: request.params.id, redeemedAt: null, expiresAt: { gt: new Date() } },
@@ -135,9 +142,10 @@ export async function invitationRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const membership = await prisma.conversationMember.findUnique({
         where: { conversationId_userId: { conversationId: request.params.id, userId: request.userId! } },
-        select: { id: true },
+        select: { isAdmin: true },
       });
       if (!membership) return reply.code(404).send({ error: "Conversation not found" });
+      if (!membership.isAdmin) return reply.code(403).send({ error: "Only group admins can turn off invite links." });
       await prisma.invitation.deleteMany({ where: { conversationId: request.params.id } });
       return reply.code(204).send();
     }

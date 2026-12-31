@@ -18,7 +18,7 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 - In Snaps, red arrows mark outgoing Snaps and rounded squares mark incoming ones. Filled means unopened, outlined means opened. Unopened incoming Snaps always take priority in the list.
 - A Snap is marked opened only after the media is shown. If the view confirmation fails, InTouch keeps just its ID and opening time for that account, retries on reconnect or reopening the app and ignores stale unread results. Pending confirmations expire after 24 hours. The sender's arrow changes only after the server confirms the view.
 - Tap Send Snap to queue a photo or video, even offline, for friends already loaded on this device. A grey arrow shows "Sending…" or "Sends when online". Closing the camera is safe once the queue confirms the save. InTouch retries when connected with the same account open, not while the app is shut down. Tap "Not sent" to review the saved media, caption and recipients before resending or discarding. Older, upload-only entries have no local preview.
-- Direct messages including group chats, realtime via Socket.io. Members can create 7-day invite links (up to 25 joins each, at most ten active) from the member count in the chat header, turn all links off again and leave the group. People who join later only see messages sent after they joined, and the chat shows who joined.
+- Direct messages including group chats, realtime via Socket.io. The member count in the chat header opens the group sheet. The group's admin (its creator) creates 7-day invite links (up to 25 joins each, at most ten active), turns them off again and removes members; removing someone also turns off all links so a saved link cannot bring them back. Anyone can leave, and the longest-standing member becomes admin when the admin leaves. People who join later only see messages sent after they joined, and the chat shows who joined.
 - A public landing page at `/` (English and German) for visitors. Installed apps open the login directly.
 - Profiles (bio, avatar, own posts)
 - Moderation: block, report
@@ -294,7 +294,7 @@ Known limitations and next steps before this project should be run in production
 **Moderation**
 - Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the public registration and moderation notes.
 - No automated action on repeated reports (e.g. shadow-ban, temporary suspension).
-- Groups have no admin role yet: every member can create or turn off invite links and nobody can remove another member. Treat group links like a shared password until roles exist.
+- Groups have a single admin who manages links and members. There is no way to hand the role over on purpose, to appoint several admins or to ban someone beyond removal plus turning links off. Treat group links like a shared password.
 
 **Infrastructure**
 - The cleanup job for expired story/snap media currently runs as a simple `setInterval` in the API process — for multi-instance deployments this should become a dedicated, coordinated worker/cron job.

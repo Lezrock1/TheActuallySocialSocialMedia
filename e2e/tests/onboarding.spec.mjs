@@ -202,3 +202,80 @@ test("existing members join through a link, and revoked links stop working", asy
   expect(revoked.status()).toBe(400);
   expect(await page.context().request.post(`${API}/conversations/${groupId}/invite-links`)).toBeOK();
 });
+
+async function memberContext(browser, username, address) {
+  const context = await browser.newContext({ baseURL: WEB, serviceWorkers: "block", storageState: `.auth/${username}.json`, extraHTTPHeaders: { "x-forwarded-for": address } });
+  await context.request.post(`${API}/users/me/update-notice/acknowledge`);
+  return context;
+}
+
+const summaryOf = async (context, groupId) =>
+  (await (await context.request.get(`${API}/conversations`)).json()).conversations.find((item) => item.id === groupId);
+
+test("only the group admin manages links and members, and the role passes on when the admin leaves", async ({ page, browser, browserName }, info) => {
+  const leo = page.context();
+  await leo.request.post(`${API}/users/me/update-notice/acknowledge`);
+  const name = `Admin ${browserName} ${Date.now().toString(36)}`;
+  const groupId = await createGroup(leo.request, name, ["mia", "ivy", "noah"]);
+  const leoId = (await (await leo.request.get(`${API}/auth/me`)).json()).user.id;
+  const mia = await memberContext(browser, "mia", "198.19.78.1");
+  const ivy = await memberContext(browser, "ivy", "198.19.78.2");
+  try {
+    expect((await summaryOf(leo, groupId)).adminIds).toEqual([leoId]);
+    const miaId = (await (await mia.request.get(`${API}/auth/me`)).json()).user.id;
+    // Members created together tie on joinedAt, so make mia clearly the longest-standing one.
+    execFileSync("docker", ["exec", "code-postgres-1", "psql", "-U", "app", "-d", "e2e", "-v", "ON_ERROR_STOP=1", "-c",
+      `UPDATE "ConversationMember" SET "joinedAt" = now() - interval '1 day' WHERE "conversationId" = '${groupId}' AND "userId" = '${miaId}'`], { stdio: "ignore" });
+    const { code } = await (await leo.request.post(`${API}/conversations/${groupId}/invite-links`)).json();
+
+    // Regular members can neither create or turn off links nor remove anyone.
+    expect((await mia.request.post(`${API}/conversations/${groupId}/invite-links`)).status()).toBe(403);
+    expect((await mia.request.delete(`${API}/conversations/${groupId}/invite-links`)).status()).toBe(403);
+    const ivyId = (await summaryOf(leo, groupId)).members.find((member) => member.username === "ivy").id;
+    expect((await mia.request.delete(`${API}/conversations/${groupId}/members/${ivyId}`)).status()).toBe(403);
+    expect((await leo.request.delete(`${API}/conversations/${groupId}/members/${leoId}`)).status()).toBe(400);
+
+    const miaPage = await mia.newPage();
+    await miaPage.goto(`/dms?conversation=${groupId}`);
+    await miaPage.getByRole("button", { name: "Group members and invite link", exact: true }).click();
+    const miaSheet = miaPage.getByRole("dialog", { name });
+    await expect(miaSheet.getByText("Admin", { exact: true })).toHaveCount(1);
+    await expect(miaSheet.getByText("Only group admins can invite people with a link.")).toBeVisible();
+    await expect(miaSheet.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    await expect(miaSheet.getByRole("button", { name: "Create invite link", exact: true })).toHaveCount(0);
+    await miaPage.screenshot({ path: `screenshots/${info.project.name}/group-sheet-member.png`, animations: "disabled" });
+    await miaPage.keyboard.press("Escape");
+
+    const ivyPage = await ivy.newPage();
+    await ivyPage.goto(`/dms?conversation=${groupId}`);
+    await expect(ivyPage.getByRole("region", { name: "Conversation", exact: true })).toBeVisible();
+
+    // The admin removes a member from the sheet after a confirmation.
+    await page.goto(`/dms?conversation=${groupId}`);
+    await page.getByRole("button", { name: "Group members and invite link", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name });
+    await expect(sheet.getByText("Admin", { exact: true })).toHaveCount(1);
+    await expect(sheet.getByRole("button", { name: /^Remove/ })).toHaveCount(3);
+    await page.screenshot({ path: `screenshots/${info.project.name}/group-sheet-admin.png`, animations: "disabled" });
+    await sheet.getByRole("button", { name: "Remove @ivy", exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: "Remove @ivy?" });
+    await expect(confirm).toContainText("invite links are turned off");
+    await confirm.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sheet.getByRole("link")).toHaveCount(3);
+    await expect(sheet.getByRole("button", { name: /^Remove/ })).toHaveCount(2);
+
+    // The removed person is dropped from the open chat, and the saved link no longer lets them back in.
+    await expect(ivyPage.getByRole("region", { name: "Conversation", exact: true })).toHaveCount(0);
+    expect(await summaryOf(ivy, groupId)).toBeUndefined();
+    expect((await ivy.request.get(`${API}/conversations/${groupId}/messages`)).status()).toBe(404);
+    expect((await ivy.request.post(`${API}/invitations/join`, { data: { code } })).status()).toBe(400);
+
+    // Leaving hands the group to the longest-standing remaining member.
+    expect((await leo.request.delete(`${API}/conversations/${groupId}/membership`)).status()).toBe(204);
+    expect((await summaryOf(mia, groupId)).adminIds).toEqual([miaId]);
+    expect((await mia.request.post(`${API}/conversations/${groupId}/invite-links`)).status()).toBe(201);
+  } finally {
+    await mia.close();
+    await ivy.close();
+  }
+});

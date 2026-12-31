@@ -95,7 +95,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       const conversation = await prisma.conversation.create({
         data: {
           name: parsed.data.name,
-          members: { create: memberIds.map((userId) => ({ userId })) },
+          members: { create: memberIds.map((userId) => ({ userId, isAdmin: userId === request.userId })) },
         },
       });
       return reply.code(201).send({ conversationId: conversation.id });
@@ -147,6 +147,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         name: m.conversation.name,
         isGroup,
         members: m.conversation.members.map((mem) => toPublicUser(mem.user)),
+        adminIds: isGroup ? m.conversation.members.filter((mem) => mem.isAdmin).map((mem) => mem.userId) : [],
         otherMember: !isGroup && otherMember ? toPublicUser(otherMember.user) : null,
         unreadCount: unreadCountByConversation.get(m.conversation.id) ?? 0,
         lastMessage: last
@@ -269,8 +270,18 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         await tx.conversationMember.delete({
           where: { conversationId_userId: { conversationId: request.params.id, userId: request.userId! } },
         });
-        const remaining = await tx.conversationMember.count({ where: { conversationId: request.params.id } });
-        if (remaining > 0) return false;
+        const remaining = await tx.conversationMember.findMany({
+          where: { conversationId: request.params.id },
+          orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
+          select: { id: true, isAdmin: true },
+        });
+        if (remaining.length > 0) {
+          // A group is never left without someone who can manage it.
+          if (!remaining.some((member) => member.isAdmin)) {
+            await tx.conversationMember.update({ where: { id: remaining[0].id }, data: { isAdmin: true } });
+          }
+          return false;
+        }
         const media = await tx.message.findMany({
           where: { conversationId: request.params.id, mediaKey: { not: null } },
           select: { mediaKey: true },
@@ -289,6 +300,41 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         await announceMembersChanged(request.server.io, request.params.id)
           .catch(() => request.log.error({ route: "/conversations/:id/membership" }, "Member change announcement failed"));
       }
+      return reply.code(204).send();
+    }
+  );
+
+  app.delete<{ Params: { id: string; userId: string } }>(
+    "/conversations/:id/members/:userId",
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { id: conversationId, userId: targetId } = request.params;
+      if (targetId === request.userId) return reply.code(400).send({ error: "Use Leave group to leave a group." });
+      const conversation = await prisma.conversation.findFirst({
+        where: { id: conversationId, members: { some: { userId: request.userId! } } },
+        select: { name: true, members: { select: { userId: true, isAdmin: true } } },
+      });
+      if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+      if (!isGroupConversation({ name: conversation.name, memberCount: conversation.members.length })) {
+        return reply.code(400).send({ error: "Members can only be removed from group chats." });
+      }
+      if (!conversation.members.some((member) => member.userId === request.userId && member.isAdmin)) {
+        return reply.code(403).send({ error: "Only group admins can remove members." });
+      }
+      const target = conversation.members.find((member) => member.userId === targetId);
+      if (!target) return reply.code(404).send({ error: "Member not found" });
+      if (target.isAdmin) return reply.code(403).send({ error: "Group admins cannot be removed." });
+
+      // Links the removed person may still hold would let them straight back in.
+      await prisma.$transaction([
+        prisma.conversationMember.delete({ where: { conversationId_userId: { conversationId, userId: targetId } } }),
+        prisma.invitation.deleteMany({ where: { conversationId } }),
+      ]);
+      await completeUserNotifications(request.server.io, targetId, { conversationId, type: "message" })
+        .catch(() => request.log.error({ route: "/conversations/:id/members/:userId" }, "Removed member notification cleanup failed"));
+      emitToUsers(request.server.io, [targetId], "conversation:members-changed", { conversationId });
+      await announceMembersChanged(request.server.io, conversationId)
+        .catch(() => request.log.error({ route: "/conversations/:id/members/:userId" }, "Member change announcement failed"));
       return reply.code(204).send();
     }
   );

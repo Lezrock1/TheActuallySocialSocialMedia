@@ -964,6 +964,7 @@ export interface ConversationSummary {
   name: string | null;
   isGroup: boolean;
   members: PublicUser[];
+  adminIds: string[];
   otherMember: PublicUser | null;
   unreadCount: number;
   lastMessage: {

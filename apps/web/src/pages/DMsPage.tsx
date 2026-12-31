@@ -938,9 +938,16 @@ export default function DMsPage() {
     };
     socket.on("message:updated", onUpdatedMessage);
     const onMembersChanged = (payload: { conversationId?: unknown }) => {
-      if (typeof payload.conversationId !== "string") return;
-      void queryClient.invalidateQueries({ queryKey: ["conversations"] });
-      void queryClient.invalidateQueries({ queryKey: ["conversation-encryption-keys", payload.conversationId] });
+      const { conversationId } = payload;
+      if (typeof conversationId !== "string") return;
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] }).then(() => {
+        // Removed from the group we are looking at: step back to the chat list.
+        const latest = queryClient.getQueryData<ConversationSummary[]>(["conversations"]);
+        if (conversationId === activeId && latest && !latest.some((conversation) => conversation.id === conversationId)) {
+          setSearchParams({}, { replace: true });
+        }
+      });
+      void queryClient.invalidateQueries({ queryKey: ["conversation-encryption-keys", conversationId] });
     };
     socket.on("conversation:members-changed", onMembersChanged);
     function onTypingUpdate(payload: { conversationId?: unknown; userId?: unknown; isTyping?: unknown }) {
@@ -954,7 +961,7 @@ export default function DMsPage() {
       socket.off("conversation:members-changed", onMembersChanged);
       socket.off("typing:update", onTypingUpdate);
     };
-  }, [activeId, queryClient, user?.id]);
+  }, [activeId, queryClient, setSearchParams, user?.id]);
 
   useEffect(() => () => {
     for (const timer of typingTimersRef.current.values()) window.clearTimeout(timer);
@@ -2629,6 +2636,7 @@ export default function DMsPage() {
           conversationId={activeId}
           name={activeConversation.name}
           members={activeConversation.members}
+          adminIds={activeConversation.adminIds}
           currentUserId={user.id}
           onClose={() => setGroupOpen(false)}
           onLeft={() => {
