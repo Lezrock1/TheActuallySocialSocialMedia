@@ -69,6 +69,12 @@ function parseCookies(header: string | undefined): Record<string, string> {
 
 type RoomAudience = Pick<ActiveCall, "memberIds" | "hostUserId" | "audience">;
 
+const liveSessionRemovals = new WeakMap<SocketIOServer, (conversationId: string, userId: string) => void>();
+
+export function dropMemberFromLiveSessions(io: SocketIOServer, conversationId: string, userId: string): void {
+  liveSessionRemovals.get(io)?.(conversationId, userId);
+}
+
 async function canViewLiveRoom(userId: string, call: RoomAudience & { isRoom: boolean }): Promise<boolean> {
   if (call.memberIds.includes(userId)) return true;
   if (!call.isRoom || await isBlocked(call.hostUserId, userId)) return false;
@@ -210,6 +216,48 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     emitToUsers(io, call.memberIds, "call:ended", { callId });
     void saveCallEvent(callId, call, status ?? (call.answeredAt ? "completed" : "missed")).catch(console.error);
   }
+
+  function leaveRadio(leavingUserId: string, radioId: string): void {
+    const radio = activeRadios.get(radioId);
+    if (!radio || !radio.participantIds.has(leavingUserId)) return;
+    radio.participantIds.delete(leavingUserId);
+    const participantIds = [...radio.participantIds];
+    if (leavingUserId === radio.hostUserId || participantIds.length === 0) {
+      activeRadios.delete(radioId);
+      emitToUsers(io, participantIds, "radio:ended", { radioId });
+      void notifyRadioListChanged(io, radio).catch(() => undefined);
+      return;
+    }
+    emitToUsers(io, participantIds, "radio:participants", { radioId, participantIds });
+    void notifyRadioListChanged(io, radio).catch(() => undefined);
+  }
+
+  // A person who is removed from a group must not stay in its running call or radio.
+  liveSessionRemovals.set(io, (conversationId, removedUserId) => {
+    for (const [callId, call] of activeCalls) {
+      if (call.conversationId !== conversationId || !call.memberIds.includes(removedUserId)) continue;
+      if (!call.isRoom && call.participantIds.has(removedUserId)) {
+        finishDirectCall(callId);
+        continue;
+      }
+      emitToUsers(io, [removedUserId], "call:ended", { callId });
+      call.memberIds = call.memberIds.filter((id) => id !== removedUserId);
+      if (call.isRoom) emitToUsers(io, [removedUserId], "live-rooms:changed", {});
+      if (!call.participantIds.has(removedUserId)) continue;
+      call.devices.delete(removedUserId);
+      call.participantIds.delete(removedUserId);
+      for (const peer of call.devices.values()) io.to(peer.socketId).emit("call:participant-left", { callId, userId: removedUserId });
+      if (call.participantIds.size === 0) activeCalls.delete(callId);
+      void notifyLiveRoomAudienceChanged(io, call).catch(() => undefined);
+    }
+    for (const [radioId, radio] of activeRadios) {
+      if (radio.conversationId !== conversationId || !radio.memberIds.includes(removedUserId)) continue;
+      const wasListening = radio.participantIds.has(removedUserId);
+      radio.memberIds = radio.memberIds.filter((id) => id !== removedUserId);
+      leaveRadio(removedUserId, radioId);
+      emitToUsers(io, [removedUserId], wasListening ? "radio:ended" : "radio:rooms:changed", wasListening ? { radioId } : {});
+    }
+  });
 
   async function emitContactPresence(userId: string, isOnline: boolean): Promise<void> {
     const memberships = await prisma.conversationMember.findMany({
@@ -468,21 +516,6 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
         acknowledge(result);
       })().catch(() => acknowledge({ ok: false, error: "Could not join radio" }));
     });
-
-    function leaveRadio(leavingUserId: string, radioId: string): void {
-      const radio = activeRadios.get(radioId);
-      if (!radio || !radio.participantIds.has(leavingUserId)) return;
-      radio.participantIds.delete(leavingUserId);
-      const participantIds = [...radio.participantIds];
-      if (leavingUserId === radio.hostUserId || participantIds.length === 0) {
-        activeRadios.delete(radioId);
-        emitToUsers(io, participantIds, "radio:ended", { radioId });
-        void notifyRadioListChanged(io, radio).catch(() => undefined);
-        return;
-      }
-      emitToUsers(io, participantIds, "radio:participants", { radioId, participantIds });
-      void notifyRadioListChanged(io, radio).catch(() => undefined);
-    }
 
     socket.on("radio:leave", (payload: { radioId: string }) => {
       leaveRadio(userId, payload.radioId);

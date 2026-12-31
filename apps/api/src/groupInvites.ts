@@ -29,6 +29,24 @@ export async function addGroupMember(
   return "joined";
 }
 
+// Runs after anyone leaves, is removed or deletes their account. A group always keeps
+// someone who can manage it, and a group that shrinks to a plain chat between two
+// people must not stay reachable through old links.
+export async function settleGroupAfterDeparture(tx: Prisma.TransactionClient, conversationId: string): Promise<void> {
+  const conversation = await tx.conversation.findUnique({
+    where: { id: conversationId },
+    select: { name: true, members: { orderBy: [{ joinedAt: "asc" }, { id: "asc" }], select: { id: true, isAdmin: true } } },
+  });
+  if (!conversation || conversation.members.length === 0) return;
+  if (!isGroupConversation({ name: conversation.name, memberCount: conversation.members.length })) {
+    await tx.invitation.deleteMany({ where: { conversationId } });
+    return;
+  }
+  if (!conversation.members.some((member) => member.isAdmin)) {
+    await tx.conversationMember.update({ where: { id: conversation.members[0].id }, data: { isAdmin: true } });
+  }
+}
+
 export async function announceMembersChanged(io: Server, conversationId: string): Promise<void> {
   const members = await prisma.conversationMember.findMany({ where: { conversationId }, select: { userId: true } });
   const userIds = members.map((member) => member.userId);

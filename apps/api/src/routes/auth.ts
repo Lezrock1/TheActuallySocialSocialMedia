@@ -20,7 +20,7 @@ import { env } from "../env.js";
 import { toPublicUser } from "../serializers.js";
 import { sendPasswordResetEmail } from "../email.js";
 import { claimInvitation, hashInvitationCode, invitationProblem } from "../invitations.js";
-import { addGroupMember, announceMembersChanged } from "../groupInvites.js";
+import { addGroupMember, announceMembersChanged, settleGroupAfterDeparture } from "../groupInvites.js";
 import { createUserNotification } from "../notifications.js";
 import { purgeQueuedMediaDeletions } from "../storage.js";
 import { byIp, byUser, createRateLimiter, rateLimitBy, sendRateLimited } from "../rateLimit.js";
@@ -405,6 +405,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const directConversationIds = conversations
       .filter((conversation) => conversation.members.length <= 2)
       .map((conversation) => conversation.id);
+    const survivingConversationIds = conversations
+      .filter((conversation) => conversation.members.length > 2)
+      .map((conversation) => conversation.id);
     const voiceMessages = await prisma.message.findMany({
       where: {
         mediaKey: { not: null },
@@ -446,6 +449,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         where: { targetType: "user", targetId: { in: [user.id, user.username] } },
       });
       await transaction.user.delete({ where: { id: user.id } });
+      for (const conversationId of survivingConversationIds) await settleGroupAfterDeparture(transaction, conversationId);
 
       for (const postId of sharedFactCheckPostIds) {
         const remainingSharedCount = await transaction.aiConversation.count({
@@ -462,6 +466,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     });
 
     app.io.in(`user:${user.id}`).disconnectSockets(true);
+    for (const conversationId of survivingConversationIds) {
+      await announceMembersChanged(app.io, conversationId)
+        .catch(() => request.log.error("Member change announcement after account deletion failed"));
+    }
     try {
       await purgeQueuedMediaDeletions();
     } catch {

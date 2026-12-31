@@ -294,7 +294,8 @@ Known limitations and next steps before this project should be run in production
 **Moderation**
 - Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the public registration and moderation notes.
 - No automated action on repeated reports (e.g. shadow-ban, temporary suspension).
-- Groups have a single admin who manages links and members. There is no way to hand the role over on purpose, to appoint several admins or to ban someone beyond removal plus turning links off. Treat group links like a shared password.
+- Groups have a single admin who manages links and members. The role passes to the longest-standing member when the admin leaves or deletes their account, but there is no way to hand it over on purpose, to appoint several admins or to ban someone beyond removal plus turning links off. Treat group links like a shared password.
+- Messages are encrypted for every member's device, so a member without a registered device key (for example someone who joined through a link but never opened the app) makes sending fail for the whole group until an admin removes them. The member list does not yet show who is missing a key.
 
 **Infrastructure**
 - The cleanup job for expired story/snap media currently runs as a simple `setInterval` in the API process — for multi-instance deployments this should become a dedicated, coordinated worker/cron job.
