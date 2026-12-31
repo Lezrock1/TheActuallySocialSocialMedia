@@ -2644,6 +2644,7 @@ export default function DMsPage() {
           name={activeConversation.name}
           members={activeConversation.members}
           adminIds={activeConversation.adminIds}
+          waitingIds={encryptionKeys.length > 0 && !encryptionKeysError ? keylessMembers.map((member) => member.id) : []}
           currentUserId={user.id}
           onClose={() => setGroupOpen(false)}
           onLeft={() => {

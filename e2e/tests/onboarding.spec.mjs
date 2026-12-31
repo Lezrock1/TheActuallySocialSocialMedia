@@ -269,6 +269,12 @@ test("a chat names the members who still have to open the updated app", async ({
     await page.goto(`/dms?conversation=${groupId}`);
     await expect(page.getByRole("status").filter({ hasText: "to open the updated InTouch" })).toHaveText(`Waiting for @${ghost} to open the updated InTouch.`);
 
+    await page.getByRole("button", { name: "Group members and invite link" }).click();
+    const sheet = page.getByRole("dialog", { name: `Keys ${browserName}` });
+    await expect(sheet.getByRole("listitem").filter({ hasText: `@${ghost}` })).toContainText("Needs to open InTouch");
+    await expect(sheet.getByText("Needs to open InTouch")).toHaveCount(1);
+    await sheet.getByRole("button", { name: "Close" }).click();
+
     const refused = await page.context().request.post(`${API}/conversations/${groupId}/messages`, {
       data: { encryptedPayload: { version: 2, iv: "a".repeat(16), ciphertext: "b", wrappedKeys: { ["f".repeat(64)]: Buffer.alloc(1168).toString("base64") } } },
     });
