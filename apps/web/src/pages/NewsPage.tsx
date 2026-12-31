@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { MAX_NEWS_DELIVERY_TIMES, newsScheduleSchema } from "@app/shared";
-import type { NewsEdition, NewsScheduleInput, NewsSource } from "@app/shared";
+import type { NewsEdition, NewsPreview, NewsScheduleInput, NewsSource } from "@app/shared";
 import { useAuth } from "../auth/AuthContext.js";
 import FeedViews, { useFeedSwipe } from "../components/FeedViews.js";
 import { NewsEditionSkeleton } from "../components/LoadingSkeleton.js";
@@ -175,6 +175,40 @@ function EditionCard({ edition }: { edition: NewsEdition }) {
   );
 }
 
+function NewsUpdates({ userId, first, updatedAt, busy, failed, onRefresh }: {
+  userId: string; first: NewsEdition; updatedAt: number; busy: boolean; failed: boolean; onRefresh: () => void;
+}) {
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const preview = useQuery({
+    queryKey: ["news", userId, "preview"],
+    queryFn: ({ signal }) => apiFetch<NewsPreview>("/news/preview", { signal }),
+    initialData: { latest: { id: first.id, scheduledAt: first.scheduledAt, itemCount: first.items.length } },
+    initialDataUpdatedAt: updatedAt,
+    staleTime: 10_000,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+  });
+  const latest = preview.data.latest;
+  const delivery = latest && `${latest.id}:${latest.itemCount}`;
+  const newEdition = latest && latest.scheduledAt > first.scheduledAt;
+  const updatedEdition = latest && latest.id === first.id && latest.itemCount > first.items.length;
+  return (
+    <div className="news-updates" aria-live="polite" aria-atomic="true">
+      {(failed || ((newEdition || updatedEdition) && delivery !== dismissed)) && (
+        <div className="glass-surface">
+          <button type="button" className="pressable" onClick={onRefresh} disabled={busy}>
+            <span aria-hidden="true">↑ </span>
+            {failed ? "Retry update" : newEdition ? "New edition" : "Edition updated"}
+          </button>
+          {!failed && <button type="button" className="pressable" aria-label="Dismiss update"
+            onClick={() => setDismissed(delivery)}>×</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function NewsPage() {
   const userId = useAuth().user!.id;
   const feedSwipe = useFeedSwipe();
@@ -192,9 +226,18 @@ export default function NewsPage() {
   const editions = useInfiniteQuery({
     ...newsQuery(userId),
     enabled: !editionId,
-    refetchInterval: 60_000,
-    refetchOnWindowFocus: true,
+    // Only an empty inbox can be updated automatically without moving the reader.
+    refetchInterval: (query) => query.state.data?.pages[0].editions.length ? false : 60_000,
+    refetchOnWindowFocus: (query) => !query.state.data?.pages[0].editions.length,
+    refetchOnMount: (query) => !query.state.data?.pages[0].editions.length,
+    refetchOnReconnect: (query) => !query.state.data?.pages[0].editions.length,
   });
+  const first = editions.data?.pages[0].editions[0];
+  const showPreview = !editionId && !scheduleOpen && !!first;
+  async function showLatest() {
+    const result = await editions.refetch();
+    if (result.isSuccess) window.scrollTo({ top: 0, behavior: "instant" });
+  }
   const selected = useQuery({
     queryKey: ["news", userId, "edition", editionId],
     queryFn: () => apiFetch<{ edition: NewsEdition }>(`/news/editions/${encodeURIComponent(editionId!)}`),
@@ -204,7 +247,7 @@ export default function NewsPage() {
   const anyScheduled = sources.data?.sources.some((source) => source.minutes.length > 0);
 
   return (
-    <main {...feedSwipe} className="app-content app-page min-w-0 overflow-x-clip">
+    <main {...feedSwipe} className="app-content app-page min-w-0 overflow-x-clip min-[1152px]:overflow-x-visible">
       <PullToRefresh onRefresh={async () => {
         if (editionId) await selected.refetch();
         else await Promise.all([sources.refetch(), editions.refetch()]);
@@ -222,6 +265,8 @@ export default function NewsPage() {
           <span>Schedule</span>
         </button>
       )} />
+      {showPreview && <NewsUpdates userId={userId} first={first} updatedAt={editions.dataUpdatedAt}
+        busy={editions.isFetching} failed={editions.isRefetchError} onRefresh={showLatest} />}
       {editionId ? (
         <div className="space-y-3">
           <Link to="/news" className={`${btnSecondary} pressable inline-flex min-h-11 items-center`}>All editions</Link>
@@ -250,7 +295,9 @@ export default function NewsPage() {
             )}
           </section>
           {editions.isLoading && <NewsEditionSkeleton />}
-          {editions.isError && <ErrorState onRetry={() => void editions.refetch()}>Could not load News editions.</ErrorState>}
+          {editions.isError && !editions.isFetchNextPageError && !showPreview && (
+            <ErrorState onRetry={() => void editions.refetch()}>Could not load News editions.</ErrorState>
+          )}
           {!scheduleOpen && editions.isSuccess && !list.length && sources.isSuccess && (
             <EmptyState icon="posts"
               hint={anyScheduled ? "New posts will appear here at your next scheduled time." : "Choose the accounts you follow and when you want to read their latest posts."}
@@ -267,8 +314,10 @@ export default function NewsPage() {
           )}
           {list.map((edition) => <EditionCard key={edition.id} edition={edition} />)}
           {editions.hasNextPage && (
-            <button type="button" className={`${btnSecondary} min-h-11`} disabled={editions.isFetchingNextPage}
-              onClick={() => void editions.fetchNextPage()}>Load older editions</button>
+            <button type="button" className={`${btnSecondary} min-h-11`} disabled={editions.isFetching}
+              onClick={() => void editions.fetchNextPage()}>
+              {editions.isFetchNextPageError ? "Retry loading older editions" : "Load older editions"}
+            </button>
           )}
         </div>
       )}

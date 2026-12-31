@@ -1021,3 +1021,68 @@ test("loading placeholders mirror the page that is loading", async ({ page }) =>
     }
   }
 });
+
+test("Security lists encrypted devices and frees a slot when an account reaches the device limit", async ({ page, context }, info) => {
+  await context.clearCookies();
+  const username = `dev${Date.now().toString(36)}${info.project.name.slice(0, 1)}`;
+  const signup = await context.request.post(`${API}/auth/register`, {
+    data: { email: email(username), username, password: PASSWORD, communityRulesVersion: "2026-12-15" },
+  });
+  expect(signup.ok(), `Test account signup returned ${signup.status()}`).toBe(true);
+  const user = await database.user.findUniqueOrThrow({ where: { username } });
+  const fingerprints = Array.from({ length: 10 }, () => createHash("sha256").update(crypto.randomUUID()).digest("hex"));
+  const codeFor = (fingerprint) => `${fingerprint.slice(0, 4)} ${fingerprint.slice(4, 8)}`.toUpperCase();
+  try {
+    await database.encryptionKey.createMany({
+      data: fingerprints.map((fingerprint, index) => ({
+        userId: user.id, fingerprint, format: "hpke-xwing-v1",
+        publicKey: Buffer.alloc(1216, index).toString("base64"), createdAt: new Date(Date.UTC(2026, 10, 1 + index)),
+      })),
+    });
+    await context.request.post(`${API}/users/me/update-notice/acknowledge`);
+    const leoKey = await database.encryptionKey.findFirstOrThrow({ where: { user: { username: "leo" } } });
+    expect((await context.request.delete(`${API}/users/me/encryption-keys/${leoKey.fingerprint}`)).status()).toBe(404);
+    expect((await context.request.delete(`${API}/users/me/encryption-keys/not-a-key`)).status()).toBe(400);
+    expect(await database.encryptionKey.count({ where: { fingerprint: leoKey.fingerprint } })).toBe(1);
+
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.goto("/settings/security");
+    const section = page.getByRole("region", { name: "Encrypted devices" });
+    await expect(section.getByRole("status")).toContainText("Remove a device you no longer use");
+    await expect(section.getByText("10 of 10")).toBeVisible();
+    const rows = section.getByRole("listitem");
+    await expect(rows).toHaveCount(10);
+    await expect(section.getByText("This device", { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    const oldest = codeFor(fingerprints[0]);
+    await section.getByRole("button", { name: `Remove other device ${oldest}` }).click();
+    await expect(section.getByText("Stop encrypting for this device?")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: `screenshots/${info.project.name}/encrypted-devices-confirm-320.png`, animations: "disabled", fullPage: true });
+    const codeFits = await rows.first().locator("p.truncate > span").evaluate((code) => code.getBoundingClientRect().right <= code.closest("p").getBoundingClientRect().right);
+    expect(codeFits).toBe(true);
+    const registered = page.waitForResponse((response) => response.url() === `${API}/users/me/encryption-keys`
+      && response.request().method() === "POST" && response.status() === 201);
+    await rows.filter({ hasText: oldest }).getByRole("button", { name: "Remove", exact: true }).click();
+    await registered;
+
+    await expect(section.getByText("This device", { exact: true })).toBeVisible();
+    await expect(section.getByRole("status")).toHaveCount(0);
+    await expect(section.getByText(oldest)).toHaveCount(0);
+    await expect(rows).toHaveCount(10);
+    await expect(rows.filter({ hasText: "This device" }).getByRole("button")).toHaveCount(0);
+    const stored = (await database.encryptionKey.findMany({ where: { userId: user.id }, select: { fingerprint: true } })).map((key) => key.fingerprint);
+    expect(stored).toHaveLength(10);
+    expect(stored).not.toContain(fingerprints[0]);
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await page.screenshot({ path: `screenshots/${info.project.name}/encrypted-devices-desktop.png`, animations: "disabled" });
+    await page.setViewportSize({ width: 390, height: 720 });
+    await section.getByRole("link", { name: "change your password" }).click();
+    await expect(page).toHaveURL(/\/settings\/account#change-password$/);
+    await expect(page.getByRole("heading", { name: "Change password" })).toBeInViewport();
+    await expect(page.getByText("Changing it signs out your other devices.")).toBeVisible();
+  } finally {
+    await database.user.delete({ where: { id: user.id } }).catch(() => undefined);
+  }
+});

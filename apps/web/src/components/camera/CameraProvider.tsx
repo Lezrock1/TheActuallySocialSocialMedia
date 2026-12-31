@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext.js";
 import CameraPreparing from "./CameraPreparing.js";
 import { fitOverlayToKeyboard } from "../../lib/overlayViewport.js";
+import { useSnapQueueRunner } from "../../lib/snapQueue.js";
 
 const loadCamera = () => import("./CameraStudio.js");
 const CameraStudio = lazy(loadCamera);
@@ -84,6 +85,7 @@ export function CameraProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [momentMode, setMomentMode] = useState(false);
   const [initialSnapRecipient, setInitialSnapRecipient] = useState<string | null>(null);
+  useSnapQueueRunner(user?.id);
 
   const openCamera = useCallback((recipient: string | null, moment: boolean) => {
     setMomentMode(moment);

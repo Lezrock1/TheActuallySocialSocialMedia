@@ -1,4 +1,5 @@
 import SettingsPage from "../components/SettingsPage.js";
+import EncryptedDevices from "../components/EncryptedDevices.js";
 
 const bestPracticeItems = [
   "Use the updated app to send encrypted direct messages, group messages and Snaps.",
@@ -24,7 +25,7 @@ const missingItems = [
   "Older content keeps the protection it had when sent. Keep your original device keys to open older encrypted content.",
   "This encryption protects new content in transit and at rest. A compromised device key can expose content previously sent to that key.",
   "No two-factor authentication (2FA) yet.",
-  "No device/session management page for revoking individual logins yet.",
+  "You can't sign out a single device yet. Changing your password signs out all other devices.",
   "When you send content to an AI provider, it leaves InTouch and follows that provider's policies.",
 ];
 
@@ -34,6 +35,8 @@ export default function SecuritySettingsPage() {
       <p className="text-sm leading-5 text-gray-500">
         Quick overview of how to communicate as safely as possible in InTouch, and where current limits still exist.
       </p>
+
+      <EncryptedDevices />
 
       <section className="settings-section">
         <h2 className="text-base font-semibold text-gray-900">How to communicate with maximum safety</h2>

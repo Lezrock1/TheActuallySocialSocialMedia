@@ -1,5 +1,5 @@
 import SettingsPage from "../components/SettingsPage.js";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { PublicUser } from "@app/shared";
@@ -8,6 +8,8 @@ import { clearPushSession, restorePushSubscription } from "../lib/push.js";
 import { closeSessionSocket, renewSessionSocket } from "../lib/socket.js";
 import { useAuth } from "../auth/AuthContext.js";
 import { deleteDeviceEncryptionKeys, deleteVerifiedPeers } from "../lib/encryption.js";
+import { clearSnapDrafts } from "../lib/snapDrafts.js";
+import { clearSnapViews } from "../lib/snapViews.js";
 import { forgetDeviceEncryptionKeyRegistration } from "../lib/encryptionRegistration.js";
 import TranslationLanguageSettings from "../components/TranslationLanguageSettings.js";
 import { SettingsSkeleton } from "../components/LoadingSkeleton.js";
@@ -57,6 +59,13 @@ export default function AccountSettingsPage() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exportStarted, setExportStarted] = useState(false);
+  const passwordForm = useRef<HTMLFormElement>(null);
+  const accountLoaded = !!accountQuery.data;
+
+  useEffect(() => {
+    if (hash !== "#change-password" || !accountLoaded) return;
+    passwordForm.current?.scrollIntoView({ block: "start" });
+  }, [hash, accountLoaded]);
 
   useEffect(() => {
     if (!accountQuery.data) return;
@@ -213,9 +222,10 @@ export default function AccountSettingsPage() {
       try {
         forgetDeviceEncryptionKeyRegistration(user.id);
         const cleanup = await Promise.allSettled([
-          clearPushSession(), deleteDeviceEncryptionKeys(user.id), deleteVerifiedPeers(user.id),
+          clearPushSession(), deleteDeviceEncryptionKeys(user.id), deleteVerifiedPeers(user.id), clearSnapDrafts(user.id),
         ]);
         localCleanupWarning = cleanup.some((result) => result.status === "rejected");
+        clearSnapViews(user.id);
         if ("serviceWorker" in navigator) {
           const registration = await navigator.serviceWorker.getRegistration("/");
           const subscription = await registration?.pushManager.getSubscription();
@@ -278,10 +288,10 @@ export default function AccountSettingsPage() {
             </button>
           </form>
 
-          <form onSubmit={(event) => void changePassword(event)} className="settings-section flex flex-col gap-4">
+          <form id="change-password" ref={passwordForm} onSubmit={(event) => void changePassword(event)} className="settings-section flex scroll-mt-24 flex-col gap-4">
             <div>
               <h2 className="text-base font-semibold text-gray-900">Change password</h2>
-              <p className="mt-1 text-xs leading-5 text-gray-500">Use at least 8 characters.</p>
+              <p className="mt-1 text-xs leading-5 text-gray-500">Use at least 8 characters. Changing it signs out your other devices.</p>
             </div>
             <label className="flex flex-col gap-1.5 text-sm font-medium text-gray-800">
               Current password

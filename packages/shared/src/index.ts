@@ -286,6 +286,10 @@ export interface NewsEditionPage {
   nextCursor: string | null;
 }
 
+export interface NewsPreview {
+  latest: (Pick<NewsEdition, "id" | "scheduledAt"> & { itemCount: number }) | null;
+}
+
 export interface ExternalFeedPost {
   sharedAtSource?: boolean;
   videoCategoryId?: string;

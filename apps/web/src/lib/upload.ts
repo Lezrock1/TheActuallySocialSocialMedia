@@ -1,5 +1,5 @@
 import { measureQualityRequest } from "./quality.js";
-import { apiFetch } from "./api.js";
+import { ApiError, apiFetch } from "./api.js";
 import { mediaUrl } from "./mediaPreload.js";
 
 export { mediaUrl, preloadMediaKeys, preloadMediaUrl, thumbnailUrl } from "./mediaPreload.js";
@@ -105,11 +105,12 @@ export async function uploadMediaWithInfo(
     received(res);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      if (res.status === 401) throw new Error("Sign in again to upload this file.");
-      if (res.status === 429) throw new Error("Too many uploads. Wait a moment and try again.");
-      if (typeof body?.error === "string" && body.error.length > 0) throw new Error(body.error);
-      if (res.status === 413) throw new Error("This file is too large. Choose a smaller file.");
-      throw new Error("Upload failed. Check your connection and try again.");
+      const message = res.status === 401 ? "Sign in again to upload this file."
+        : res.status === 429 ? "Too many uploads. Wait a moment and try again."
+        : typeof body?.error === "string" && body.error.length > 0 ? body.error
+        : res.status === 413 ? "This file is too large. Choose a smaller file."
+        : "Upload failed. Check your connection and try again.";
+      throw new ApiError(message, res.status);
     }
     return (await res.json()) as MediaUploadInfo;
   });

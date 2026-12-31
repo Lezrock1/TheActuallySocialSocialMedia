@@ -9,7 +9,9 @@ import { findPostQuantumKeys } from "../deviceEncryptionKeys.js";
 import { byUser, createRateLimiter, rateLimitBy } from "../rateLimit.js";
 
 const MAX_DEVICE_KEYS = 10;
+const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 const registrationLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 30 });
+const removalLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 30 });
 
 export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
   app.post("/users/me/encryption-keys", { preHandler: [requireAuth, rateLimitBy(registrationLimiter, byUser)] }, async (request, reply) => {
@@ -41,7 +43,9 @@ export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
         });
         return "created";
       });
-      if (status === "limit") return reply.code(409).send({ error: "Maximum number of device keys reached" });
+      if (status === "limit") {
+        return reply.code(409).send({ error: `Your account already has ${MAX_DEVICE_KEYS} encrypted devices. Remove one you no longer use in Settings > Security.` });
+      }
       if (status === "conflict") return reply.code(409).send({ error: "Encryption key already registered" });
       return reply.code(status === "created" ? 201 : 200).send({ fingerprint });
     } catch (error) {
@@ -53,9 +57,29 @@ export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get("/users/me/encryption-keys", { preHandler: requireAuth }, async (request, reply) => {
-    const keys = await findPostQuantumKeys([request.userId!]);
-    return reply.send({ keys });
+    const keys = await prisma.encryptionKey.findMany({
+      where: { userId: request.userId!, format: PQ_DEVICE_KEY_FORMAT },
+      select: { userId: true, fingerprint: true, publicKey: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+    });
+    return reply.send({ keys, limit: MAX_DEVICE_KEYS });
   });
+
+  // Senders stop encrypting new content for the removed key. Content already sent to it stays
+  // readable on that device, and a device that is still signed in registers itself again.
+  app.delete<{ Params: { fingerprint: string } }>(
+    "/users/me/encryption-keys/:fingerprint",
+    { preHandler: [requireAuth, rateLimitBy(removalLimiter, byUser)] },
+    async (request, reply) => {
+      const { fingerprint } = request.params;
+      if (!FINGERPRINT_PATTERN.test(fingerprint)) return reply.code(400).send({ error: "Invalid device key" });
+      const { count } = await prisma.encryptionKey.deleteMany({
+        where: { userId: request.userId!, fingerprint, format: PQ_DEVICE_KEY_FORMAT },
+      });
+      if (!count) return reply.code(404).send({ error: "Device not found" });
+      return reply.code(204).send();
+    }
+  );
 
   // Public keys of another member, used for the security-code comparison.
   app.get<{ Params: { username: string } }>(

@@ -37,6 +37,8 @@
   --accent-action-hover: #313640;
   --accent-action-text: #fff;
   --story-unseen: #275bff;
+  --snap-red: #ed2148;
+  --snap-unread: #cb1236;
   --story-link: #8448ec;
   --chrome-radius: 1rem;
   --display-font: "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -44,6 +46,8 @@
 
 html[data-theme="dark"] {
   color-scheme: dark;
+  --snap-red: #ff617b;
+  --snap-unread: #ff748b;
   --page-background: #0e1014;
   --primary-text: #f5f6f9;
   --surface: #191c22;
@@ -1296,6 +1300,27 @@ html[data-theme="dark"] .feed-layout-options::before { background: var(--surface
 }
 .news-schedule-button:hover, .news-schedule-button[aria-expanded="true"] { color: var(--glass-accent-text); }
 .news-schedule { padding-block: 0.6rem 1rem; border-bottom: 1px solid var(--glass-line); }
+.news-updates {
+  position: sticky;
+  top: calc(env(safe-area-inset-top) + 0.5rem);
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  height: 0;
+}
+.news-updates .glass-surface {
+  display: flex;
+  border-radius: 999px;
+  color: var(--glass-accent-text);
+  font-size: 0.875rem;
+  font-weight: 640;
+}
+.news-updates button { min-height: 2.75rem; padding-inline: 1rem; border-radius: 999px; }
+.news-updates button + button { min-width: 2.75rem; padding-inline: 0; color: var(--secondary-text); font-size: 1.125rem; }
+@media (min-width: 1152px) {
+  .news-updates { top: 2rem; justify-content: flex-start; margin-inline-start: calc(100% + 1rem); width: max-content; }
+}
 .news-content { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .news-edition { min-width: 0; padding-block-start: 1.4rem; }
 .news-edition-date {
@@ -2687,7 +2712,7 @@ a {
   font-weight: 620;
   font-size: 0.75rem;
 }
-.inbox-avatar[data-online="true"]::after, .inbox-avatar[data-new="true"]::after {
+.inbox-avatar[data-online="true"]::after {
   content: "";
   position: absolute;
   right: 1px;
@@ -2698,7 +2723,47 @@ a {
   box-shadow: 0 0 0 2px var(--page-background);
   background-color: var(--section-badge);
 }
-.inbox-avatar[data-new="true"] { outline: 2px solid var(--section-color); outline-offset: 2px; }
+.snap-status {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.125rem;
+  color: var(--secondary-text);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+}
+.snap-status svg { flex: none; color: var(--snap-red); }
+.snap-status[data-status="new"] { color: var(--snap-unread); font-weight: 680; }
+.snap-status[data-status="failed"] {
+  /* The hint wraps onto a clipped second line when it does not fit, so it is never cut off. */
+  flex-wrap: wrap;
+  height: 1.25rem;
+  overflow: hidden;
+  color: var(--snap-unread);
+  font-weight: 600;
+}
+.snap-status-hint { white-space: nowrap; }
+.snap-status[data-status="sending"] svg {
+  color: var(--secondary-text);
+  animation: snap-sending 1.4s ease-in-out infinite;
+}
+@keyframes snap-sending { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .snap-status[data-status="sending"] svg { animation: none; }
+}
+.snap-status time {
+  color: var(--secondary-text);
+  font-size: 0.8125rem;
+  font-weight: 450;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.snap-status time::before { content: "·"; margin-right: 0.35rem; }
+@container (max-width: 11.75rem) {
+  .snap-status time { display: none; }
+}
 .snap-privacy summary::-webkit-details-marker { display: none; }
 .snap-privacy[open] svg:last-child { transform: rotate(180deg); }
 .conversation-row .snap-send { color: var(--primary-text); background: var(--surface-muted); border-radius: 50%; }
@@ -2709,7 +2774,6 @@ a {
   .inbox-avatar > :is(img, span) { max-width: 100%; max-height: 100%; }
   .conversation-row::after { left: 3.25rem; }
   .conversation-row { gap: 0; }
-  .conversation-row[data-incoming="true"] .snap-time time { display: none; }
 }
 .chat-list-selected { background: var(--surface-muted); }
 .list-icon-action {

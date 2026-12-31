@@ -294,6 +294,146 @@ test("Snap camera replies open the camera with the sender selected", async ({ pa
   await expect(page.locator("#camera-file-picker")).toHaveCount(1);
 });
 
+test("Snap receipts prioritize unread Snaps, then the latest activity in either direction", async ({ page }, info) => {
+  const theme = info.project.name === "android" ? "dark" : "light";
+  await page.addInitScript((value) => localStorage.setItem("intouch:theme", value), theme);
+  const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const [mia, noah, ivy, ben, ellie] = ["Mia", "Noah", "Ivy", "Ben", "Ellie"].map(person);
+  const snap = (sender, minutes, viewedAt = null) => ({
+    id: `${sender.id}-${minutes}`, sender, imageKey: "snap-receipt.png", createdAt: ago(minutes), viewedAt,
+    text: null, isEncrypted: false, encryptedPayload: null,
+  });
+  const receipt = (recipient, minutes, viewedAt = null) => ({
+    id: `sent-${recipient.id}`, recipient, createdAt: ago(minutes), viewedAt,
+  });
+  const [image] = await images(page);
+  await page.route(/\/media\/snap-receipt.png/, (route) => route.fulfill({ headers, contentType: "image/png", body: Buffer.from(image, "base64") }));
+  await page.route(/\/users\/leo\/following$/, (route) => route.fulfill({ headers, json: { users: [ellie] } }));
+  await page.route(/\/snaps\/inbox$/, (route) => route.fulfill({ headers, json: {
+    snaps: [snap(mia, 5), snap(mia, 10)], recentlyViewed: [snap(ben, 25, ago(7)), snap(ivy, 30, ago(12))],
+  } }));
+  const openedAt = ago(4);
+  await page.route(/\/snaps\/sent$/, (route) => route.fulfill({ headers, json: {
+    snaps: [receipt(mia, 1), receipt(noah, 2), receipt(ben, 20), receipt(ivy, 40, openedAt)],
+  } }));
+  await page.route(/\/snaps\/streaks$/, (route) => route.fulfill({ headers, json: {
+    streaks: [{ friend: mia, currentStreak: 12, atRisk: true }, { friend: noah, currentStreak: 4 }],
+  } }));
+  await page.goto("/snaps");
+  const rows = page.locator(".conversation-row");
+  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveText([/Mia.*New Snap · 2/, /Noah.*Sent/, /Ivy.*Opened/, /Ben.*Opened by you/, /Ellie/]);
+  await expect(rows.first().locator(".snap-status rect")).toBeVisible();
+  await expect(rows.nth(3).locator(".snap-status svg")).toHaveAttribute("fill", "none");
+  await expect(rows.nth(2).locator("time")).toHaveAttribute("datetime", openedAt);
+  for (const width of [320, 390, 1366]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.screenshot({ path: info.outputPath(`snaps-${width}.png`), animations: "disabled", scale: "css" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.locator(".snap-status > span").evaluateAll((labels) =>
+      labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent))).toEqual([]);
+  }
+  await page.getByRole("tab", { name: /New Snaps/ }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Mia");
+});
+
+test("queued Snaps keep sending after the camera closes and show Sending, Sent or Not sent", async ({ page, context }, info) => {
+  await page.addInitScript(() => { if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("Test camera unavailable", "NotAllowedError"); }; });
+  const { user } = await (await context.request.get(`${API}/auth/me`)).json();
+  const [mia, noah] = ["Mia", "Noah"].map(person);
+  const queued = (recipient, index) => ({
+    id: `00000000-0000-4000-8000-00000000000${index}`,
+    queuedAt: new Date(Date.now() - 60_000).toISOString(),
+    body: {
+      clientRequestId: `00000000-0000-4000-8000-00000000000${index}`,
+      imageKey: `queued-${index}.bin`,
+      encryptedPayload: {
+        version: 2, imageIv: "a".repeat(16), textIv: "b".repeat(16), encryptedText: "c".repeat(24),
+        wrappedKeys: { ["f".repeat(64)]: Buffer.alloc(1168).toString("base64") },
+      },
+      recipientUsernames: [recipient.username],
+    },
+  });
+  await page.addInitScript(({ key, items }) => {
+    if (sessionStorage.getItem("queue-seeded")) return;
+    sessionStorage.setItem("queue-seeded", "1");
+    localStorage.setItem(key, JSON.stringify(items));
+  }, { key: `intouch:snap-send-queue:pq:${user.id}`, items: [queued(mia, 1), queued(noah, 2)] });
+
+  let online = false;
+  let deliveredAt = null;
+  const attempts = [];
+  await page.route(`${API}/snaps`, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const body = route.request().postDataJSON();
+    attempts.push(body.recipientUsernames[0]);
+    if (!online) return route.abort("internetdisconnected");
+    if (body.recipientUsernames[0] === "Mia") {
+      deliveredAt = new Date().toISOString();
+      return route.fulfill({ headers, status: 201, json: { snapId: "delivered" } });
+    }
+    return route.fulfill({ headers, status: 409, json: { error: "The recipient device keys changed. Refresh them and try again." } });
+  });
+  await page.route(/\/users\/leo\/following$/, (route) => route.fulfill({ headers, json: { users: [mia, noah] } }));
+  await page.route(/\/snaps\/inbox$/, (route) => route.fulfill({ headers, json: { snaps: [], recentlyViewed: [] } }));
+  await page.route(/\/snaps\/streaks$/, (route) => route.fulfill({ headers, json: { streaks: [] } }));
+  await page.route(/\/snaps\/sent$/, (route) => route.fulfill({ headers, json: {
+    snaps: deliveredAt ? [{ id: "delivered", recipient: mia, createdAt: deliveredAt, viewedAt: null }] : [],
+  } }));
+
+  await page.goto("/snaps");
+  const rows = page.locator(".conversation-row");
+  const status = (name) => rows.filter({ hasText: name }).locator(".snap-status");
+  await expect(status("Mia")).toHaveAttribute("data-status", "sending");
+  await expect.poll(() => attempts.length).toBeGreaterThan(0);
+  await context.setOffline(true);
+  for (const name of ["Mia", "Noah"]) {
+    await expect(status(name)).toContainText("Sends when online");
+    await expect(status(name).locator("svg")).toHaveAttribute("fill", "currentColor");
+  }
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.screenshot({ path: info.outputPath("snap-queue-offline-320.png"), animations: "disabled", scale: "css" });
+  expect(await page.locator(".snap-status > span").evaluateAll((labels) =>
+    labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent))).toEqual([]);
+
+  online = true;
+  await context.setOffline(false);
+  await expect(page.getByRole("button", { name: "Close camera" })).toHaveCount(0);
+  await expect(status("Mia")).toHaveAttribute("data-status", "sent");
+  await expect(status("Mia")).toContainText("Sent");
+  await expect(status("Noah")).toHaveAttribute("data-status", "failed");
+  await expect(status("Noah")).toContainText("Not sent");
+  await expect(status("Noah")).toHaveAttribute("title", /device keys changed/);
+  expect(await page.evaluate((key) => localStorage.getItem(key), `intouch:snap-send-queue:pq:${user.id}`)).toBeNull();
+  const hintPlacement = () => status("Noah").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const hint = el.querySelector(".snap-status-hint").getBoundingClientRect();
+    if (hint.top >= box.bottom) return "hidden";
+    return hint.left >= box.left && hint.right <= box.right + 0.5 && hint.bottom <= box.bottom + 0.5 ? "shown" : "clipped";
+  });
+  for (const width of [320, 390, 1366]) {
+    await page.setViewportSize({ width, height: 760 });
+    await page.screenshot({ path: info.outputPath(`snap-queue-${width}.png`), animations: "disabled", scale: "css" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.locator(".snap-status > span").evaluateAll((labels) =>
+      labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent))).toEqual([]);
+    expect(await hintPlacement(), `Tap to resend is never cut off at ${width}px`).toMatch(width === 320 ? /^hidden$/ : width === 1366 ? /^shown$/ : /^(shown|hidden)$/);
+  }
+  const retries = attempts.length;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(300);
+  expect(attempts.length, "permanently rejected Snaps are not resent").toBe(retries);
+
+  await rows.filter({ hasText: "Noah" }).getByRole("button", { name: /Not sent/ }).click();
+  const review = page.getByRole("dialog", { name: "Snap not sent" });
+  await expect(review).toContainText("No preview for this earlier upload.");
+  await review.getByRole("button", { name: "Discard" }).click();
+  await review.getByRole("button", { name: "Confirm discard" }).click();
+  await expect(review).toHaveCount(0);
+  await expect(status("Noah")).toHaveCount(0);
+});
+
 test("Snap viewer replays on a left tap and the list shows Opened before the server answers", async ({ page }) => {
   await page.addInitScript(() => { if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("Test camera unavailable", "NotAllowedError"); }; });
   const [red] = await images(page);
@@ -321,7 +461,9 @@ test("Snap viewer replays on a left tap and the list shows Opened before the ser
   await dialog.getByRole("button", { name: "Close Snap" }).click();
   await page.clock.fastForward(300);
   await expect(dialog).toHaveCount(0);
-  await expect(list.getByRole("button", { name: /Opened/ })).toBeVisible();
+  const opened = list.getByRole("button", { name: /Opened by you/ });
+  await expect(opened).toBeVisible();
+  await expect(opened.locator(".snap-status svg")).toHaveAttribute("fill", "none");
   releaseView();
 });
 
