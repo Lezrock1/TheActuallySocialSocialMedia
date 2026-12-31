@@ -408,6 +408,8 @@ test("Chat counts new messages while scrolled up and closes the message menu on 
     const conversationId = (await (await context.request.post(`${API}/conversations`, { data: { username: "mia" } })).json()).conversationId;
     const members = await database.conversationMember.findMany({ where: { conversationId }, select: { userId: true } });
     const start = Date.now() - 3_600_000;
+    // Members only see history from their own joinedAt on, so backdate it with the messages.
+    await database.conversationMember.updateMany({ where: { conversationId }, data: { joinedAt: new Date(start - 1000) } });
     await database.message.createMany({ data: Array.from({ length: 30 }, (_, index) => ({
       conversationId, senderId: members[index % 2].userId, text: `Earlier message ${index}`, isEncrypted: false, createdAt: new Date(start + index * 1000),
     })) });

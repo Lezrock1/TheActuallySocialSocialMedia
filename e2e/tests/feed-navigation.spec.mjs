@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { testDatabaseUrl, WEB } from "../testEnvironment.mjs";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API } from "../seed.mjs";
+import { sendSnapThroughApp } from "../sendSnap.mjs";
 import { readFile } from "node:fs/promises";
 
 const database = new PrismaClient({ datasourceUrl: testDatabaseUrl() });
@@ -255,23 +256,19 @@ test("Story viewer follows a downward swipe and closes past the threshold", asyn
   }
 });
 
-test("a new Snap appears in the list live without reloading", async ({ page, browser, context }, info) => {
-  const mia = await database.user.findUniqueOrThrow({ where: { username: "mia" } });
-  const sender = await browser.newContext({ storageState: ".auth/mia.json", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.66" } });
-  const text = `Live Snap ${info.project.name}`;
+test("a new Snap appears in the list live without reloading", async ({ page, browser, context }) => {
+  const sender = await browser.newContext({ baseURL: WEB, storageState: ".auth/mia.json", extraHTTPHeaders: { "x-forwarded-for": "198.51.100.66" } });
+  let snapId;
   try {
     await page.goto("/snaps");
     const list = page.getByRole("region", { name: "Received Snaps" });
-    await expect(list.getByRole("button", { name: /Chat with @mia/ })).toBeVisible();
+    await expect(list.getByRole("button", { name: "Send a Snap to @mia", exact: true })).toBeVisible();
     const inbox = async () => (await (await context.request.get(`${API}/snaps/inbox`)).json()).snaps.filter((snap) => snap.sender.username === "mia").length;
     const before = await inbox();
-    const media = await sender.request.post(`${API}/media`, { multipart: { file: { name: "snap.png", mimeType: "image/png", buffer: await readFile(new URL("../../apps/web/public/apple-touch-icon.png", import.meta.url)) } } });
-    expect(media.status()).toBe(201);
-    const sent = await sender.request.post(`${API}/snaps`, { data: { imageKey: (await media.json()).key, text, recipientUsernames: ["leo"] } });
-    expect(sent.status()).toBe(201);
+    snapId = await sendSnapThroughApp(sender, context, "leo");
     await expect(list.getByRole("button", { name: new RegExp(`New Snap · ${before + 1}`) })).toBeVisible({ timeout: 10_000 });
   } finally {
-    await database.snap.deleteMany({ where: { senderId: mia.id, text } });
+    if (snapId) await database.snap.deleteMany({ where: { id: snapId } });
     await sender.close();
   }
 });

@@ -6,15 +6,19 @@ import { prisma } from "../db.js";
 import { requireAuth } from "../auth/middleware.js";
 import { isBlocked } from "../visibility.js";
 import { findPostQuantumKeys } from "../deviceEncryptionKeys.js";
-import { byUser, createRateLimiter, rateLimitBy } from "../rateLimit.js";
+import { byUser, createRateLimiter, rateLimitBy, sendRateLimited } from "../rateLimit.js";
+import { env } from "../env.js";
 
 const MAX_DEVICE_KEYS = 10;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
-const registrationLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 30 });
 const removalLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 30 });
+// An active device refreshes its "last seen" time at most this often.
+const LAST_SEEN_REFRESH_MS = 6 * 60 * 60_000;
+// Only new keys are limited. Announcing a known key again is cheap and happens on every app start.
+const newKeyLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: env.deviceKeyRegistrationLimit });
 
 export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
-  app.post("/users/me/encryption-keys", { preHandler: [requireAuth, rateLimitBy(registrationLimiter, byUser)] }, async (request, reply) => {
+  app.post("/users/me/encryption-keys", { preHandler: requireAuth }, async (request, reply) => {
     const parsed = registerEncryptionKeySchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: "Update InTouch to register a post-quantum device key." });
@@ -27,6 +31,25 @@ export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
     const fingerprint = createHash("sha256").update(publicKeyBytes).digest("hex");
     const userId = request.userId!;
 
+    const known = await prisma.encryptionKey.findUnique({
+      where: { userId_fingerprint: { userId, fingerprint } },
+      select: { format: true, lastSeenAt: true },
+    });
+    if (known) {
+      if (known.format !== PQ_DEVICE_KEY_FORMAT) return reply.code(409).send({ error: "Encryption key already registered" });
+      const staleBefore = new Date(Date.now() - LAST_SEEN_REFRESH_MS);
+      if (known.lastSeenAt < staleBefore) {
+        await prisma.encryptionKey.updateMany({
+          where: { userId, fingerprint, lastSeenAt: { lt: staleBefore } },
+          data: { lastSeenAt: new Date() },
+        });
+      }
+      return reply.send({ fingerprint });
+    }
+
+    const limit = newKeyLimiter.hit(userId);
+    if (!limit.allowed) return sendRateLimited(reply, limit.retryAfterSeconds);
+
     try {
       const status = await prisma.$transaction(async (transaction) => {
         await transaction.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
@@ -36,16 +59,23 @@ export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
         });
         if (existing) return existing.format === PQ_DEVICE_KEY_FORMAT ? "registered" : "conflict";
 
+        // Browser data that was cleared leaves keys behind that no device will ever refresh.
+        // The stalest ones make room so a new device is never locked out.
         const keyCount = await transaction.encryptionKey.count({ where: { userId, format: PQ_DEVICE_KEY_FORMAT } });
-        if (keyCount >= MAX_DEVICE_KEYS) return "limit";
+        if (keyCount >= MAX_DEVICE_KEYS) {
+          const stalest = await transaction.encryptionKey.findMany({
+            where: { userId, format: PQ_DEVICE_KEY_FORMAT },
+            orderBy: [{ lastSeenAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+            take: keyCount - MAX_DEVICE_KEYS + 1,
+            select: { id: true },
+          });
+          await transaction.encryptionKey.deleteMany({ where: { id: { in: stalest.map((key) => key.id) } } });
+        }
         await transaction.encryptionKey.create({
           data: { userId, fingerprint, publicKey: parsed.data.publicKey, format: PQ_DEVICE_KEY_FORMAT },
         });
         return "created";
       });
-      if (status === "limit") {
-        return reply.code(409).send({ error: `Your account already has ${MAX_DEVICE_KEYS} encrypted devices. Remove one you no longer use in Settings > Security.` });
-      }
       if (status === "conflict") return reply.code(409).send({ error: "Encryption key already registered" });
       return reply.code(status === "created" ? 201 : 200).send({ fingerprint });
     } catch (error) {

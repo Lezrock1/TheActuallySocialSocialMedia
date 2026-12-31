@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API, PASSWORD, email } from "../seed.mjs";
+import { sendSnapThroughApp } from "../sendSnap.mjs";
 import { runInNewContext } from "node:vm";
 
 const database = new PrismaClient({ datasourceUrl: testDatabaseUrl() });
@@ -562,13 +563,7 @@ test("sent Snaps show Delivered and update to Opened when the recipient views th
   let snapId;
   try {
     const miaUser = await database.user.findUniqueOrThrow({ where: { username: "mia" } });
-    const mediaKey = await upload(context);
-    const text = `receipt-${Date.now()}`;
-    const created = await context.request.post(`${API}/snaps`, {
-      data: { imageKey: mediaKey, text, recipientUsernames: ["mia"] },
-    });
-    expect(created.status()).toBe(201);
-    snapId = (await created.json()).snapId;
+    snapId = await sendSnapThroughApp(context, mia, "mia");
 
     await page.goto("/snaps");
     await expect(page.getByRole("tab", { name: "Sent", exact: true })).toHaveCount(0);
@@ -1008,7 +1003,9 @@ test("loading placeholders mirror the page that is loading", async ({ page }) =>
   for (const { route, selector, count, loaded } of cases) {
     let release, reserved;
     const gate = new Promise((resolve) => { release = resolve; });
-    await page.route(`${API}/auth/me`, async (request) => { await gate; await request.continue(); }, { times: 1 });
+    // React StrictMode starts the session check twice in dev, so every request has to wait.
+    const hold = async (request) => { await gate; await request.continue(); };
+    await page.route(`${API}/auth/me`, hold);
     try {
       await page.goto(route, { waitUntil: "commit" });
       await expect(page.locator(selector)).toHaveCount(count);

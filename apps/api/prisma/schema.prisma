@@ -820,6 +820,8 @@ model EncryptionKey {
   publicKey   String
   format      String   @default("rsa-oaep")
   createdAt   DateTime @default(now())
+  // Last time the owning device announced this key; the stalest key makes room for a new device.
+  lastSeenAt  DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
