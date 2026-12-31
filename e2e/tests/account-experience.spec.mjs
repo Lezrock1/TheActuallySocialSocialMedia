@@ -825,9 +825,10 @@ test("an invalid invite link can be dismissed without losing the signup draft", 
     const page = await context.newPage();
     const code = "refresh-safe-invitation-code-1234567890";
     await page.goto(`/register#invite=${code}`);
-    await expect(page.getByText("Signing up with an invitation")).toBeVisible();
+    const inviteStatus = page.getByRole("status").filter({ hasText: "Invitation code is invalid" });
+    await expect(inviteStatus).toBeVisible();
     await page.reload();
-    await expect(page.getByText("Signing up with an invitation")).toBeVisible();
+    await expect(inviteStatus).toBeVisible();
     const username = `open${browserName}${Date.now().toString(36)}`;
     await page.getByLabel("Email", { exact: true }).fill(email(username));
     await page.getByLabel("Username", { exact: true }).fill(username);

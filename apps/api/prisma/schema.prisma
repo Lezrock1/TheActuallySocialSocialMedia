@@ -125,10 +125,14 @@ model Invitation {
   redeemedAt DateTime?
   maxUses   Int      @default(1)
   useCount  Int      @default(0)
+  // Set for group invitation links; null for personal invitations.
+  conversationId String?
 
-  inviter User? @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+  inviter      User?         @relation(fields: [inviterId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([inviterId, redeemedAt, expiresAt])
+  @@index([conversationId])
 }
 
 model Post {
@@ -724,6 +728,7 @@ model Conversation {
   members  ConversationMember[]
   messages Message[]
   notifications Notification[]
+  invitations Invitation[]
 }
 
 model ConversationMember {

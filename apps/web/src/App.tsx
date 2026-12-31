@@ -4,8 +4,10 @@ import type { CSSProperties } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "./auth/AuthContext.js";
+const LandingPage = lazy(() => import("./pages/LandingPage.js"));
 const LoginPage = lazy(() => import("./pages/LoginPage.js"));
 const RegisterPage = lazy(() => import("./pages/RegisterPage.js"));
+const JoinPage = lazy(() => import("./pages/JoinPage.js"));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage.js"));
 const FeedPage = lazy(() => import("./pages/FeedPage.js"));
 const ForYouPage = lazy(() => import("./pages/ForYouPage.js"));
@@ -36,7 +38,7 @@ import { CameraProvider } from "./components/camera/CameraProvider.js";
 import DeviceSetupPrompt from "./components/DeviceSetupPrompt.js";
 import LocalMeetupReminderProvider from "./components/LocalMeetupReminderProvider.js";
 import { pageSurfaceForPath, usePageBackground } from "./lib/pageBackground.js";
-import { restorePushSubscription } from "./lib/push.js";
+import { isStandalone, restorePushSubscription } from "./lib/push.js";
 import { RouteSkeleton } from "./components/LoadingSkeleton.js";
 import CommunityRulesNotice from "./components/CommunityRulesNotice.js";
 import OfflineBanner from "./components/OfflineBanner.js";
@@ -210,6 +212,16 @@ function RequireAuth({ children }: { children: JSX.Element }) {
   return children;
 }
 
+// Visitors see the public landing page; installed apps skip it and open the login directly.
+function HomeRoute() {
+  const { user, loading, bootError, retryBootstrap } = useAuth();
+  if (loading) return <RouteSkeleton />;
+  if (user) return <FeedPage />;
+  if (bootError) return <ApiUnavailablePage onRetry={() => void retryBootstrap()} />;
+  if (isStandalone()) return <Navigate to="/login" replace />;
+  return <LandingPage />;
+}
+
 function titleForPath(pathname: string): string {
   if (pathname.startsWith("/tags/")) return "Hashtag";
   if (pathname === "/dashboard") return "Public Dashboard";
@@ -237,6 +249,7 @@ function titleForPath(pathname: string): string {
   if (pathname === "/settings/reports") return "Reports";
   if (pathname === "/settings/moderation") return "Moderation";
   if (pathname.startsWith("/register")) return "Register";
+  if (pathname === "/join") return "Join";
   return "Not Found";
 }
 
@@ -341,9 +354,11 @@ function AppRoutes() {
     return () => navigator.serviceWorker.removeEventListener("message", openNotification);
   }, [navigate]);
   useEffect(() => {
-    document.title = `${titleForPath(location.pathname)} · InTouch`;
-  }, [location.pathname]);
-  const showNavigation = !!user && !["/login", "/register", "/reset-password"].includes(location.pathname);
+    document.title = location.pathname === "/" && !user
+      ? "InTouch · Open source, ad-free social media"
+      : `${titleForPath(location.pathname)} · InTouch`;
+  }, [location.pathname, user]);
+  const showNavigation = !!user && !["/login", "/register", "/reset-password", "/join"].includes(location.pathname);
   const layout = !user && location.pathname === "/dashboard" ? "dashboard" : undefined;
   return (
     <div className="app-layout" data-layout={layout} data-sidebar={showNavigation ? "" : undefined}>
@@ -361,6 +376,7 @@ function AppRoutes() {
         <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/join" element={<JoinPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/privacy" element={<LegalPage section="privacy" />} />
         <Route path="/community" element={<LegalPage section="community" />} />
@@ -370,14 +386,7 @@ function AppRoutes() {
         <Route path="/settings/moderation" element={<RequireAuth><ModerationPage /></RequireAuth>} />
         <Route path="/dashboard" element={<UsageDashboardPage />} />
         <Route path="/tags/:tag" element={<RequireAuth><HashtagPage /></RequireAuth>} />
-        <Route
-          path="/"
-          element={
-            <RequireAuth>
-              <FeedPage />
-            </RequireAuth>
-          }
-        />
+        <Route path="/" element={<HomeRoute />} />
         <Route
           path="/snaps"
           element={

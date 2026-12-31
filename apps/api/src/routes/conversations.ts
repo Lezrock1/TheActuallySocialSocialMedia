@@ -13,6 +13,8 @@ import { emitToUsers } from "../realtime.js";
 import { isBlocked, canViewContent } from "../visibility.js";
 import { ownsMedia } from "../mediaAccess.js";
 import { checkEncryptedAudience, findPostQuantumKeys } from "../deviceEncryptionKeys.js";
+import { announceMembersChanged, isGroupConversation } from "../groupInvites.js";
+import { purgeQueuedMediaDeletions } from "../storage.js";
 
 const DEFAULT_MESSAGES_LIMIT = 40;
 const MAX_MESSAGES_LIMIT = 100;
@@ -137,7 +139,9 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       const otherMember = m.conversation.members.find(
         (mem) => mem.userId !== request.userId
       );
-      const last = m.conversation.messages[0];
+      // Members who joined later never see what was said before they arrived.
+      const newest = m.conversation.messages[0];
+      const last = newest && newest.createdAt >= m.joinedAt ? newest : undefined;
       return [{
         id: m.conversation.id,
         name: m.conversation.name,
@@ -184,7 +188,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         MAX_MESSAGES_LIMIT
       );
       const rows = await prisma.message.findMany({
-        where: { conversationId: request.params.id },
+        where: { conversationId: request.params.id, createdAt: { gte: membership.joinedAt } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
         ...(request.query.cursor
@@ -245,6 +249,47 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         })),
         nextCursor,
       });
+    }
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/conversations/:id/membership",
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const conversation = await prisma.conversation.findFirst({
+        where: { id: request.params.id, members: { some: { userId: request.userId! } } },
+        select: { name: true, _count: { select: { members: true } } },
+      });
+      if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+      if (!isGroupConversation({ name: conversation.name, memberCount: conversation._count.members })) {
+        return reply.code(400).send({ error: "Only group chats can be left." });
+      }
+
+      const deleted = await prisma.$transaction(async (tx) => {
+        await tx.conversationMember.delete({
+          where: { conversationId_userId: { conversationId: request.params.id, userId: request.userId! } },
+        });
+        const remaining = await tx.conversationMember.count({ where: { conversationId: request.params.id } });
+        if (remaining > 0) return false;
+        const media = await tx.message.findMany({
+          where: { conversationId: request.params.id, mediaKey: { not: null } },
+          select: { mediaKey: true },
+        });
+        const keys = [...new Set(media.map((message) => message.mediaKey).filter((key): key is string => Boolean(key)))];
+        if (keys.length) await tx.mediaDeletion.createMany({ data: keys.map((key) => ({ key })), skipDuplicates: true });
+        await tx.conversation.delete({ where: { id: request.params.id } });
+        return true;
+      });
+
+      await completeUserNotifications(request.server.io, request.userId!, { conversationId: request.params.id, type: "message" });
+      emitToUsers(request.server.io, [request.userId!], "conversation:members-changed", { conversationId: request.params.id });
+      if (deleted) {
+        await purgeQueuedMediaDeletions().catch(() => request.log.error("Group media purge will be retried by the cleanup job"));
+      } else {
+        await announceMembersChanged(request.server.io, request.params.id)
+          .catch(() => request.log.error({ route: "/conversations/:id/membership" }, "Member change announcement failed"));
+      }
+      return reply.code(204).send();
     }
   );
 

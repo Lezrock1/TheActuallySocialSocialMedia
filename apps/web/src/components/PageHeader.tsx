@@ -1,7 +1,7 @@
 import { useSystemClose } from "../lib/useSystemClose.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext.js";
 import Avatar from "./Avatar.js";
 import BrandMark from "./BrandMark.js";
@@ -34,6 +34,7 @@ function MenuIcon({ path }: { path: string }) {
 
 export function HeaderMenu({ onMusic, rail = false }: { onMusic?: () => void; rail?: boolean }) {
   const { logout } = useAuth();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   useSystemClose(open, () => setOpen(false));
   const menuRef = useRef<HTMLDivElement>(null);
@@ -117,7 +118,7 @@ export function HeaderMenu({ onMusic, rail = false }: { onMusic?: () => void; ra
               ))}
             </div>
           ))}
-          <button type="button" role="menuitem" onClick={() => { setOpen(false); void logout(); }} className="text-red-600">
+          <button type="button" role="menuitem" onClick={() => { setOpen(false); void logout().then(() => navigate("/login", { replace: true })); }} className="text-red-600">
             <MenuIcon path="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9" />
             Log out
           </button>

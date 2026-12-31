@@ -18,10 +18,11 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 - In Snaps, red arrows mark outgoing Snaps and rounded squares mark incoming ones. Filled means unopened, outlined means opened. Unopened incoming Snaps always take priority in the list.
 - A Snap is marked opened only after the media is shown. If the view confirmation fails, InTouch keeps just its ID and opening time for that account, retries on reconnect or reopening the app and ignores stale unread results. Pending confirmations expire after 24 hours. The sender's arrow changes only after the server confirms the view.
 - Tap Send Snap to queue a photo or video, even offline, for friends already loaded on this device. A grey arrow shows "Sending…" or "Sends when online". Closing the camera is safe once the queue confirms the save. InTouch retries when connected with the same account open, not while the app is shut down. Tap "Not sent" to review the saved media, caption and recipients before resending or discarding. Older, upload-only entries have no local preview.
-- Direct messages including group chats, realtime via Socket.io
+- Direct messages including group chats, realtime via Socket.io. Members can create 7-day invite links (up to 25 joins each, at most ten active) from the member count in the chat header, turn all links off again and leave the group. People who join later only see messages sent after they joined, and the chat shows who joined.
+- A public landing page at `/` (English and German) for visitors. Installed apps open the login directly.
 - Profiles (bio, avatar, own posts)
 - Moderation: block, report
-- Open registration. Optional 30-day invitation links can be used by up to five friends and add a blue invitation badge.
+- Open registration for people aged 16 and over. Optional 30-day invitation links can be used by up to five friends and add a blue invitation badge. Newcomers see who invited them, start out following the inviter, and the inviter gets a follow notification. Group links (`/join#code=...`) show the group before anyone joins and put new accounts straight into it.
 - Freely choosable FactCheck/Explain/Ask AI: bring your own provider configuration (OpenAI-compatible APIs including local Ollama, Anthropic), with an opt-in FactCheck transparency log
 
 ## Status
@@ -192,7 +193,7 @@ The frontend is built with `PUBLIC_API_URL` (default `https://api.intouchsocial.
 
 ## Public registration and moderation
 
-Anyone can sign up. New participants accept the community rules before sharing. A blue check marks accounts that joined via an invitation, including the original invite-only members.
+Anyone can sign up. New participants confirm they are at least 16 years old and accept the community rules before sharing. Have the minimum age wording reviewed for your jurisdiction. A blue check marks accounts that joined via an invitation, including the original invite-only members.
 
 Set the public operator and contact values in the production environment file with the `LEGAL_*` keys from the example. The web routes are `/imprint`, `/privacy`, `/community` and `/delete-account`. Keep the site's operator details current and confirm the privacy notice covers your actual hosting, backup retention and service providers.
 
@@ -248,7 +249,7 @@ Run API tests with `pnpm test`. Browser tests live in `e2e/` and use a separate 
 - Call event details and device public keys. The service does not record encrypted call media or store session descriptions.
 - Optional browser push subscriptions, including a delivery endpoint and public key. The browser's notification service relays alerts.
 - Uploaded images (in the configured S3-compatible storage)
-- Invitation token hashes and inviter/expiry/redemption metadata; raw invite codes are only returned once to the inviter and are not stored
+- Invitation token hashes and inviter/group/expiry/redemption metadata; raw invite codes are only returned once to the creator and are not stored. Group link previews show the inviter, group name and member count to anyone holding the link
 - User-configured AI provider settings; personal API keys are stored AES-256-GCM encrypted and never returned to the client in plaintext. A shared OpenAI or OpenRouter key, if configured, remains in the server environment.
 
 **What is sent to third parties:** when a user actively triggers Fact-check/Explain/Ask on a post, the post text (plus author and timestamp) is sent to the selected AI provider. The default provider is InTouch AI (OpenAI) when the operator configured it, otherwise OpenRouter Free, unless the user selects another provider. When "share anonymously" (fact-check transparency log) is used, a generated summary is additionally stored server-side and shown to other users.
@@ -265,7 +266,7 @@ Running this software (self-hosting) carries its own data-protection obligations
 
 ## License
 
-The project's original code is licensed under **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**. See [`LICENSE`](LICENSE) for the SPDX identifier and link to the complete license text. This license does not replace the licenses of third-party dependencies or grant rights to material the project authors do not own.
+The project's original code is licensed under **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**. See [`LICENSE`](LICENSE) for the SPDX identifier and the complete license text. This license does not replace the licenses of third-party dependencies or grant rights to material the project authors do not own.
 
 ## Third-Party Components / Dependency Licenses
 
@@ -293,6 +294,7 @@ Known limitations and next steps before this project should be run in production
 **Moderation**
 - Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the public registration and moderation notes.
 - No automated action on repeated reports (e.g. shadow-ban, temporary suspension).
+- Groups have no admin role yet: every member can create or turn off invite links and nobody can remove another member. Treat group links like a shared password until roles exist.
 
 **Infrastructure**
 - The cleanup job for expired story/snap media currently runs as a simple `setInterval` in the API process — for multi-instance deployments this should become a dedicated, coordinated worker/cron job.
@@ -300,7 +302,6 @@ Known limitations and next steps before this project should be run in production
 - Postgres still uses the development-only `app`/`app` credentials. Do not expose this dev configuration to an untrusted network.
 
 **Product/Legal**
-- Project code is marked AGPL-3.0-only; `LICENSE` uses an SPDX identifier and links to the full canonical text rather than embedding it. Consider including the complete text for easier offline review and license detection.
 - No age verification or minor-safety measures.
 
 **Other**

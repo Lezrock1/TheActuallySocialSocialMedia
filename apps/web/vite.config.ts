@@ -66,9 +66,11 @@ function offlineShell(): Plugin {
       const chunks = Object.values(bundle).filter((file) => file.type === "chunk");
       const entry = chunks.find((chunk) => chunk.isEntry && chunk.name === "index");
       const login = chunks.find((chunk) => chunk.name === "LoginPage");
-      if (!entry || !login) throw new Error("Missing app or login entry");
+      const landing = chunks.find((chunk) => chunk.name === "LandingPage");
+      if (!entry || !login || !landing) throw new Error("Missing app, login or landing entry");
       include(entry.fileName);
       include(login.fileName);
+      include(landing.fileName);
       const vitals = chunks.find((chunk) => chunk.name === "web-vitals");
       if (vitals) include(vitals.fileName);
       if (![...files].some((file) => file.endsWith(".css"))) throw new Error("Missing app styles");

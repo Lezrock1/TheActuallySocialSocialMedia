@@ -34,7 +34,7 @@ export default function LegalPage({ section }: { section: Section }) {
 
   return (
     <main className="app-content app-page">
-      {user ? <PageHeader title={title} /> : <Link to="/login" className="mb-4 inline-flex min-h-11 items-center text-sm font-semibold">InTouch</Link>}
+      {user ? <PageHeader title={title} /> : <Link to="/" className="mb-4 inline-flex min-h-11 items-center text-sm font-semibold">InTouch</Link>}
       <article className={`${card} space-y-4 break-words text-sm leading-6`}>
         {!user && <h1 className="page-title">{title}</h1>}
         {section === "privacy" && german && (
@@ -62,6 +62,7 @@ export default function LegalPage({ section }: { section: Section }) {
         )}
         {section === "community" && (
           <>
+            <p>InTouch is for people aged 16 and over.</p>
             <p>Respect other people’s safety and privacy. Threats, harassment, exploitation, hate, impersonation, scams, spam, sharing private material without permission and infringement of others’ rights are prohibited.</p>
             <p>Use Report on a profile, post, comment or Story. You can also block an account from its profile. Track your reports in <Link className="underline" to={user ? "/settings/reports" : "/login"}>Reports</Link>.</p>
             <p>Moderators can remove content and issue warnings. If you think a decision is wrong, contact support with the case ID and explain why.</p>

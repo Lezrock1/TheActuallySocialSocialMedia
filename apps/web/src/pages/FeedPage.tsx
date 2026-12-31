@@ -437,7 +437,12 @@ export default function FeedPage() {
           hint={formatFiltered ? "Try another view to see more posts." : "Posts from people you follow will appear here."}
           action={formatFiltered
             ? <button type="button" className={btnSecondary} onClick={() => setSourcesOpen(true)}>Change filters</button>
-            : <Link to="/people" className={`${btnPrimary} inline-flex items-center`}>Find friends</Link>}>
+            : (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Link to="/people" className={`${btnPrimary} inline-flex items-center`}>Find friends</Link>
+                <Link to="/invitations" className={`${btnSecondary} inline-flex items-center`}>Invite friends</Link>
+              </div>
+            )}>
           {formatFiltered ? "No posts match this view right now." : "Start with a friend"}
         </EmptyState>
       )}

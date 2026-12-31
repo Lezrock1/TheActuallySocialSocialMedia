@@ -47,7 +47,8 @@ export type ParsedMessage =
   | { kind: "image"; image: ImageContent }
   | { kind: "meetup"; meetup: MeetupContent; event: "created" | "updated" }
   | { kind: "meetup_cancel"; meetupId: string }
-  | { kind: "rsvp"; meetupId: string; going: boolean };
+  | { kind: "rsvp"; meetupId: string; going: boolean }
+  | { kind: "member_joined" };
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
@@ -146,6 +147,7 @@ export function parseMessageContent(content: string): ParsedMessage {
         };
       }
     }
+    if (value.type === "member_joined") return { kind: "member_joined" };
     if (value.type === "meetup_cancel" && isString(value.meetupId)) {
       return { kind: "meetup_cancel", meetupId: value.meetupId };
     }

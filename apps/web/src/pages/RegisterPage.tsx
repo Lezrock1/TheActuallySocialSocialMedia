@@ -1,8 +1,10 @@
 import LegalLinks from "../components/LegalLinks.js";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
+import type { InvitationPreview } from "@app/shared";
 import { useAuth, ApiError } from "../auth/AuthContext.js";
+import { apiFetch } from "../lib/api.js";
 import { input, btnPrimary } from "../lib/ui.js";
 import AuthFrame from "../components/AuthFrame.js";
 import PasswordField from "../components/PasswordField.js";
@@ -20,6 +22,26 @@ export default function RegisterPage() {
   const submitting = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<InvitationPreview | null>(null);
+  const [inviteProblem, setInviteProblem] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPreview(null);
+    setInviteProblem(null);
+    if (!inviteCode) return;
+    const controller = new AbortController();
+    apiFetch<InvitationPreview>("/invitations/preview", {
+      method: "POST",
+      body: JSON.stringify({ code: inviteCode }),
+      signal: controller.signal,
+    }).then(setPreview).catch((err: unknown) => {
+      if (controller.signal.aborted) return;
+      if (err instanceof ApiError && err.status < 500 && err.status !== 429) setInviteProblem(err.message);
+    });
+    return () => controller.abort();
+  }, [inviteCode]);
+
+  const inviterName = preview?.inviter ? preview.inviter.displayName || `@${preview.inviter.username}` : null;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -29,7 +51,7 @@ export default function RegisterPage() {
     setError(null);
     try {
       await register(email, username, password, inviteCode);
-      navigate("/");
+      navigate(preview?.group ? "/dms" : "/");
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not create your account. Try again."
@@ -84,7 +106,17 @@ export default function RegisterPage() {
         </div>
         {inviteCode && (
           <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm text-gray-600">
-            <span>Signing up with an invitation</span>
+            <span role="status" className={inviteProblem ? "text-red-600" : undefined}>
+              {inviteProblem
+                ? inviteProblem
+                : preview?.group
+                  ? preview.group.full
+                    ? "This group is full."
+                    : `${inviterName ?? "A friend"} invited you to “${preview.group.name ?? "a group chat"}”`
+                  : inviterName
+                    ? `${inviterName} invited you`
+                    : "Signing up with an invitation"}
+            </span>
             <button type="button" disabled={pending} className="min-h-11 font-medium underline disabled:opacity-50" onClick={() => {
               setInviteCode(undefined);
               setError(null);
@@ -96,7 +128,7 @@ export default function RegisterPage() {
         )}
         <label className="flex items-start gap-2 text-sm text-gray-700">
           <input type="checkbox" required className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent-action)]" />
-          <span>I accept the <Link className="underline" to="/community" target="_blank" rel="noopener">community rules</Link>.</span>
+          <span>I am at least 16 years old and accept the <Link className="underline" to="/community" target="_blank" rel="noopener">community rules</Link>.</span>
         </label>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <button type="submit" disabled={pending} className={btnPrimary}>
