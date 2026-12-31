@@ -237,6 +237,9 @@ export function createRealtimeServer(httpServer: HttpServer): SocketIOServer {
     for (const [callId, call] of activeCalls) {
       if (call.conversationId !== conversationId || !call.memberIds.includes(removedUserId)) continue;
       if (!call.isRoom && call.participantIds.has(removedUserId)) {
+        // The summary message and the ending notice go to everyone who is still a member.
+        call.memberIds = call.memberIds.filter((id) => id !== removedUserId);
+        emitToUsers(io, [removedUserId], "call:ended", { callId });
         finishDirectCall(callId);
         continue;
       }

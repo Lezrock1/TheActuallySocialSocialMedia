@@ -13,7 +13,7 @@ import { dropMemberFromLiveSessions, emitToUsers } from "../realtime.js";
 import { isBlocked, canViewContent } from "../visibility.js";
 import { ownsMedia } from "../mediaAccess.js";
 import { checkEncryptedAudience, findPostQuantumKeys } from "../deviceEncryptionKeys.js";
-import { announceMembersChanged, isGroupConversation, settleGroupAfterDeparture } from "../groupInvites.js";
+import { announceMembersChanged, isGroupConversation, lockGroup, settleGroupAfterDeparture } from "../groupInvites.js";
 import { purgeQueuedMediaDeletions } from "../storage.js";
 
 const DEFAULT_MESSAGES_LIMIT = 40;
@@ -273,6 +273,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const deleted = await prisma.$transaction(async (tx) => {
+        await lockGroup(tx, request.params.id);
         await tx.conversationMember.delete({
           where: { conversationId_userId: { conversationId: request.params.id, userId: request.userId! } },
         });

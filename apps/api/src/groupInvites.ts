@@ -10,6 +10,11 @@ export const MAX_ACTIVE_GROUP_LINKS = 10;
 
 export type GroupJoinResult = "joined" | "already" | "full";
 
+// One lock per group keeps joins and departures from judging the same stale member list.
+export async function lockGroup(tx: Prisma.TransactionClient, conversationId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`group:${conversationId}`}, 0))`;
+}
+
 // New members see only what is said after they join. The join itself is
 // recorded in the chat so nobody joins a group unnoticed.
 export async function addGroupMember(
@@ -17,7 +22,7 @@ export async function addGroupMember(
   conversationId: string,
   userId: string
 ): Promise<GroupJoinResult> {
-  await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${`group:${conversationId}`}, 0))`;
+  await lockGroup(tx, conversationId);
   const members = await tx.conversationMember.findMany({ where: { conversationId }, select: { userId: true } });
   if (members.some((member) => member.userId === userId)) return "already";
   if (members.length >= MAX_GROUP_MEMBERS) return "full";
@@ -33,6 +38,7 @@ export async function addGroupMember(
 // someone who can manage it, and a group that shrinks to a plain chat between two
 // people must not stay reachable through old links.
 export async function settleGroupAfterDeparture(tx: Prisma.TransactionClient, conversationId: string): Promise<void> {
+  await lockGroup(tx, conversationId);
   const conversation = await tx.conversation.findUnique({
     where: { id: conversationId },
     select: { name: true, members: { orderBy: [{ joinedAt: "asc" }, { id: "asc" }], select: { id: true, isAdmin: true } } },
