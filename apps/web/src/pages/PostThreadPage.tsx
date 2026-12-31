@@ -50,7 +50,7 @@ export default function PostThreadPage() {
   }
 
   return (
-    <div className="app-content app-page">
+    <main className="app-content app-page">
       <PullToRefresh onRefresh={() => refetch()} />
       <PageHeader title="Post" />
       {isLoading && <ThreadSkeleton />}
@@ -91,6 +91,6 @@ export default function PostThreadPage() {
           ))}
         </div>
       )}
-    </div>
+    </main>
   );
 }

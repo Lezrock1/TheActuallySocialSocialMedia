@@ -442,7 +442,7 @@ test("Story retry keeps the draft, reuses the upload and publishes once", async 
     return route.fulfill(problem);
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Create a story" }).click();
+  await page.getByRole("button", { name: "Add story" }).click();
   const composer = page.getByRole("dialog", { name: "New story" });
   const imageBase64 = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -1072,6 +1072,7 @@ test.describe("Forum touch", () => {
     let startedAuth = false;
     let startedCode = false;
     let requests = 0;
+    await page.addInitScript(() => localStorage.setItem("intouch:member", "1"));
     await page.route(`${API}/auth/me`, async (route) => {
       startedAuth = true;
       await auth;

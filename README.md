@@ -18,7 +18,7 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 - In Snaps, red arrows mark outgoing Snaps and rounded squares mark incoming ones. Filled means unopened, outlined means opened. Unopened incoming Snaps always take priority in the list.
 - A Snap is marked opened only after the media is shown. If the view confirmation fails, InTouch keeps just its ID and opening time for that account, retries on reconnect or reopening the app and ignores stale unread results. Pending confirmations expire after 24 hours. The sender's arrow changes only after the server confirms the view.
 - Tap Send Snap to queue a photo or video, even offline, for friends already loaded on this device. A grey arrow shows "Sending…" or "Sends when online". Closing the camera is safe once the queue confirms the save. InTouch retries when connected with the same account open, not while the app is shut down. Tap "Not sent" to review the saved media, caption and recipients before resending or discarding. Older, upload-only entries have no local preview.
-- Direct messages including group chats, realtime via Socket.io. The member count in the chat header opens the group sheet. The group's admin (its creator) creates 7-day invite links (up to 25 joins each, at most ten active), turns them off again and removes members; removing someone also turns off all links so a saved link cannot bring them back. Anyone can leave, and the longest-standing member becomes admin when the admin leaves. People who join later only see messages sent after they joined, and the chat shows who joined.
+- Direct messages including group chats, realtime via Socket.io. The member count in the chat header opens the group sheet. The group's admin (its creator) creates 7-day invite links (up to 25 joins each, at most ten active), turns them off again and removes members; removing someone also turns off all links so a saved link cannot bring them back. Anyone can leave, and the longest-standing member becomes admin when the admin leaves. People who join later only see messages sent after they joined, and the chat shows who joined, left or was removed.
 - A public landing page at `/` (English and German) for visitors. Installed apps open the login directly.
 - Profiles (bio, avatar, own posts)
 - Moderation: block, report
@@ -204,6 +204,13 @@ docker compose --env-file .env.production -f compose.production.yaml exec -T api
   node --import=tsx dist/setModerator.js grant <username>
 ```
 
+Without `RESEND_API_KEY` and `AUTH_EMAIL_FROM`, **Forgot password?** tells people to contact the operator. Issue them a single-use link that expires after 30 minutes, once you have confirmed who is asking:
+
+```bash
+docker compose --env-file .env.production -f compose.production.yaml exec -T api \
+  node --import=tsx dist/createResetLink.js <username or email>
+```
+
 Open the queue as a moderator and process a synthetic post reported from a separate account. Verify that only authorized moderators can decide it, and that both the author and reporter can see the decision. GitHub CI runs this exercise in both mobile browser profiles and checks the denial of moderation access to ordinary users. Have a designated operator monitor the queue and respond to reports and appeals via the published support address.
 
 InTouch Social is the intended store listing name and InTouch is the in-app short name. Check both versions for similarity in the launch markets before filing or submitting the store listings. The repository currently ships a PWA. TestFlight requires a signed iOS build and an App Store Connect team. Play testing requires a signed Android App Bundle and Play Console access. Prepare automated filtering for publicly shared content, native permissions and privacy declarations, review credentials, age rating and encryption disclosures before submitting builds for review. Keep working account deletion available on the public website for Play Console.
@@ -295,7 +302,7 @@ Known limitations and next steps before this project should be run in production
 - Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the public registration and moderation notes.
 - No automated action on repeated reports (e.g. shadow-ban, temporary suspension).
 - Groups have a single admin who manages links and members. The role passes to the longest-standing member when the admin leaves or deletes their account, but there is no way to hand it over on purpose, to appoint several admins or to ban someone beyond removal plus turning links off. Treat group links like a shared password.
-- Messages are encrypted for every member's device, so a member without a registered device key (for example someone who joined through a link but never opened the app) makes sending fail for the whole group until an admin removes them. The member list does not yet show who is missing a key.
+- Messages are encrypted for every member's device, so a member without a registered device key (for example someone who joined through a link but never opened the app) makes sending fail for the whole group until an admin removes them. The chat names who is still missing a key, but the member list does not flag them yet.
 
 **Infrastructure**
 - The cleanup job for expired story/snap media currently runs as a simple `setInterval` in the API process — for multi-instance deployments this should become a dedicated, coordinated worker/cron job.

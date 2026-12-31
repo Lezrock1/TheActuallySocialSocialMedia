@@ -3,7 +3,7 @@ import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "re
 import type { CSSProperties } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AuthProvider, useAuth } from "./auth/AuthContext.js";
+import { AuthProvider, looksLikeMember, useAuth } from "./auth/AuthContext.js";
 const LandingPage = lazy(() => import("./pages/LandingPage.js"));
 const LoginPage = lazy(() => import("./pages/LoginPage.js"));
 const RegisterPage = lazy(() => import("./pages/RegisterPage.js"));
@@ -213,9 +213,10 @@ function RequireAuth({ children }: { children: JSX.Element }) {
 }
 
 // Visitors see the public landing page; installed apps skip it and open the login directly.
+// Strangers get the landing page while the session check runs instead of a feed skeleton.
 function HomeRoute() {
   const { user, loading, bootError, retryBootstrap } = useAuth();
-  if (loading) return <RouteSkeleton />;
+  if (loading) return isStandalone() || looksLikeMember() ? <RouteSkeleton /> : <LandingPage />;
   if (user) return <FeedPage />;
   if (bootError) return <ApiUnavailablePage onRetry={() => void retryBootstrap()} />;
   if (isStandalone()) return <Navigate to="/login" replace />;

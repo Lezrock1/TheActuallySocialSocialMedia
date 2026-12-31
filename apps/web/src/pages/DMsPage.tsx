@@ -65,7 +65,9 @@ import {
   buildVoiceContent,
   computeMeetupAttendance,
   computeMeetupStates,
+  isSystemLine,
   parseMessageContent,
+  systemLineText,
 } from "../lib/messageContent.js";
 import type { ImageContent, MeetupContent, ParsedMessage, SnapReplyContext, StoryReplyContext } from "../lib/messageContent.js";
 import { clearLocalMeetupReminder, getLocalMeetupReminderMinutes, setLocalMeetupReminder, syncLocalChatMeetupReminders } from "../lib/localMeetupReminders.js";
@@ -192,10 +194,9 @@ function chatPreview(message: ConversationSummary["lastMessage"], members: Conve
   if (!message) return "No messages yet";
   if (message.isEncrypted) return "End-to-end encrypted message";
   const parsed = parseMessageContent(message.text ?? "");
-  if (parsed.kind === "member_joined") {
-    const joiner = members.find((member) => member.id === message.senderId);
-    return `${joiner ? `@${joiner.username}` : "Someone"} joined`;
-  }
+  const sender = members.find((member) => member.id === message.senderId);
+  const systemLine = systemLineText(parsed, sender ? `@${sender.username}` : null);
+  if (systemLine) return systemLine;
   if (parsed.kind !== "call") return message.text ?? "";
   const label = parsed.callType === "video" ? "Video call" : "Audio call";
   if (parsed.status === "missed") return `Missed ${label.toLowerCase()}`;
@@ -837,13 +838,19 @@ export default function DMsPage() {
   const allMembersHaveKeys = !!activeConversation &&
     activeConversation.members.length > 0 &&
     activeConversation.members.every((member) => membersWithKeys.has(member.id));
+  const keylessMembers = (activeConversation?.members ?? []).filter((member) => member.id !== user?.id && !membersWithKeys.has(member.id));
+  const keylessNames = keylessMembers.length === 0 ? "Everyone" : new Intl.ListFormat("en", { type: "conjunction" }).format(
+    keylessMembers.length > 3
+      ? [...keylessMembers.slice(0, 3).map((member) => `@${member.username}`), `${keylessMembers.length - 3} more`]
+      : keylessMembers.map((member) => `@${member.username}`),
+  );
   const parsedMessages = useMemo(() => messages.map((message) => {
     const text = !message.isEncrypted ? message.text : message.encryptedPayload
       ? decryptedMessages.get(message.encryptedPayload)
       : "Unable to decrypt on this device.";
     const parsed = parseMessageContent(text ?? "");
     // Only the server writes system lines, and it never encrypts them. Members cannot fake one.
-    const trusted = parsed.kind === "member_joined" && message.isEncrypted ? { kind: "text" as const, text: text ?? "" } : parsed;
+    const trusted = isSystemLine(parsed) && message.isEncrypted ? { kind: "text" as const, text: text ?? "" } : parsed;
     return { message, parsed: trusted, decrypting: message.isEncrypted && text === undefined };
   }), [messages, decryptedMessages]);
   const visibleParsedMessages = useMemo(() =>
@@ -1100,7 +1107,7 @@ export default function DMsPage() {
   async function sendEncrypted(content: string, mediaKey?: string, storyId?: string) {
     if (!activeId || !deviceKeyReady || !user) throw new Error("Encryption is not ready yet.");
     if (!allMembersHaveKeys) {
-      throw new Error("Every participant must open Chats once before you can send an encrypted message.");
+      throw new Error(`${keylessNames} must open InTouch once before you can send an encrypted message.`);
     }
     const encryptedPayload: EncryptedMessagePayload = await encryptMessage(content, encryptionKeys, user.id);
     const conversationId = activeId;
@@ -1167,7 +1174,7 @@ export default function DMsPage() {
         content = `${attribution}: Meetup cancelled`;
       } else if (parsed.kind === "rsvp") {
         content = `${attribution}: RSVP ${parsed.going ? "Going" : "Not going"}`;
-      } else if (parsed.kind === "member_joined") {
+      } else if (isSystemLine(parsed)) {
         return;
       } else {
         content = `${attribution}: ${parsed.callType} call · ${parsed.status} · ${formatDuration(parsed.durationSeconds * 1000)}`;
@@ -1264,7 +1271,7 @@ export default function DMsPage() {
   async function sendImage(blob: Blob, caption = "", target: ReplyTarget | null = null) {
     if (!activeId || !deviceKeyReady || imageBusy) return;
     if (!allMembersHaveKeys) {
-      setMessageError("Every participant must open Chats once before you can send an encrypted photo.");
+      setMessageError(`${keylessNames} must open InTouch once before you can send an encrypted photo.`);
       return;
     }
     if (!blob.type.startsWith("image/") || blob.size > 12 * 1024 * 1024) {
@@ -2007,18 +2014,18 @@ export default function DMsPage() {
                 const previousMessage = renderedMessages[messageIndex - 1]?.message;
                 const startsNewDay = !previousMessage || dayKey(previousMessage.createdAt) !== dayKey(message.createdAt);
                 const startsGroup = startsNewDay || previousMessage.senderId !== message.senderId ||
-                  renderedMessages[messageIndex - 1]?.parsed.kind === "member_joined";
+                  isSystemLine(renderedMessages[messageIndex - 1]?.parsed);
                 const dayDivider = startsNewDay ? (
                   <div key={`day-${message.id}`} className="my-2 self-center rounded-full bg-white/90 px-3 py-0.5 text-[11px] font-medium text-gray-500 shadow-sm">
                     {formatDayLabel(message.createdAt)}
                   </div>
                 ) : null;
 
-                if (parsed.kind === "member_joined") return (
+                if (isSystemLine(parsed)) return (
                   <Fragment key={message.id}>
                     {dayDivider}
                     <div className="my-1.5 self-center text-center text-xs text-gray-500">
-                      {mine ? "You joined" : `@${sender?.username ?? "Someone"} joined`}
+                      {systemLineText(parsed, mine ? "You" : sender ? `@${sender.username}` : null)}
                     </div>
                   </Fragment>
                 );
@@ -2289,7 +2296,7 @@ export default function DMsPage() {
                   <p role="alert" className="mx-4 mt-2 text-xs text-red-600">Could not load conversation encryption keys.</p>
                 )}
                 {deviceKeyReady && encryptionKeys.length > 0 && !allMembersHaveKeys && !encryptionKeysError && (
-                  <p role="status" className="mx-4 mt-2 text-xs text-amber-700">Waiting for everyone to open the updated InTouch.</p>
+                  <p role="status" className="mx-4 mt-2 text-xs text-amber-700">Waiting for {keylessNames === "Everyone" ? "everyone" : keylessNames} to open the updated InTouch.</p>
                 )}
                 {otherDrafts.length > 0 && (
                   <div className="flex shrink-0 items-center justify-between gap-2 px-4 text-sm">

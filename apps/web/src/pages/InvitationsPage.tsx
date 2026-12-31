@@ -61,7 +61,7 @@ export default function InvitationsPage() {
   }
 
   return (
-    <div className="app-content app-page">
+    <main className="app-content app-page">
       <PageHeader title="Invite friends" />
 
       <section className={`${card} flex flex-col gap-3`}>
@@ -107,6 +107,6 @@ export default function InvitationsPage() {
         )}
         {error && <p className="text-sm text-red-600">{error}</p>}
       </section>
-    </div>
+    </main>
   );
 }

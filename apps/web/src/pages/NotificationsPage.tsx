@@ -184,7 +184,7 @@ export default function NotificationsPage() {
   }
 
   return (
-    <div data-section="alerts" className="app-content app-page">
+    <main data-section="alerts" className="app-content app-page">
       <PullToRefresh onRefresh={() => Promise.all([
         queryClient.invalidateQueries({ queryKey: ["notifications", "list"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications", "unread-count"] }),
@@ -293,6 +293,6 @@ export default function NotificationsPage() {
           {query.isFetchingNextPage ? "Loading older notifications..." : "Load older notifications"}
         </button>
       )}
-    </div>
+    </main>
   );
 }

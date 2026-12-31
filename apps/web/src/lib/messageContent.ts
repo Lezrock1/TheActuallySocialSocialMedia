@@ -48,7 +48,27 @@ export type ParsedMessage =
   | { kind: "meetup"; meetup: MeetupContent; event: "created" | "updated" }
   | { kind: "meetup_cancel"; meetupId: string }
   | { kind: "rsvp"; meetupId: string; going: boolean }
-  | { kind: "member_joined" };
+  | { kind: "member_joined"; username?: string }
+  | { kind: "member_left"; username: string }
+  | { kind: "member_removed"; username: string; by?: string };
+
+// Only the server writes these lines, so they are never trusted when they arrive encrypted.
+export function isSystemLine(
+  parsed: ParsedMessage | undefined,
+): parsed is Extract<ParsedMessage, { kind: "member_joined" | "member_left" | "member_removed" }> {
+  return parsed?.kind === "member_joined" || parsed?.kind === "member_left" || parsed?.kind === "member_removed";
+}
+
+// `actor` is "You" or "@name" for whoever the line is attributed to, when known.
+export function systemLineText(parsed: ParsedMessage, actor: string | null): string | null {
+  if (parsed.kind === "member_joined") return `${actor ?? (parsed.username ? `@${parsed.username}` : "Someone")} joined`;
+  if (parsed.kind === "member_left") return `@${parsed.username} left`;
+  if (parsed.kind === "member_removed") {
+    const by = actor ?? (parsed.by ? `@${parsed.by}` : null);
+    return by ? `${by} removed @${parsed.username}` : `@${parsed.username} was removed`;
+  }
+  return null;
+}
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
@@ -147,7 +167,15 @@ export function parseMessageContent(content: string): ParsedMessage {
         };
       }
     }
-    if (value.type === "member_joined") return { kind: "member_joined" };
+    if (value.type === "member_joined") {
+      return { kind: "member_joined", username: isString(value.username) && value.username.length <= 64 ? value.username : undefined };
+    }
+    if (value.type === "member_left" && isString(value.username) && value.username.length <= 64) {
+      return { kind: "member_left", username: value.username };
+    }
+    if (value.type === "member_removed" && isString(value.username) && value.username.length <= 64) {
+      return { kind: "member_removed", username: value.username, by: isString(value.by) && value.by.length <= 64 ? value.by : undefined };
+    }
     if (value.type === "meetup_cancel" && isString(value.meetupId)) {
       return { kind: "meetup_cancel", meetupId: value.meetupId };
     }

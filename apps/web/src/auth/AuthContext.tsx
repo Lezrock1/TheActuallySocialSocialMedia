@@ -27,6 +27,27 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+// Holds no account data. It only tells the home route whether to wait for the session check
+// or to show the public landing page right away.
+const MEMBER_HINT_KEY = "intouch:member";
+
+export function looksLikeMember(): boolean {
+  try {
+    return localStorage.getItem(MEMBER_HINT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function rememberMember(isMember: boolean): void {
+  try {
+    if (isMember) localStorage.setItem(MEMBER_HINT_KEY, "1");
+    else localStorage.removeItem(MEMBER_HINT_KEY);
+  } catch {
+    // Storage can be blocked; the landing page then simply waits for the session check.
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<PublicUser | null>(null);
@@ -42,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       setUser(null);
       if (error instanceof ApiError && error.status === 401) {
+        rememberMember(false);
         closeSessionSocket();
         await clearPushSession().catch(() => undefined);
       } else {
@@ -58,6 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (user) {
+      rememberMember(true);
       void registerDeviceEncryptionKey(user.id).catch(() => undefined);
     }
   }, [user]);
@@ -90,6 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     closeSessionSocket();
     await clearPushSession().catch(() => undefined);
     clearPreloadHistory();
+    rememberMember(false);
     queryClient.clear();
     setUser(null);
   }, [queryClient]);
