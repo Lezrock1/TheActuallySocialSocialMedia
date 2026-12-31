@@ -13,6 +13,9 @@ intouchsocial.com {
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(self), display-capture=(), payment=(), usb=()"
+		# The hash allows the theme script in apps/web/index.html and nothing else inline. apps/web/csp.test.mjs fails when they drift apart.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-XsJZcX/3eII4cpfns4HEqdM60yBaYvPiuI/QHb4fPv0='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self'; connect-src 'self' https://api.intouchsocial.com wss://api.intouchsocial.com; worker-src 'self'; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 	}
 	reverse_proxy web:80
 }

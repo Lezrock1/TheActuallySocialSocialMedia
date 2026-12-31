@@ -704,7 +704,7 @@ export default function StoriesBar({ showShorts = true }: { showShorts?: boolean
         <button
           type="button"
           onClick={() => setComposerOpen(true)}
-          aria-label="Create a story"
+          aria-label="Add story"
           className="pressable flex shrink-0 flex-col items-center gap-1"
         >
           <span className="friends-story-tile friends-story-create">

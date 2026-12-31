@@ -341,7 +341,7 @@ export default function FeedPage() {
   }
 
   return (
-    <div {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0">
+    <main {...feedSwipe} data-feed-mode={mode} className="app-content app-page min-w-0">
       <PullToRefresh triggerEvent={FORUM_REFRESH} onRefresh={async () => {
         void queryClient.invalidateQueries({ queryKey: ["stories"] });
         if (window.scrollY > 0 || (rowVirtualizer.scrollOffset ?? 0) > 0) {
@@ -451,6 +451,6 @@ export default function FeedPage() {
           ? <p className="py-8 text-center text-xs text-gray-400">No more posts.</p>
           : <FeedCaughtUp />
       )}
-    </div>
+    </main>
   );
 }

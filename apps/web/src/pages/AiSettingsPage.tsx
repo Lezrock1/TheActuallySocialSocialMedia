@@ -138,6 +138,7 @@ export default function AiSettingsPage() {
             {editingId === p.id && (
               <div className="mt-3 flex flex-col gap-2 border-t border-gray-100 pt-3">
                 <select
+                  aria-label="Provider type"
                   value={editType}
                   onChange={(e) => setEditType(e.target.value as AiProviderType)}
                   className={`${input} text-xs`}
@@ -205,6 +206,7 @@ export default function AiSettingsPage() {
           required
         />
         <select
+          aria-label="Provider type"
           value={type}
           onChange={(e) => setType(e.target.value as AiProviderType)}
           className={input}

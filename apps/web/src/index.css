@@ -2805,23 +2805,23 @@ a {
   background-color: var(--section-badge);
 }
 .snap-status {
-  container-type: inline-size;
   display: flex;
+  /* The time wraps onto a clipped second line when it does not fit next to the label, so the label is never cut off. */
+  flex-wrap: wrap;
+  height: 1.25rem;
+  overflow: hidden;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0 0.35rem;
   margin-top: 0.125rem;
   color: var(--secondary-text);
   font-size: 0.875rem;
   line-height: 1.25rem;
   font-weight: 500;
 }
+.snap-status-main { display: flex; align-items: center; gap: 0.35rem; min-width: 0; max-width: 100%; }
 .snap-status svg { flex: none; color: var(--snap-red); }
 .snap-status[data-status="new"] { color: var(--snap-unread); font-weight: 680; }
 .snap-status[data-status="failed"] {
-  /* The hint wraps onto a clipped second line when it does not fit, so it is never cut off. */
-  flex-wrap: wrap;
-  height: 1.25rem;
-  overflow: hidden;
   color: var(--snap-unread);
   font-weight: 600;
 }
@@ -2842,9 +2842,6 @@ a {
   font-variant-numeric: tabular-nums;
 }
 .snap-status time::before { content: "·"; margin-right: 0.35rem; }
-@container (max-width: 11.75rem) {
-  .snap-status time { display: none; }
-}
 .snap-privacy summary::-webkit-details-marker { display: none; }
 .snap-privacy[open] svg:last-child { transform: rotate(180deg); }
 .conversation-row .snap-send { color: var(--primary-text); background: var(--surface-muted); border-radius: 50%; }

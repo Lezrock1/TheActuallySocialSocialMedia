@@ -26,12 +26,23 @@ export async function addGroupMember(
   const members = await tx.conversationMember.findMany({ where: { conversationId }, select: { userId: true } });
   if (members.some((member) => member.userId === userId)) return "already";
   if (members.length >= MAX_GROUP_MEMBERS) return "full";
+  const joiner = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { username: true } });
   const joinedAt = new Date();
   await tx.conversationMember.create({ data: { conversationId, userId, joinedAt } });
   await tx.message.create({
-    data: { conversationId, senderId: userId, text: JSON.stringify({ type: "member_joined" }), createdAt: joinedAt },
+    data: { conversationId, senderId: userId, text: JSON.stringify({ type: "member_joined", username: joiner.username }), createdAt: joinedAt },
   });
   return "joined";
+}
+
+// The remaining members see who left or was removed. Joins, departures and removals store the
+// username because the person may no longer be a member and may rename their account later.
+export function departureMessage(
+  conversationId: string,
+  senderId: string,
+  event: { type: "member_left"; username: string } | { type: "member_removed"; username: string; by: string },
+) {
+  return { data: { conversationId, senderId, text: JSON.stringify(event) } };
 }
 
 // Runs after anyone leaves, is removed or deletes their account. A group always keeps

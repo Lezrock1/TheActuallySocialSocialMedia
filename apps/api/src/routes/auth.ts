@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import argon2, { verifyAgainstDummy } from "../auth/passwords.js";
 import {
   COMMUNITY_RULES_VERSION,
@@ -21,8 +21,10 @@ import { toPublicUser } from "../serializers.js";
 import { sendPasswordResetEmail } from "../email.js";
 import { claimInvitation, hashInvitationCode, invitationProblem } from "../invitations.js";
 import { addGroupMember, announceMembersChanged, settleGroupAfterDeparture } from "../groupInvites.js";
+import { createPasswordResetToken } from "../passwordReset.js";
 import { createUserNotification } from "../notifications.js";
 import { purgeQueuedMediaDeletions } from "../storage.js";
+import { CURRENT_UPDATE_NOTICE_VERSION } from "../updateNotice.js";
 import { byIp, byUser, createRateLimiter, rateLimitBy, sendRateLimited } from "../rateLimit.js";
 
 const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 10 });
@@ -87,6 +89,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         if (tokenHash && !(await claimInvitation(tx, tokenHash))) throw new InvalidInvitationError();
         const created = await tx.user.create({ data: {
           email, username, usernameCanonical, passwordHash, joinedByInvitation: Boolean(tokenHash),
+          updateNoticeVersion: CURRENT_UPDATE_NOTICE_VERSION,
           ...(communityRulesVersion ? { communityRulesVersion, communityRulesAcceptedAt: new Date() } : {}),
         } });
         // A new member starts with the person who invited them instead of an empty Forum.
@@ -203,12 +206,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       select: { id: true, email: true },
     });
     if (user) {
-      const token = randomBytes(32).toString("base64url");
-      const tokenHash = createHash("sha256").update(token).digest("hex");
-      await prisma.passwordResetToken.deleteMany({ where: { userId: user.id } });
-      await prisma.passwordResetToken.create({
-        data: { tokenHash, userId: user.id, expiresAt: new Date(Date.now() + 30 * 60_000) },
-      });
+      const { token, tokenHash } = await createPasswordResetToken(user.id);
       const resetUrl = new URL("/reset-password", env.corsOrigin);
       resetUrl.searchParams.set("token", token);
       void sendPasswordResetEmail(user.email, resetUrl.toString()).catch(async (error) => {

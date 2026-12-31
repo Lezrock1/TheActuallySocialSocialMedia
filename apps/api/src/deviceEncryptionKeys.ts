@@ -16,8 +16,18 @@ export async function checkEncryptedAudience(
 ): Promise<boolean> {
   const keys = await findPostQuantumKeys(userIds);
   const coveredUserIds = new Set(keys.map((key) => key.userId));
-  if (userIds.some((id) => !coveredUserIds.has(id))) {
-    reply.code(409).send({ error: "Everyone needs to open the updated InTouch before you can send this." });
+  const missing = userIds.filter((id) => !coveredUserIds.has(id));
+  if (missing.length > 0) {
+    const people = await prisma.user.findMany({
+      where: { id: { in: missing } },
+      select: { username: true },
+      orderBy: { username: "asc" },
+      take: 3,
+    });
+    const names = people.map(({ username }) => `@${username}`);
+    const others = missing.length - names.length;
+    const who = new Intl.ListFormat("en", { type: "conjunction" }).format(others > 0 ? [...names, `${others} more`] : names);
+    reply.code(409).send({ error: `${who || "Someone"} must open the updated InTouch before you can send this.` });
     return false;
   }
   if (keys.length !== Object.keys(wrappedKeys).length || keys.some(({ fingerprint }) => !Object.hasOwn(wrappedKeys, fingerprint))) {

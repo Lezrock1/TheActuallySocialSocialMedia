@@ -79,18 +79,20 @@ function SnapStatus({ activity, count, online }: { activity: SnapActivity; count
     : "Not sent";
   return (
     <span className="snap-status" data-status={kind} title={activity.reason || undefined}>
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
-        stroke="currentColor" strokeLinejoin="round" strokeWidth="2"
-        fill={filled ? "currentColor" : "none"}>
-        {kind === "failed"
-          ? <><circle cx="10" cy="10" r="8" /><path d="M10 5.5v5.5M10 14.2v.3" strokeLinecap="round" /></>
-          : incoming
-          ? <rect x="3" y="3" width="14" height="14" rx="4" />
-          : <path d="M2 2.5 18 10 2 17.5 5 10Z" />}
-      </svg>
-      <span className="truncate">
-        {label}
-        {kind === "opened" && <span className="sr-only"> by recipient</span>}
+      <span className="snap-status-main">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"
+          stroke="currentColor" strokeLinejoin="round" strokeWidth="2"
+          fill={filled ? "currentColor" : "none"}>
+          {kind === "failed"
+            ? <><circle cx="10" cy="10" r="8" /><path d="M10 5.5v5.5M10 14.2v.3" strokeLinecap="round" /></>
+            : incoming
+            ? <rect x="3" y="3" width="14" height="14" rx="4" />
+            : <path d="M2 2.5 18 10 2 17.5 5 10Z" />}
+        </svg>
+        <span className="truncate">
+          {label}
+          {kind === "opened" && <span className="sr-only"> by recipient</span>}
+        </span>
       </span>
       {kind === "failed" && <span className="snap-status-hint"> · Tap to resend</span>}
       {kind !== "sending" && kind !== "failed" && <time dateTime={at}>{formatActivityTime(at)}</time>}

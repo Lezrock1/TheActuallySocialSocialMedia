@@ -15,6 +15,7 @@ export default function ResetPasswordPage() {
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const [mailUnavailable, setMailUnavailable] = useState(false);
   const [done, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -27,6 +28,7 @@ export default function ResetPasswordPage() {
     event.preventDefault();
     setSubmitting(true);
     setError(null);
+    setMailUnavailable(false);
     try {
       await apiFetch("/auth/password-reset/request", {
         method: "POST",
@@ -34,7 +36,8 @@ export default function ResetPasswordPage() {
       });
       setSent(true);
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : "Could not request a reset link. Try again.");
+      if (caught instanceof ApiError && caught.status === 503) setMailUnavailable(true);
+      else setError(caught instanceof ApiError ? caught.message : "Could not request a reset link. Try again.");
     } finally {
       setSubmitting(false);
     }
@@ -89,6 +92,11 @@ export default function ResetPasswordPage() {
           <p className="mb-2 text-sm text-gray-600">We’ll email you a one-time reset link if an account uses that address.</p>
           <input autoComplete="email" type="email" required placeholder="Email address" value={email} onChange={(event) => setEmail(event.target.value)} className={input} />
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+          {mailUnavailable && (
+            <p role="alert" className="text-sm text-gray-700">
+              This server cannot send reset emails yet. Contact the operator through <Link to="/imprint" className="font-medium text-black underline">Operator and contact</Link> and they can send you a one-time reset link.
+            </p>
+          )}
           <button type="submit" disabled={submitting} className={`${btnPrimary} disabled:opacity-60`}>{submitting ? "Sending…" : "Send reset link"}</button>
         </form>
       )}

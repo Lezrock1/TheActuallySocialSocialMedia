@@ -16,6 +16,7 @@ export default function GroupSheet({
   name,
   members,
   adminIds,
+  waitingIds = [],
   currentUserId,
   onClose,
   onLeft,
@@ -25,6 +26,7 @@ export default function GroupSheet({
   name: string | null;
   members: PublicUser[];
   adminIds: string[];
+  waitingIds?: string[];
   currentUserId: string;
   onClose: () => void;
   onLeft: () => void;
@@ -129,6 +131,7 @@ export default function GroupSheet({
                   </span>
                   {adminIds.includes(member.id) && <span className="text-xs font-medium text-gray-600">Admin</span>}
                   {member.id === currentUserId && <span className="text-xs text-gray-500">You</span>}
+                  {waitingIds.includes(member.id) && <span className="text-xs text-amber-700">Needs to open InTouch</span>}
                 </Link>
                 {isAdmin && member.id !== currentUserId && !adminIds.includes(member.id) && (
                   <button type="button" onClick={() => setRemoving(member)} disabled={busy !== null}

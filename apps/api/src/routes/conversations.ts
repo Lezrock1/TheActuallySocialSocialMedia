@@ -13,7 +13,7 @@ import { dropMemberFromLiveSessions, emitToUsers } from "../realtime.js";
 import { isBlocked, canViewContent } from "../visibility.js";
 import { ownsMedia } from "../mediaAccess.js";
 import { checkEncryptedAudience, findPostQuantumKeys } from "../deviceEncryptionKeys.js";
-import { announceMembersChanged, isGroupConversation, lockGroup, settleGroupAfterDeparture } from "../groupInvites.js";
+import { announceMembersChanged, departureMessage, isGroupConversation, lockGroup, settleGroupAfterDeparture } from "../groupInvites.js";
 import { purgeQueuedMediaDeletions } from "../storage.js";
 
 const DEFAULT_MESSAGES_LIMIT = 40;
@@ -274,6 +274,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
 
       const deleted = await prisma.$transaction(async (tx) => {
         await lockGroup(tx, request.params.id);
+        const leaver = await tx.user.findUniqueOrThrow({ where: { id: request.userId! }, select: { username: true } });
         await tx.conversationMember.delete({
           where: { conversationId_userId: { conversationId: request.params.id, userId: request.userId! } },
         });
@@ -284,6 +285,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         });
         if (remaining.length > 0) {
           await settleGroupAfterDeparture(tx, request.params.id);
+          await tx.message.create(departureMessage(request.params.id, request.userId!, { type: "member_left", username: leaver.username }));
           return false;
         }
         const media = await tx.message.findMany({
@@ -330,10 +332,15 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       if (!target) return reply.code(404).send({ error: "Member not found" });
       if (target.isAdmin) return reply.code(403).send({ error: "Group admins cannot be removed." });
 
+      const people = await prisma.user.findMany({ where: { id: { in: [targetId, request.userId!] } }, select: { id: true, username: true } });
+      const removed = people.find((person) => person.id === targetId);
+      const admin = people.find((person) => person.id === request.userId);
+      if (!removed || !admin) return reply.code(404).send({ error: "Member not found" });
       // Links the removed person may still hold would let them straight back in.
       await prisma.$transaction([
         prisma.conversationMember.delete({ where: { conversationId_userId: { conversationId, userId: targetId } } }),
         prisma.invitation.deleteMany({ where: { conversationId } }),
+        prisma.message.create(departureMessage(conversationId, request.userId!, { type: "member_removed", username: removed.username, by: admin.username })),
       ]);
       await completeUserNotifications(request.server.io, targetId, { conversationId, type: "message" })
         .catch(() => request.log.error({ route: "/conversations/:id/members/:userId" }, "Removed member notification cleanup failed"));

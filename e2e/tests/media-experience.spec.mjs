@@ -330,7 +330,7 @@ test("Snap receipts prioritize unread Snaps, then the latest activity in either 
     await page.setViewportSize({ width, height: 800 });
     await page.screenshot({ path: info.outputPath(`snaps-${width}.png`), animations: "disabled", scale: "css" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await page.locator(".snap-status > span").evaluateAll((labels) =>
+    expect(await page.locator(".snap-status .truncate").evaluateAll((labels) =>
       labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent))).toEqual([]);
   }
   await page.getByRole("tab", { name: /New Snaps/ }).click();
@@ -394,7 +394,7 @@ test("queued Snaps keep sending after the camera closes and show Sending, Sent o
   }
   await page.setViewportSize({ width: 320, height: 760 });
   await page.screenshot({ path: info.outputPath("snap-queue-offline-320.png"), animations: "disabled", scale: "css" });
-  expect(await page.locator(".snap-status > span").evaluateAll((labels) =>
+  expect(await page.locator(".snap-status .truncate").evaluateAll((labels) =>
     labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent))).toEqual([]);
 
   online = true;
@@ -416,7 +416,7 @@ test("queued Snaps keep sending after the camera closes and show Sending, Sent o
     await page.setViewportSize({ width, height: 760 });
     await page.screenshot({ path: info.outputPath(`snap-queue-${width}.png`), animations: "disabled", scale: "css" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    expect(await page.locator(".snap-status > span").evaluateAll((labels) =>
+    expect(await page.locator(".snap-status .truncate").evaluateAll((labels) =>
       labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent))).toEqual([]);
     expect(await hintPlacement(), `Tap to resend is never cut off at ${width}px`).toMatch(width === 320 ? /^hidden$/ : width === 1366 ? /^shown$/ : /^(shown|hidden)$/);
   }

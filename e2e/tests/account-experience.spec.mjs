@@ -1,6 +1,9 @@
 import { test, expect } from "@playwright/test";
 import { testDatabaseUrl, WEB } from "../testEnvironment.mjs";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API, PASSWORD, email } from "../seed.mjs";
@@ -52,6 +55,16 @@ test("dark appearance keeps every main page and settings page free of bright UI 
     group.remove(); return values;
   });
   expect(colors).toEqual(["rgb(23, 51, 63)", "rgb(25, 55, 46)", "rgb(48, 36, 63)"]);
+});
+
+test("every signed-in page offers one main landmark so screen readers can skip the navigation", async ({ page }) => {
+  const routes = ["/", "/news", "/snaps", "/dms", "/notifications", "/people", "/invitations", "/circles", "/u/leo", "/settings/account", "/settings/ai"];
+  for (const route of routes) {
+    await page.goto(route);
+    await expect(page.getByRole("main"), route).toHaveCount(1);
+  }
+  await page.goto("/settings/ai");
+  await expect(page.getByRole("combobox", { name: "Provider type" })).toBeVisible();
 });
 
 test("sunset scheduling survives reload and resume and respects selected time zones", async ({ page, context }, info) => {
@@ -985,6 +998,48 @@ test("password reset request confirms generically without revealing whether the 
   await page.getByPlaceholder("Email address", { exact: true }).fill("marlene@example.com");
   await page.getByRole("button", { name: "Send reset link", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("If an account exists");
+});
+
+test("without reset email the operator can issue a one-time link that sets a new password", async ({ page, context }, info) => {
+  await context.clearCookies();
+  const username = `reset${Date.now().toString(36)}${info.project.name.slice(0, 1)}`;
+  const signup = await context.request.post(`${API}/auth/register`, {
+    data: { email: email(username), username, password: PASSWORD, communityRulesVersion: "2026-12-15" },
+  });
+  expect(signup.ok(), `Test account signup returned ${signup.status()}`).toBe(true);
+  await context.clearCookies();
+
+  // The test server has no mail provider, so the form points to the operator instead of ending in an error.
+  await page.goto("/reset-password");
+  await page.getByPlaceholder("Email address", { exact: true }).fill(email(username));
+  await page.getByRole("button", { name: "Send reset link", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("cannot send reset emails yet");
+  await page.getByRole("link", { name: "Operator and contact", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/imprint$/);
+
+  const apiDirectory = fileURLToPath(new URL("../../apps/api/", import.meta.url));
+  const output = execFileSync(process.execPath, [
+    ...(existsSync(`${apiDirectory}.env`) ? ["--env-file=.env"] : []),
+    "--import=tsx", "src/createResetLink.ts", username,
+  ], { cwd: apiDirectory, env: { ...process.env, DATABASE_URL: testDatabaseUrl(), CORS_ORIGIN: WEB }, encoding: "utf8" });
+  const link = output.split("\n").find((line) => line.startsWith(`${WEB}/reset-password?token=`));
+  expect(link, output).toBeTruthy();
+
+  await page.goto(link);
+  const next = "N3w-Passw0rd!e2e";
+  await page.getByLabel("New password", { exact: true }).fill(next);
+  await page.getByLabel("Confirm new password", { exact: true }).fill(next);
+  await page.getByRole("button", { name: "Update password", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Your password has been updated");
+  expect((await context.request.post(`${API}/auth/login`, { data: { identifier: username, password: PASSWORD } })).status()).toBe(401);
+  expect((await context.request.post(`${API}/auth/login`, { data: { identifier: username, password: next } })).status()).toBe(200);
+
+  // A link works once.
+  await page.goto(link);
+  await page.getByLabel("New password", { exact: true }).fill(PASSWORD);
+  await page.getByLabel("Confirm new password", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "Update password", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("invalid or expired");
 });
 
 test("loading placeholders mirror the page that is loading", async ({ page }) => {

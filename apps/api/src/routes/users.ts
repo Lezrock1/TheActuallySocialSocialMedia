@@ -16,10 +16,10 @@ import {
 import { ownsMedia } from "../mediaAccess.js";
 import { getMediaDerivative } from "../mediaDerivatives.js";
 import { rankMentionCandidates } from "../mentionSuggestions.js";
+import { CURRENT_UPDATE_NOTICE_VERSION } from "../updateNotice.js";
 
 const DEFAULT_LIMIT = 20;
 const USER_DIRECTORY_LIMIT = 20;
-const CURRENT_UPDATE_NOTICE_VERSION = 1;
 const updateUserPreferencesSchema = z.object({
   translationLanguage: z.enum(TRANSLATION_LANGUAGE_CODES),
 }).strict();

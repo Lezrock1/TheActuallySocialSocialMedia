@@ -55,11 +55,45 @@ for (const [locale, copy] of [
   });
 }
 
+test("visitors see the landing page without waiting for the session check", async ({ browser }) => {
+  const guest = await newGuest(browser, { locale: "en-US" });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  try {
+    const page = await guest.newPage();
+    await page.route("**/auth/me", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1, name: /respects your attention/ })).toBeVisible();
+    release();
+    await expect(page.getByRole("link", { name: "Create account", exact: true })).toBeVisible();
+  } finally {
+    release();
+    await guest.close();
+  }
+});
+
 test("a signed-in member still lands in the Forum and an installed app skips the landing page", async ({ page, browser }) => {
   await page.context().request.post(`${API}/users/me/update-notice/acknowledge`);
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: /respects your attention/ })).toHaveCount(0);
   await expect(page).toHaveTitle("Forum · InTouch");
+
+  // Once a browser has seen a member, a slow session check must not flash the landing page.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route("**/auth/me", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.reload();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("heading", { level: 1, name: /respects your attention/ })).toHaveCount(0);
+  release();
+  await expect(page).toHaveTitle("Forum · InTouch");
+  await page.unroute("**/auth/me");
 
   const installed = await newGuest(browser);
   try {
@@ -108,6 +142,9 @@ test("a personal invitation shows the inviter, makes the newcomer follow them an
     const username = `inv${browserName}${Date.now().toString(36)}`;
     await signUp(signup, username);
     await expect(signup).toHaveURL(`${WEB}/`);
+    // Release notes describe changes a newcomer never experienced.
+    await expect(signup.getByRole("dialog")).toHaveCount(0);
+    expect(await (await guest.request.get(`${API}/users/me/update-notice`)).json()).toEqual({ shouldShow: false });
     const followers = await (await page.context().request.get(`${API}/users/leo/followers`)).json();
     expect(followers.users.map((user) => user.username)).toContain(username);
   } finally {
@@ -147,7 +184,7 @@ test("a group invite link lets newcomers join without seeing earlier messages, a
 
     const messages = await (await guest.request.get(`${API}/conversations/${groupId}/messages`)).json();
     expect(JSON.stringify(messages)).not.toContain("legacy secret");
-    expect(messages.messages.map((message) => message.text)).toEqual([JSON.stringify({ type: "member_joined" })]);
+    expect(messages.messages.map((message) => message.text)).toEqual([JSON.stringify({ type: "member_joined", username })]);
     const leoMessages = await (await page.context().request.get(`${API}/conversations/${groupId}/messages`)).json();
     expect(JSON.stringify(leoMessages)).toContain("legacy secret");
     const summary = (await (await guest.request.get(`${API}/conversations`)).json()).conversations.find((item) => item.id === groupId);
@@ -169,6 +206,11 @@ test("a group invite link lets newcomers join without seeing earlier messages, a
     expect(remaining.some((item) => item.id === groupId)).toBe(false);
     const leoView = (await (await page.context().request.get(`${API}/conversations`)).json()).conversations.find((item) => item.id === groupId);
     expect(leoView.members).toHaveLength(2);
+    // The people who stay see who left.
+    await page.goto(`/dms?conversation=${groupId}`);
+    const chat = page.getByRole("region", { name: "Conversation", exact: true });
+    await expect(chat.getByText(`@${username} left`, { exact: true })).toBeVisible();
+    await expect(chat.getByText(`@${username} joined`, { exact: true })).toBeVisible();
   } finally {
     await guest.close();
   }
@@ -211,6 +253,37 @@ async function memberContext(browser, username, address) {
 
 const summaryOf = async (context, groupId) =>
   (await (await context.request.get(`${API}/conversations`)).json()).conversations.find((item) => item.id === groupId);
+
+test("a chat names the members who still have to open the updated app", async ({ page, browser, browserName }) => {
+  await page.context().request.post(`${API}/users/me/update-notice/acknowledge`);
+  const guest = await newGuest(browser);
+  try {
+    const ghost = `ghost${browserName}${Date.now().toString(36)}`;
+    const signup = await guest.request.post(`${API}/auth/register`, {
+      data: { email: email(ghost), username: ghost, password: PASSWORD, communityRulesVersion: "2026-12-15" },
+    });
+    expect(signup.ok(), `Signup returned ${signup.status()}`).toBe(true);
+    const groupId = await createGroup(page.context().request, `Keys ${browserName}`, [ghost]);
+
+    // A newcomer who never opened the app has no device key yet.
+    await page.goto(`/dms?conversation=${groupId}`);
+    await expect(page.getByRole("status").filter({ hasText: "to open the updated InTouch" })).toHaveText(`Waiting for @${ghost} to open the updated InTouch.`);
+
+    await page.getByRole("button", { name: "Group members and invite link" }).click();
+    const sheet = page.getByRole("dialog", { name: `Keys ${browserName}` });
+    await expect(sheet.getByRole("listitem").filter({ hasText: `@${ghost}` })).toContainText("Needs to open InTouch");
+    await expect(sheet.getByText("Needs to open InTouch")).toHaveCount(1);
+    await sheet.getByRole("button", { name: "Close" }).click();
+
+    const refused = await page.context().request.post(`${API}/conversations/${groupId}/messages`, {
+      data: { encryptedPayload: { version: 2, iv: "a".repeat(16), ciphertext: "b", wrappedKeys: { ["f".repeat(64)]: Buffer.alloc(1168).toString("base64") } } },
+    });
+    expect(refused.status()).toBe(409);
+    expect((await refused.json()).error).toBe(`@${ghost} must open the updated InTouch before you can send this.`);
+  } finally {
+    await guest.close();
+  }
+});
 
 test("only the group admin manages links and members, and the role passes on when the admin leaves", async ({ page, browser, browserName }, info) => {
   const leo = page.context();
@@ -266,6 +339,8 @@ test("only the group admin manages links and members, and the role passes on whe
 
     // The removed person is dropped from the open chat, and the saved link no longer lets them back in.
     await expect(ivyPage.getByRole("region", { name: "Conversation", exact: true })).toHaveCount(0);
+    const miaChat = miaPage.getByRole("region", { name: "Conversation", exact: true });
+    await expect(miaChat.getByText("@leo removed @ivy", { exact: true })).toBeVisible();
     expect(await summaryOf(ivy, groupId)).toBeUndefined();
     expect((await ivy.request.get(`${API}/conversations/${groupId}/messages`)).status()).toBe(404);
     expect((await ivy.request.post(`${API}/invitations/join`, { data: { code } })).status()).toBe(400);
@@ -273,6 +348,9 @@ test("only the group admin manages links and members, and the role passes on whe
     // Leaving hands the group to the longest-standing remaining member.
     expect((await leo.request.delete(`${API}/conversations/${groupId}/membership`)).status()).toBe(204);
     expect((await summaryOf(mia, groupId)).adminIds).toEqual([miaId]);
+    await expect(miaChat.getByText("@leo left", { exact: true })).toBeVisible();
+    await expect(miaChat.getByText("@leo removed @ivy", { exact: true })).toBeVisible();
+    await miaPage.screenshot({ path: `screenshots/${info.project.name}/group-departures.png`, animations: "disabled" });
     expect((await mia.request.post(`${API}/conversations/${groupId}/invite-links`)).status()).toBe(201);
   } finally {
     await mia.close();

@@ -150,7 +150,7 @@ export default function PeopleSearchPage() {
   }
 
   return (
-    <div className="app-content app-page">
+    <main className="app-content app-page">
       <PullToRefresh onRefresh={() => (deferredQuery ? searchQuery.refetch() : suggestionsQuery.refetch())} />
       <PageHeader title="Find people" showSearch={false} />
       {fromNews && <Link to="/news" className="mb-3 inline-flex min-h-10 items-center text-sm font-medium underline">Back to News</Link>}
@@ -340,6 +340,6 @@ export default function PeopleSearchPage() {
           {searchQuery.isFetchingNextPage ? "Loading more people..." : "Load more"}
         </button>
       )}
-    </div>
+    </main>
   );
 }

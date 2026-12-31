@@ -250,7 +250,7 @@ export default function CirclesPage() {
   }
 
   return (
-    <div className="app-content app-page">
+    <main className="app-content app-page">
       <PullToRefresh onRefresh={() => circlesQuery.refetch()} />
       <PageHeader title="Circles" />
       <p className="mb-4 text-sm leading-6 text-gray-600">
@@ -305,6 +305,6 @@ export default function CirclesPage() {
       )}
 
       {openId && <CircleSheet circleId={openId} onClose={() => setOpenId(null)} />}
-    </div>
+    </main>
   );
 }
