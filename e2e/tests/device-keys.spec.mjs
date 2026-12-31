@@ -13,7 +13,7 @@ const newKey = () => {
   return { publicKey: bytes.toString("base64"), fingerprint: createHash("sha256").update(bytes).digest("hex") };
 };
 
-test("a new device replaces the stalest key instead of being locked out, and known keys can be announced freely", async ({}, info) => {
+test("a new device only replaces keys unused for two months, and known keys can be announced freely", async ({}, info) => {
   test.skip(info.project.name !== "iphone", "The API behaves the same for every browser");
   const username = `keys${Date.now().toString(36)}`;
   const api = await playwrightRequest.newContext({ baseURL: API, extraHTTPHeaders: { "x-forwarded-for": "198.19.200.1" } });
@@ -26,9 +26,16 @@ test("a new device replaces the stalest key instead of being locked out, and kno
     const devices = Array.from({ length: 10 }, newKey);
     for (const device of devices) expect((await announce(device)).status()).toBe(201);
 
+    // Every device is in use, so a new one waits until the owner removes one.
+    const added = newKey();
+    const refused = await announce(added);
+    expect(refused.status()).toBe(409);
+    expect((await refused.json()).error).toContain("Remove one you no longer use");
+    expect(await database.encryptionKey.count({ where: { userId: user.id } })).toBe(10);
+
     const day = 24 * 60 * 60 * 1000;
-    await database.encryptionKey.update({ where: { userId_fingerprint: { userId: user.id, fingerprint: devices[0].fingerprint } }, data: { lastSeenAt: new Date(Date.now() - 3 * day) } });
-    await database.encryptionKey.update({ where: { userId_fingerprint: { userId: user.id, fingerprint: devices[1].fingerprint } }, data: { lastSeenAt: new Date(Date.now() - 2 * day) } });
+    await database.encryptionKey.update({ where: { userId_fingerprint: { userId: user.id, fingerprint: devices[0].fingerprint } }, data: { lastSeenAt: new Date(Date.now() - 90 * day) } });
+    await database.encryptionKey.update({ where: { userId_fingerprint: { userId: user.id, fingerprint: devices[1].fingerprint } }, data: { lastSeenAt: new Date(Date.now() - 70 * day) } });
 
     // The oldest device is still in use, so opening the app protects its key.
     const again = await announce(devices[0]);
@@ -36,8 +43,8 @@ test("a new device replaces the stalest key instead of being locked out, and kno
     const refreshed = await database.encryptionKey.findUniqueOrThrow({ where: { userId_fingerprint: { userId: user.id, fingerprint: devices[0].fingerprint } } });
     expect(Date.now() - refreshed.lastSeenAt.getTime()).toBeLessThan(60_000);
 
-    const added = newKey();
     expect((await announce(added)).status()).toBe(201);
+    expect((await announce(newKey())).status()).toBe(409);
     const stored = (await database.encryptionKey.findMany({ where: { userId: user.id }, select: { fingerprint: true } })).map((key) => key.fingerprint);
     expect(stored).toHaveLength(10);
     expect(stored).toContain(added.fingerprint);

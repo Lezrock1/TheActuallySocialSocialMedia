@@ -11,6 +11,7 @@ import { ListRowsSkeleton } from "./LoadingSkeleton.js";
 interface DeviceKey {
   fingerprint: string;
   createdAt: string;
+  lastSeenAt?: string;
 }
 
 interface DeviceList {
@@ -38,7 +39,7 @@ function shortCode(fingerprint: string): string {
   return `${fingerprint.slice(0, 4)} ${fingerprint.slice(4, 8)}`.toUpperCase();
 }
 
-const addedDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 export default function EncryptedDevices() {
   const { user } = useAuth();
@@ -119,7 +120,7 @@ export default function EncryptedDevices() {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-gray-900">{label}</p>
                   <p className="truncate text-xs text-gray-500">
-                    <span className="font-medium tabular-nums text-gray-600">{shortCode(key.fingerprint)}</span> · Added {addedDate.format(new Date(key.createdAt))}
+                    <span className="font-medium tabular-nums text-gray-600">{shortCode(key.fingerprint)}</span> · {isCurrent || !key.lastSeenAt ? `Added ${dateFormat.format(new Date(key.createdAt))}` : `Last active ${dateFormat.format(new Date(key.lastSeenAt))}`}
                   </p>
                 </div>
                 {!isCurrent && confirming !== key.fingerprint && (

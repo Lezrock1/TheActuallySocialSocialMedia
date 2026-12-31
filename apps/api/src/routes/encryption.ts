@@ -12,6 +12,8 @@ import { env } from "../env.js";
 const MAX_DEVICE_KEYS = 10;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 const removalLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 30 });
+// A key that no device has announced for this long belongs to cleared browser data or a retired device.
+const STALE_KEY_MS = 60 * 24 * 60 * 60_000;
 // An active device refreshes its "last seen" time at most this often.
 const LAST_SEEN_REFRESH_MS = 6 * 60 * 60_000;
 // Only new keys are limited. Announcing a known key again is cheap and happens on every app start.
@@ -59,23 +61,26 @@ export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
         });
         if (existing) return existing.format === PQ_DEVICE_KEY_FORMAT ? "registered" : "conflict";
 
-        // Browser data that was cleared leaves keys behind that no device will ever refresh.
-        // The stalest ones make room so a new device is never locked out.
         const keyCount = await transaction.encryptionKey.count({ where: { userId, format: PQ_DEVICE_KEY_FORMAT } });
         if (keyCount >= MAX_DEVICE_KEYS) {
-          const stalest = await transaction.encryptionKey.findMany({
-            where: { userId, format: PQ_DEVICE_KEY_FORMAT },
+          // Only long-unused keys make room automatically so a recently used device is never dropped without the owner's say.
+          const stale = await transaction.encryptionKey.findMany({
+            where: { userId, format: PQ_DEVICE_KEY_FORMAT, lastSeenAt: { lt: new Date(Date.now() - STALE_KEY_MS) } },
             orderBy: [{ lastSeenAt: "asc" }, { createdAt: "asc" }, { id: "asc" }],
             take: keyCount - MAX_DEVICE_KEYS + 1,
             select: { id: true },
           });
-          await transaction.encryptionKey.deleteMany({ where: { id: { in: stalest.map((key) => key.id) } } });
+          if (stale.length < keyCount - MAX_DEVICE_KEYS + 1) return "limit";
+          await transaction.encryptionKey.deleteMany({ where: { id: { in: stale.map((key) => key.id) } } });
         }
         await transaction.encryptionKey.create({
           data: { userId, fingerprint, publicKey: parsed.data.publicKey, format: PQ_DEVICE_KEY_FORMAT },
         });
         return "created";
       });
+      if (status === "limit") {
+        return reply.code(409).send({ error: `Your account already has ${MAX_DEVICE_KEYS} encrypted devices. Remove one you no longer use in Settings > Security.` });
+      }
       if (status === "conflict") return reply.code(409).send({ error: "Encryption key already registered" });
       return reply.code(status === "created" ? 201 : 200).send({ fingerprint });
     } catch (error) {
@@ -89,7 +94,7 @@ export async function encryptionRoutes(app: FastifyInstance): Promise<void> {
   app.get("/users/me/encryption-keys", { preHandler: requireAuth }, async (request, reply) => {
     const keys = await prisma.encryptionKey.findMany({
       where: { userId: request.userId!, format: PQ_DEVICE_KEY_FORMAT },
-      select: { userId: true, fingerprint: true, publicKey: true, createdAt: true },
+      select: { userId: true, fingerprint: true, publicKey: true, createdAt: true, lastSeenAt: true },
       orderBy: { createdAt: "desc" },
     });
     return reply.send({ keys, limit: MAX_DEVICE_KEYS });
