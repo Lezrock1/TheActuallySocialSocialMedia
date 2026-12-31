@@ -54,6 +54,7 @@ import MeetupSheet, { meetupToDraft } from "../components/MeetupFields.js";
 import type { MeetupDraft } from "../components/MeetupFields.js";
 import AppDialog from "../components/AppDialog.js";
 import SecurityCodeSheet from "../components/SecurityCodeSheet.js";
+import GroupSheet from "../components/GroupSheet.js";
 import { overallStatus, usePeerSafety } from "../lib/safety.js";
 import {
   buildMeetupCancelContent,
@@ -187,10 +188,14 @@ function formatClock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { timeZone: getTimeZone(), hour: "2-digit", minute: "2-digit" });
 }
 
-function chatPreview(message: ConversationSummary["lastMessage"]): string {
+function chatPreview(message: ConversationSummary["lastMessage"], members: ConversationSummary["members"] = []): string {
   if (!message) return "No messages yet";
   if (message.isEncrypted) return "End-to-end encrypted message";
   const parsed = parseMessageContent(message.text ?? "");
+  if (parsed.kind === "member_joined") {
+    const joiner = members.find((member) => member.id === message.senderId);
+    return `${joiner ? `@${joiner.username}` : "Someone"} joined`;
+  }
   if (parsed.kind !== "call") return message.text ?? "";
   const label = parsed.callType === "video" ? "Video call" : "Audio call";
   if (parsed.status === "missed") return `Missed ${label.toLowerCase()}`;
@@ -353,6 +358,7 @@ export default function DMsPage() {
   const [editingMeetup, setEditingMeetup] = useState<MeetupContent | null>(null);
   const [cancelMeetupId, setCancelMeetupId] = useState<string | null>(null);
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
   const [safetyVersion, setSafetyVersion] = useState(0);
   const [rsvpBusy, setRsvpBusy] = useState<string | null>(null);
   const [pendingMessages, setPendingMessages] = useState<PendingMessage[]>([]);
@@ -835,7 +841,10 @@ export default function DMsPage() {
     const text = !message.isEncrypted ? message.text : message.encryptedPayload
       ? decryptedMessages.get(message.encryptedPayload)
       : "Unable to decrypt on this device.";
-    return { message, parsed: parseMessageContent(text ?? ""), decrypting: message.isEncrypted && text === undefined };
+    const parsed = parseMessageContent(text ?? "");
+    // Only the server writes system lines, and it never encrypts them. Members cannot fake one.
+    const trusted = parsed.kind === "member_joined" && message.isEncrypted ? { kind: "text" as const, text: text ?? "" } : parsed;
+    return { message, parsed: trusted, decrypting: message.isEncrypted && text === undefined };
   }), [messages, decryptedMessages]);
   const visibleParsedMessages = useMemo(() =>
     parsedMessages.filter(({ message }) => !hiddenMessageIds.has(message.id)), [parsedMessages, hiddenMessageIds]);
@@ -928,6 +937,19 @@ export default function DMsPage() {
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
     };
     socket.on("message:updated", onUpdatedMessage);
+    const onMembersChanged = (payload: { conversationId?: unknown }) => {
+      const { conversationId } = payload;
+      if (typeof conversationId !== "string") return;
+      void queryClient.invalidateQueries({ queryKey: ["conversations"] }).then(() => {
+        // Removed from the group we are looking at: step back to the chat list.
+        const latest = queryClient.getQueryData<ConversationSummary[]>(["conversations"]);
+        if (conversationId === activeId && latest && !latest.some((conversation) => conversation.id === conversationId)) {
+          setSearchParams({}, { replace: true });
+        }
+      });
+      void queryClient.invalidateQueries({ queryKey: ["conversation-encryption-keys", conversationId] });
+    };
+    socket.on("conversation:members-changed", onMembersChanged);
     function onTypingUpdate(payload: { conversationId?: unknown; userId?: unknown; isTyping?: unknown }) {
       if (typeof payload.conversationId !== "string" || typeof payload.userId !== "string" || typeof payload.isTyping !== "boolean") return;
       setTypingState(payload.conversationId, payload.userId, payload.isTyping);
@@ -936,9 +958,10 @@ export default function DMsPage() {
     return () => {
       socket.off("message:new", onNewMessage);
       socket.off("message:updated", onUpdatedMessage);
+      socket.off("conversation:members-changed", onMembersChanged);
       socket.off("typing:update", onTypingUpdate);
     };
-  }, [activeId, queryClient, user?.id]);
+  }, [activeId, queryClient, setSearchParams, user?.id]);
 
   useEffect(() => () => {
     for (const timer of typingTimersRef.current.values()) window.clearTimeout(timer);
@@ -1144,6 +1167,8 @@ export default function DMsPage() {
         content = `${attribution}: Meetup cancelled`;
       } else if (parsed.kind === "rsvp") {
         content = `${attribution}: RSVP ${parsed.going ? "Going" : "Not going"}`;
+      } else if (parsed.kind === "member_joined") {
+        return;
       } else {
         content = `${attribution}: ${parsed.callType} call · ${parsed.status} · ${formatDuration(parsed.durationSeconds * 1000)}`;
       }
@@ -1785,7 +1810,7 @@ export default function DMsPage() {
                         </span>
                       )}
                       <span className={`min-w-0 flex-1 truncate text-sm leading-5 ${c.unreadCount > 0 ? "font-medium text-gray-800" : "text-gray-500"}`}>
-                        {chatPreview(c.lastMessage)}
+                        {chatPreview(c.lastMessage, c.members)}
                       </span>
                       </>)}
                     </span>
@@ -1858,9 +1883,14 @@ export default function DMsPage() {
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-6 w-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6" /></svg>
                 </button>
                 {activeConversation?.isGroup ? (
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-700">
+                  <button
+                    type="button"
+                    onClick={() => setGroupOpen(true)}
+                    aria-label="Group members and invite link"
+                    className="pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-700"
+                  >
                     {activeConversation.members.length}
-                  </span>
+                  </button>
                 ) : activeConversation?.otherMember ? (
                   <Link
                     to={`/u/${activeConversation.otherMember.username}`}
@@ -1976,12 +2006,22 @@ export default function DMsPage() {
                 const sender = activeConversation?.members.find((member) => member.id === message.senderId);
                 const previousMessage = renderedMessages[messageIndex - 1]?.message;
                 const startsNewDay = !previousMessage || dayKey(previousMessage.createdAt) !== dayKey(message.createdAt);
-                const startsGroup = startsNewDay || previousMessage.senderId !== message.senderId;
+                const startsGroup = startsNewDay || previousMessage.senderId !== message.senderId ||
+                  renderedMessages[messageIndex - 1]?.parsed.kind === "member_joined";
                 const dayDivider = startsNewDay ? (
                   <div key={`day-${message.id}`} className="my-2 self-center rounded-full bg-white/90 px-3 py-0.5 text-[11px] font-medium text-gray-500 shadow-sm">
                     {formatDayLabel(message.createdAt)}
                   </div>
                 ) : null;
+
+                if (parsed.kind === "member_joined") return (
+                  <Fragment key={message.id}>
+                    {dayDivider}
+                    <div className="my-1.5 self-center text-center text-xs text-gray-500">
+                      {mine ? "You joined" : `@${sender?.username ?? "Someone"} joined`}
+                    </div>
+                  </Fragment>
+                );
 
                 if (parsed.kind === "meetup" && !isPending) {
                   const state = meetupStates.get(parsed.meetup.id);
@@ -2589,6 +2629,23 @@ export default function DMsPage() {
             .finally(() => setRsvpBusy(null));
         }}
       />
+      {user && activeId && activeConversation?.isGroup && (
+        <GroupSheet
+          key={activeId}
+          open={groupOpen}
+          conversationId={activeId}
+          name={activeConversation.name}
+          members={activeConversation.members}
+          adminIds={activeConversation.adminIds}
+          currentUserId={user.id}
+          onClose={() => setGroupOpen(false)}
+          onLeft={() => {
+            setGroupOpen(false);
+            closeChat();
+            void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+          }}
+        />
+      )}
       {user && peers.length > 0 && (
         <SecurityCodeSheet
           open={securityOpen}

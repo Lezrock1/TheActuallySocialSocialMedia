@@ -53,6 +53,7 @@ test("a fresh installation can show the login page offline after one visit", asy
       return {
         hasEntry: urls.some((url) => url.href === entry),
         hasLogin: urls.some((url) => url.pathname.startsWith("/assets/LoginPage-")),
+        hasLanding: urls.some((url) => url.pathname.startsWith("/assets/LandingPage-")),
         hasStyle: urls.some((url) => url.pathname.endsWith(".css")),
         onlyStatic: urls.every((url) => url.origin === location.origin && (
           url.pathname.startsWith("/assets/") || url.pathname.startsWith("/fonts/") ||
@@ -60,7 +61,7 @@ test("a fresh installation can show the login page offline after one visit", asy
         )),
       };
     });
-    expect(files).toEqual({ hasEntry: true, hasLogin: true, hasStyle: true, onlyStatic: true });
+    expect(files).toEqual({ hasEntry: true, hasLogin: true, hasLanding: true, hasStyle: true, onlyStatic: true });
     await fresh.setOffline(true);
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(title).toBeVisible();

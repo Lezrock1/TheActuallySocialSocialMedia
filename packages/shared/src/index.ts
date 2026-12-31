@@ -20,6 +20,21 @@ export const registerSchema = z.object({
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
+export const invitationCodeSchema = z.object({ code: z.string().trim().min(32).max(128) });
+
+export const MAX_GROUP_MEMBERS = 51;
+
+export interface InvitationPreview {
+  inviter: { username: string; displayName: string | null } | null;
+  group: { name: string | null; memberCount: number; full: boolean } | null;
+}
+
+export interface GroupInviteLink {
+  code: string;
+  expiresAt: string;
+  maxUses: number;
+}
+
 export const updateAccountSchema = z.object({
   email: z.string().email().transform((value) => value.toLowerCase()),
   username: usernameSchema,
@@ -949,6 +964,7 @@ export interface ConversationSummary {
   name: string | null;
   isGroup: boolean;
   members: PublicUser[];
+  adminIds: string[];
   otherMember: PublicUser | null;
   unreadCount: number;
   lastMessage: {

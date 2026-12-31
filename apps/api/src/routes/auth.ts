@@ -19,7 +19,9 @@ import { AUTH_COOKIE_NAME, requireAuth } from "../auth/middleware.js";
 import { env } from "../env.js";
 import { toPublicUser } from "../serializers.js";
 import { sendPasswordResetEmail } from "../email.js";
-import { hashInvitationCode, invitationProblem } from "../invitations.js";
+import { claimInvitation, hashInvitationCode, invitationProblem } from "../invitations.js";
+import { addGroupMember, announceMembersChanged, settleGroupAfterDeparture } from "../groupInvites.js";
+import { createUserNotification } from "../notifications.js";
 import { purgeQueuedMediaDeletions } from "../storage.js";
 import { byIp, byUser, createRateLimiter, rateLimitBy, sendRateLimited } from "../rateLimit.js";
 
@@ -41,6 +43,7 @@ const COOKIE_OPTIONS = {
 };
 
 class InvalidInvitationError extends Error {}
+class GroupFullError extends Error {}
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post("/auth/register", { preHandler: rateLimitBy(registerLimiter, byIp) }, async (request, reply) => {
@@ -55,10 +58,12 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const usernameCanonical = username.toLowerCase();
 
     const tokenHash = inviteCode ? hashInvitationCode(inviteCode) : undefined;
+    let invitation: { inviterId: string | null; conversationId: string | null } | null = null;
     if (tokenHash) {
-      const invitation = await prisma.invitation.findUnique({ where: { tokenHash } });
-      const invitationError = invitationProblem(invitation);
+      const found = await prisma.invitation.findUnique({ where: { tokenHash } });
+      const invitationError = invitationProblem(found);
       if (invitationError) return reply.code(400).send({ error: invitationError });
+      invitation = found;
     }
 
     const existing = await prisma.user.findFirst({
@@ -75,26 +80,31 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     const passwordHash = await argon2.hash(password);
     let user;
+    let followId: string | null;
     try {
-      user = await prisma.$transaction(async (tx) => {
-        if (tokenHash) {
-          // Claim the invitation in the same transaction that creates the account.
-          const claim = await tx.$executeRaw`
-            UPDATE "Invitation"
-            SET "useCount" = "useCount" + 1,
-                "redeemedAt" = CASE WHEN "useCount" + 1 >= "maxUses" THEN NOW() ELSE NULL END
-            WHERE "tokenHash" = ${tokenHash}
-              AND "redeemedAt" IS NULL
-              AND "useCount" < "maxUses"
-              AND "expiresAt" > NOW()`;
-          if (claim !== 1) throw new InvalidInvitationError();
-        }
-        return tx.user.create({ data: {
+      ({ user, followId } = await prisma.$transaction(async (tx) => {
+        // Claim the invitation in the same transaction that creates the account.
+        if (tokenHash && !(await claimInvitation(tx, tokenHash))) throw new InvalidInvitationError();
+        const created = await tx.user.create({ data: {
           email, username, usernameCanonical, passwordHash, joinedByInvitation: Boolean(tokenHash),
           ...(communityRulesVersion ? { communityRulesVersion, communityRulesAcceptedAt: new Date() } : {}),
         } });
-      });
+        // A new member starts with the person who invited them instead of an empty Forum.
+        const follow = invitation?.inviterId
+          ? await tx.follow.create({
+              data: { followerId: created.id, followeeId: invitation.inviterId },
+              select: { id: true },
+            })
+          : null;
+        if (invitation?.conversationId && await addGroupMember(tx, invitation.conversationId, created.id) === "full") {
+          throw new GroupFullError();
+        }
+        return { user: created, followId: follow?.id ?? null };
+      }));
     } catch (error) {
+      if (error instanceof GroupFullError) {
+        return reply.code(400).send({ error: "This group is full. Ask for another link or sign up without it." });
+      }
       if (error instanceof InvalidInvitationError && tokenHash) {
         const latest = await prisma.invitation.findUnique({ where: { tokenHash } });
         return reply.code(400).send({ error: invitationProblem(latest) ?? "Invitation unavailable. Try signing up without it." });
@@ -108,6 +118,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(409).send({ error: "Email or username already taken" });
       }
       throw error;
+    }
+
+    if (invitation?.inviterId && followId) {
+      await createUserNotification({
+        recipientId: invitation.inviterId, actorId: user.id, type: "follow", dedupeKey: `follow:${followId}`,
+      }).catch(() => request.log.error({ route: "/auth/register" }, "Invitation follow notification failed"));
+    }
+    if (invitation?.conversationId) {
+      await announceMembersChanged(app.io, invitation.conversationId)
+        .catch(() => request.log.error({ route: "/auth/register" }, "Group join announcement failed"));
     }
 
     const token = signAuthToken({ userId: user.id, authVersion: user.authVersion });
@@ -385,6 +405,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const directConversationIds = conversations
       .filter((conversation) => conversation.members.length <= 2)
       .map((conversation) => conversation.id);
+    const survivingConversationIds = conversations
+      .filter((conversation) => conversation.members.length > 2)
+      .map((conversation) => conversation.id);
     const voiceMessages = await prisma.message.findMany({
       where: {
         mediaKey: { not: null },
@@ -426,6 +449,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         where: { targetType: "user", targetId: { in: [user.id, user.username] } },
       });
       await transaction.user.delete({ where: { id: user.id } });
+      for (const conversationId of survivingConversationIds) await settleGroupAfterDeparture(transaction, conversationId);
 
       for (const postId of sharedFactCheckPostIds) {
         const remainingSharedCount = await transaction.aiConversation.count({
@@ -442,6 +466,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     });
 
     app.io.in(`user:${user.id}`).disconnectSockets(true);
+    for (const conversationId of survivingConversationIds) {
+      await announceMembersChanged(app.io, conversationId)
+        .catch(() => request.log.error("Member change announcement after account deletion failed"));
+    }
     try {
       await purgeQueuedMediaDeletions();
     } catch {

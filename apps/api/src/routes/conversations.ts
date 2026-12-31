@@ -9,18 +9,20 @@ import { prisma } from "../db.js";
 import { requireAuth } from "../auth/middleware.js";
 import { toPublicUser } from "../serializers.js";
 import { completeUserNotifications, createUserNotification } from "../notifications.js";
-import { emitToUsers } from "../realtime.js";
+import { dropMemberFromLiveSessions, emitToUsers } from "../realtime.js";
 import { isBlocked, canViewContent } from "../visibility.js";
 import { ownsMedia } from "../mediaAccess.js";
 import { checkEncryptedAudience, findPostQuantumKeys } from "../deviceEncryptionKeys.js";
+import { announceMembersChanged, isGroupConversation, lockGroup, settleGroupAfterDeparture } from "../groupInvites.js";
+import { purgeQueuedMediaDeletions } from "../storage.js";
 
 const DEFAULT_MESSAGES_LIMIT = 40;
 const MAX_MESSAGES_LIMIT = 100;
 
-function messageIdFromDedupeKey(dedupeKey: string): string | null {
+function receiptFromDedupeKey(dedupeKey: string): { messageId: string; userId: string } | null {
   if (!dedupeKey.startsWith("message:")) return null;
   const parts = dedupeKey.split(":");
-  return parts.length >= 3 ? parts[1] : null;
+  return parts.length >= 3 ? { messageId: parts[1], userId: parts[2] } : null;
 }
 
 export async function conversationRoutes(app: FastifyInstance): Promise<void> {
@@ -93,7 +95,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       const conversation = await prisma.conversation.create({
         data: {
           name: parsed.data.name,
-          members: { create: memberIds.map((userId) => ({ userId })) },
+          members: { create: memberIds.map((userId) => ({ userId, isAdmin: userId === request.userId })) },
         },
       });
       return reply.code(201).send({ conversationId: conversation.id });
@@ -137,12 +139,15 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       const otherMember = m.conversation.members.find(
         (mem) => mem.userId !== request.userId
       );
-      const last = m.conversation.messages[0];
+      // Members who joined later never see what was said before they arrived.
+      const newest = m.conversation.messages[0];
+      const last = newest && newest.createdAt >= m.joinedAt ? newest : undefined;
       return [{
         id: m.conversation.id,
         name: m.conversation.name,
         isGroup,
         members: m.conversation.members.map((mem) => toPublicUser(mem.user)),
+        adminIds: isGroup ? m.conversation.members.filter((mem) => mem.isAdmin).map((mem) => mem.userId) : [],
         otherMember: !isGroup && otherMember ? toPublicUser(otherMember.user) : null,
         unreadCount: unreadCountByConversation.get(m.conversation.id) ?? 0,
         lastMessage: last
@@ -184,7 +189,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         MAX_MESSAGES_LIMIT
       );
       const rows = await prisma.message.findMany({
-        where: { conversationId: request.params.id },
+        where: { conversationId: request.params.id, createdAt: { gte: membership.joinedAt } },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: limit + 1,
         ...(request.query.cursor
@@ -197,10 +202,12 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
       const nextCursor = hasMore ? pageRows[pageRows.length - 1]?.id ?? null : null;
       const messages = [...pageRows].reverse();
 
-      const memberIds = await prisma.conversationMember.findMany({
+      const members = await prisma.conversationMember.findMany({
         where: { conversationId: request.params.id },
-        select: { userId: true },
+        select: { userId: true, joinedAt: true },
       });
+      const joinedAtByUser = new Map(members.map((member) => [member.userId, member.joinedAt]));
+      const messageById = new Map(messages.map((message) => [message.id, message]));
       const messageIds = messages.map((message) => message.id);
       const receipts = messageIds.length
         ? await prisma.notification.findMany({
@@ -212,14 +219,18 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
             select: { dedupeKey: true, readAt: true },
           })
         : [];
+      // Only people who were in the group when a message was sent count towards its ticks,
+      // so joining or leaving never turns an old "read" back into "sent".
       const receiptByMessage = new Map<string, { delivered: number; read: number }>();
       for (const receipt of receipts) {
-        const messageId = messageIdFromDedupeKey(receipt.dedupeKey);
-        if (!messageId) continue;
-        const state = receiptByMessage.get(messageId) ?? { delivered: 0, read: 0 };
+        const parsed = receiptFromDedupeKey(receipt.dedupeKey);
+        const message = parsed && messageById.get(parsed.messageId);
+        const joinedAt = parsed && joinedAtByUser.get(parsed.userId);
+        if (!parsed || !message || !joinedAt || joinedAt > message.createdAt || parsed.userId === message.senderId) continue;
+        const state = receiptByMessage.get(parsed.messageId) ?? { delivered: 0, read: 0 };
         state.delivered += 1;
         if (receipt.readAt) state.read += 1;
-        receiptByMessage.set(messageId, state);
+        receiptByMessage.set(parsed.messageId, state);
       }
 
       return reply.send({
@@ -235,7 +246,7 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
           createdAt: m.createdAt.toISOString(),
           mediaKey: m.mediaKey,
           deliveryState: (() => {
-            const recipientCount = memberIds.filter((member) => member.userId !== m.senderId).length;
+            const recipientCount = members.filter((member) => member.userId !== m.senderId && member.joinedAt <= m.createdAt).length;
             if (recipientCount <= 0) return "sent" as const;
             const receipt = receiptByMessage.get(m.id);
             if (receipt?.read === recipientCount) return "read" as const;
@@ -245,6 +256,92 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
         })),
         nextCursor,
       });
+    }
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/conversations/:id/membership",
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const conversation = await prisma.conversation.findFirst({
+        where: { id: request.params.id, members: { some: { userId: request.userId! } } },
+        select: { name: true, _count: { select: { members: true } } },
+      });
+      if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+      if (!isGroupConversation({ name: conversation.name, memberCount: conversation._count.members })) {
+        return reply.code(400).send({ error: "Only group chats can be left." });
+      }
+
+      const deleted = await prisma.$transaction(async (tx) => {
+        await lockGroup(tx, request.params.id);
+        await tx.conversationMember.delete({
+          where: { conversationId_userId: { conversationId: request.params.id, userId: request.userId! } },
+        });
+        const remaining = await tx.conversationMember.findMany({
+          where: { conversationId: request.params.id },
+          orderBy: [{ joinedAt: "asc" }, { id: "asc" }],
+          select: { id: true },
+        });
+        if (remaining.length > 0) {
+          await settleGroupAfterDeparture(tx, request.params.id);
+          return false;
+        }
+        const media = await tx.message.findMany({
+          where: { conversationId: request.params.id, mediaKey: { not: null } },
+          select: { mediaKey: true },
+        });
+        const keys = [...new Set(media.map((message) => message.mediaKey).filter((key): key is string => Boolean(key)))];
+        if (keys.length) await tx.mediaDeletion.createMany({ data: keys.map((key) => ({ key })), skipDuplicates: true });
+        await tx.conversation.delete({ where: { id: request.params.id } });
+        return true;
+      });
+
+      await completeUserNotifications(request.server.io, request.userId!, { conversationId: request.params.id, type: "message" });
+      emitToUsers(request.server.io, [request.userId!], "conversation:members-changed", { conversationId: request.params.id });
+      dropMemberFromLiveSessions(request.server.io, request.params.id, request.userId!);
+      if (deleted) {
+        await purgeQueuedMediaDeletions().catch(() => request.log.error("Group media purge will be retried by the cleanup job"));
+      } else {
+        await announceMembersChanged(request.server.io, request.params.id)
+          .catch(() => request.log.error({ route: "/conversations/:id/membership" }, "Member change announcement failed"));
+      }
+      return reply.code(204).send();
+    }
+  );
+
+  app.delete<{ Params: { id: string; userId: string } }>(
+    "/conversations/:id/members/:userId",
+    { preHandler: requireAuth },
+    async (request, reply) => {
+      const { id: conversationId, userId: targetId } = request.params;
+      if (targetId === request.userId) return reply.code(400).send({ error: "Use Leave group to leave a group." });
+      const conversation = await prisma.conversation.findFirst({
+        where: { id: conversationId, members: { some: { userId: request.userId! } } },
+        select: { name: true, members: { select: { userId: true, isAdmin: true } } },
+      });
+      if (!conversation) return reply.code(404).send({ error: "Conversation not found" });
+      if (!isGroupConversation({ name: conversation.name, memberCount: conversation.members.length })) {
+        return reply.code(400).send({ error: "Members can only be removed from group chats." });
+      }
+      if (!conversation.members.some((member) => member.userId === request.userId && member.isAdmin)) {
+        return reply.code(403).send({ error: "Only group admins can remove members." });
+      }
+      const target = conversation.members.find((member) => member.userId === targetId);
+      if (!target) return reply.code(404).send({ error: "Member not found" });
+      if (target.isAdmin) return reply.code(403).send({ error: "Group admins cannot be removed." });
+
+      // Links the removed person may still hold would let them straight back in.
+      await prisma.$transaction([
+        prisma.conversationMember.delete({ where: { conversationId_userId: { conversationId, userId: targetId } } }),
+        prisma.invitation.deleteMany({ where: { conversationId } }),
+      ]);
+      await completeUserNotifications(request.server.io, targetId, { conversationId, type: "message" })
+        .catch(() => request.log.error({ route: "/conversations/:id/members/:userId" }, "Removed member notification cleanup failed"));
+      emitToUsers(request.server.io, [targetId], "conversation:members-changed", { conversationId });
+      dropMemberFromLiveSessions(request.server.io, conversationId, targetId);
+      await announceMembersChanged(request.server.io, conversationId)
+        .catch(() => request.log.error({ route: "/conversations/:id/members/:userId" }, "Member change announcement failed"));
+      return reply.code(204).send();
     }
   );
 

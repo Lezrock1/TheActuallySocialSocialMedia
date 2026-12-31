@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { PrismaClient } from "../../apps/api/node_modules/@prisma/client/default.js";
 import { API, PASSWORD, email } from "../seed.mjs";
+import { sendSnapThroughApp } from "../sendSnap.mjs";
 import { runInNewContext } from "node:vm";
 
 const database = new PrismaClient({ datasourceUrl: testDatabaseUrl() });
@@ -562,17 +563,11 @@ test("sent Snaps show Delivered and update to Opened when the recipient views th
   let snapId;
   try {
     const miaUser = await database.user.findUniqueOrThrow({ where: { username: "mia" } });
-    const mediaKey = await upload(context);
-    const text = `receipt-${Date.now()}`;
-    const created = await context.request.post(`${API}/snaps`, {
-      data: { imageKey: mediaKey, text, recipientUsernames: ["mia"] },
-    });
-    expect(created.status()).toBe(201);
-    snapId = (await created.json()).snapId;
+    snapId = await sendSnapThroughApp(context, mia, "mia");
 
     await page.goto("/snaps");
     await expect(page.getByRole("tab", { name: "Sent", exact: true })).toHaveCount(0);
-    const miaRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia Sent/ });
+    const miaRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia(?: \d+ days? streak)? Sent/ });
     await expect(miaRow).toBeVisible();
     const unopenedInbox = await mia.request.get(`${API}/snaps/inbox`);
     expect((await unopenedInbox.json()).snaps.some((snap) => snap.id === snapId)).toBe(true);
@@ -588,7 +583,7 @@ test("sent Snaps show Delivered and update to Opened when the recipient views th
     expect((await openedInbox.json()).snaps.some((snap) => snap.id === snapId)).toBe(false);
     await page.goto("/snaps");
     await expect(page.getByRole("heading", { name: "Snaps", exact: true })).toBeVisible();
-    const openedRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia Opened/ });
+    const openedRow = page.getByRole("region", { name: "Received Snaps" }).getByRole("button", { name: /@mia(?: \d+ days? streak)? Opened/ });
     await expect(openedRow).toBeVisible();
   } finally {
     if (snapId) await database.snap.delete({ where: { id: snapId } }).catch(() => undefined);
@@ -825,9 +820,10 @@ test("an invalid invite link can be dismissed without losing the signup draft", 
     const page = await context.newPage();
     const code = "refresh-safe-invitation-code-1234567890";
     await page.goto(`/register#invite=${code}`);
-    await expect(page.getByText("Signing up with an invitation")).toBeVisible();
+    const inviteStatus = page.getByRole("status").filter({ hasText: "Invitation code is invalid" });
+    await expect(inviteStatus).toBeVisible();
     await page.reload();
-    await expect(page.getByText("Signing up with an invitation")).toBeVisible();
+    await expect(inviteStatus).toBeVisible();
     const username = `open${browserName}${Date.now().toString(36)}`;
     await page.getByLabel("Email", { exact: true }).fill(email(username));
     await page.getByLabel("Username", { exact: true }).fill(username);
@@ -1007,7 +1003,9 @@ test("loading placeholders mirror the page that is loading", async ({ page }) =>
   for (const { route, selector, count, loaded } of cases) {
     let release, reserved;
     const gate = new Promise((resolve) => { release = resolve; });
-    await page.route(`${API}/auth/me`, async (request) => { await gate; await request.continue(); }, { times: 1 });
+    // React StrictMode starts the session check twice in dev, so every request has to wait.
+    const hold = async (request) => { await gate; await request.continue(); };
+    await page.route(`${API}/auth/me`, hold);
     try {
       await page.goto(route, { waitUntil: "commit" });
       await expect(page.locator(selector)).toHaveCount(count);
@@ -1037,6 +1035,8 @@ test("Security lists encrypted devices and frees a slot when an account reaches 
       data: fingerprints.map((fingerprint, index) => ({
         userId: user.id, fingerprint, format: "hpke-xwing-v1",
         publicKey: Buffer.alloc(1216, index).toString("base64"), createdAt: new Date(Date.UTC(2026, 10, 1 + index)),
+        // The test server replaces keys after seconds of silence; these must count as in use.
+        lastSeenAt: new Date(Date.now() + 60 * 60_000),
       })),
     });
     await context.request.post(`${API}/users/me/update-notice/acknowledge`);

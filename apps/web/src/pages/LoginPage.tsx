@@ -14,6 +14,7 @@ export default function LoginPage() {
   const accountDeletionState = location.state as {
     accountDeleted?: boolean;
     localCleanupWarning?: boolean;
+    returnTo?: unknown;
   } | null;
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -33,7 +34,10 @@ export default function LoginPage() {
     try {
       await login(trimmedIdentifier, password);
       const next = new URLSearchParams(location.search).get("next");
-      navigate(next === "delete-account" ? "/settings/account#delete-account" : "/", { replace: true });
+      const returnTo = typeof accountDeletionState?.returnTo === "string" && accountDeletionState.returnTo.startsWith("/join#")
+        ? accountDeletionState.returnTo
+        : null;
+      navigate(returnTo ?? (next === "delete-account" ? "/settings/account#delete-account" : "/"), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError
         ? err.message

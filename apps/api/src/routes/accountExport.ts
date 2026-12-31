@@ -126,6 +126,13 @@ async function collectExport(userId: string) {
 
   const { feedMode, filterFeedByMode, showShorts, suggestionsEnabled, suggestionFeedback,
     forYouDiscoveryPlatforms, forYouDailyMinutes, forYouUsage, suggestionRevision: _revision, hiddenExternalPlatforms, ...profile } = user;
+  // People who join a group later never see what was said before, so the export must not reveal it either.
+  const joinedAt = new Map(conversations.map((conversation) =>
+    [conversation.id, conversation.members.find((member) => member.userId === userId)?.joinedAt] as const));
+  const visibleMessages = messages.filter((message) => {
+    const since = joinedAt.get(message.conversationId);
+    return !since || message.createdAt >= since;
+  });
   return {
     "profile.json": profile,
     "feed.json": {
@@ -161,7 +168,7 @@ async function collectExport(userId: string) {
       createdAt: iso(snap.createdAt), expiresAt: iso(snap.expiresAt),
       recipients: snap.recipients.map((recipient) => recipient.user.username),
     })),
-    "messages.json": messages.map((message) => ({
+    "messages.json": visibleMessages.map((message) => ({
       id: message.id, conversationId: message.conversationId, isEncrypted: message.isEncrypted,
       text: message.text, mediaKey: message.mediaKey, createdAt: iso(message.createdAt),
     })),

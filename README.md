@@ -18,10 +18,11 @@ A social media prototype for anyone who wants the strengths of Twitter (threads,
 - In Snaps, red arrows mark outgoing Snaps and rounded squares mark incoming ones. Filled means unopened, outlined means opened. Unopened incoming Snaps always take priority in the list.
 - A Snap is marked opened only after the media is shown. If the view confirmation fails, InTouch keeps just its ID and opening time for that account, retries on reconnect or reopening the app and ignores stale unread results. Pending confirmations expire after 24 hours. The sender's arrow changes only after the server confirms the view.
 - Tap Send Snap to queue a photo or video, even offline, for friends already loaded on this device. A grey arrow shows "Sending…" or "Sends when online". Closing the camera is safe once the queue confirms the save. InTouch retries when connected with the same account open, not while the app is shut down. Tap "Not sent" to review the saved media, caption and recipients before resending or discarding. Older, upload-only entries have no local preview.
-- Direct messages including group chats, realtime via Socket.io
+- Direct messages including group chats, realtime via Socket.io. The member count in the chat header opens the group sheet. The group's admin (its creator) creates 7-day invite links (up to 25 joins each, at most ten active), turns them off again and removes members; removing someone also turns off all links so a saved link cannot bring them back. Anyone can leave, and the longest-standing member becomes admin when the admin leaves. People who join later only see messages sent after they joined, and the chat shows who joined.
+- A public landing page at `/` (English and German) for visitors. Installed apps open the login directly.
 - Profiles (bio, avatar, own posts)
 - Moderation: block, report
-- Open registration. Optional 30-day invitation links can be used by up to five friends and add a blue invitation badge.
+- Open registration for people aged 16 and over. Optional 30-day invitation links can be used by up to five friends and add a blue invitation badge. Newcomers see who invited them, start out following the inviter, and the inviter gets a follow notification. Group links (`/join#code=...`) show the group before anyone joins and put new accounts straight into it.
 - Freely choosable FactCheck/Explain/Ask AI: bring your own provider configuration (OpenAI-compatible APIs including local Ollama, Anthropic), with an opt-in FactCheck transparency log
 
 ## Status
@@ -79,9 +80,9 @@ On Forum, the client can preload up to twelve recent contact pictures from `GET 
 
 New direct messages, group messages and Snaps use AES-256-GCM for content. Each recipient device receives a separately wrapped content key through [HPKE](https://www.rfc-editor.org/rfc/rfc9180.html) with the [X-Wing draft](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/), which combines X25519 and [ML-KEM-768](https://www.nist.gov/publications/module-lattice-based-key-encapsulation-mechanism-standard). Messages and Snaps have separate key-wrapping contexts. Device secrets stay in the browser's IndexedDB and are protected there by a non-exportable Web Crypto key.
 
-Apply the Prisma migration and release the web and API together. Participants register a new device key when they open the updated app. The API requires new encrypted sends to cover the current device keys of every participant. Old clients need to refresh before sending. Previously delivered RSA ciphertext still opens on a device with its original key. Any unsent Snap left in the pre-upgrade queue needs to be composed again.
+Apply the Prisma migration and release the web and API together. Participants register a new device key when they open the updated app. The API requires new encrypted sends to cover the current device keys of every participant. Old clients need to refresh before sending. Each account keeps up to ten device keys. A device refreshes its key whenever it opens the app. When an eleventh device registers, a key that has gone unseen for 60 days is replaced, so abandoned browser data does not lock anyone out; if every key was used recently, the new device waits until the owner removes one. A replaced device registers again the next time it opens. Messages sent in between need that device's key and stay unreadable there. Previously delivered RSA ciphertext still opens on a device with its original key. Any unsent Snap left in the pre-upgrade queue needs to be composed again.
 
-An account can register up to ten device keys. Clearing browser data or signing in on a new browser adds a key. **Settings › Security › Encrypted devices** lists them with a short code and the date added. Members can remove keys they no longer use there, and the current device registers itself as soon as a slot is free. Removal only stops new content from being encrypted for that key. Content it already received stays readable on that device. A device that is still signed in registers again when it opens InTouch. Sessions cannot be revoked individually yet, but changing the password increments `authVersion` and signs out every other session. To lock out a lost device, change the password first and then remove its key.
+An account can register up to ten device keys. Clearing browser data or signing in on a new browser adds a key. **Settings › Security › Encrypted devices** lists them with a short code and the date they were last active. Members can remove keys they no longer use there, and the current device registers itself as soon as a slot is free. Removal only stops new content from being encrypted for that key. Content it already received stays readable on that device. A device that is still signed in registers again when it opens InTouch. Sessions cannot be revoked individually yet, but changing the password increments `authVersion` and signs out every other session. To lock out a lost device, change the password first and then remove its key.
 
 The Snap outbox saves media and caption in IndexedDB before contacting the server, encrypted with a separate non-exportable Web Crypto key per draft. Account, recipient IDs and names, timestamps and delivery metadata remain locally readable. The key is stored in the same browser profile; this is not protection from someone controlling that profile. At upload, InTouch checks the selected accounts and uses the normal recipient encryption and verification checks. A lost final response reuses the uploaded ciphertext and request ID. Drafts are removed on success, discard or local account deletion, and expire after 24 hours (cleaned on the next queue check). Clearing site data loses pending Snaps.
 
@@ -192,7 +193,7 @@ The frontend is built with `PUBLIC_API_URL` (default `https://api.intouchsocial.
 
 ## Public registration and moderation
 
-Anyone can sign up. New participants accept the community rules before sharing. A blue check marks accounts that joined via an invitation, including the original invite-only members.
+Anyone can sign up. New participants confirm they are at least 16 years old and accept the community rules before sharing. Have the minimum age wording reviewed for your jurisdiction. A blue check marks accounts that joined via an invitation, including the original invite-only members.
 
 Set the public operator and contact values in the production environment file with the `LEGAL_*` keys from the example. The web routes are `/imprint`, `/privacy`, `/community` and `/delete-account`. Keep the site's operator details current and confirm the privacy notice covers your actual hosting, backup retention and service providers.
 
@@ -248,7 +249,7 @@ Run API tests with `pnpm test`. Browser tests live in `e2e/` and use a separate 
 - Call event details and device public keys. The service does not record encrypted call media or store session descriptions.
 - Optional browser push subscriptions, including a delivery endpoint and public key. The browser's notification service relays alerts.
 - Uploaded images (in the configured S3-compatible storage)
-- Invitation token hashes and inviter/expiry/redemption metadata; raw invite codes are only returned once to the inviter and are not stored
+- Invitation token hashes and inviter/group/expiry/redemption metadata; raw invite codes are only returned once to the creator and are not stored. Group link previews show the inviter, group name and member count to anyone holding the link
 - User-configured AI provider settings; personal API keys are stored AES-256-GCM encrypted and never returned to the client in plaintext. A shared OpenAI or OpenRouter key, if configured, remains in the server environment.
 
 **What is sent to third parties:** when a user actively triggers Fact-check/Explain/Ask on a post, the post text (plus author and timestamp) is sent to the selected AI provider. The default provider is InTouch AI (OpenAI) when the operator configured it, otherwise OpenRouter Free, unless the user selects another provider. When "share anonymously" (fact-check transparency log) is used, a generated summary is additionally stored server-side and shown to other users.
@@ -265,7 +266,7 @@ Running this software (self-hosting) carries its own data-protection obligations
 
 ## License
 
-The project's original code is licensed under **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**. See [`LICENSE`](LICENSE) for the SPDX identifier and link to the complete license text. This license does not replace the licenses of third-party dependencies or grant rights to material the project authors do not own.
+The project's original code is licensed under **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**. See [`LICENSE`](LICENSE) for the SPDX identifier and the complete license text. This license does not replace the licenses of third-party dependencies or grant rights to material the project authors do not own.
 
 ## Third-Party Components / Dependency Licenses
 
@@ -288,11 +289,13 @@ Known limitations and next steps before this project should be run in production
 - Device private keys are browser-local with no recovery or history transfer. Public keys are distributed by the server; users must compare fingerprints through another trusted channel to detect key substitution. E2EE does not protect against compromised devices, malicious served client code, or unverified keys.
 - `/media/:key` now requires authentication and checks access against upload ownership and the referenced post/story/snap visibility; responses are marked private/no-store. Keep the S3 service itself private in production.
 - Uploaded files that are never attached to a post, story, snap, message, mix, or avatar do not yet have an orphan cleanup policy. Custom page backgrounds keep their upload key only in browser storage, so the server must learn about those references before a sweep may delete unreferenced uploads. Snaps rejected after upload ("Not sent") also leave encrypted orphans behind.
-- Invite creation is capped at 100 active links per account. A global limit of 600 API requests per minute per IP address and stricter limits for registration, login and password resets run in memory, so they apply per API instance and reset on restart. A multi-instance deployment needs a shared limiter.
+- Invite creation is capped at 100 active links per account. A global limit of 600 API requests per minute applies per IP address for visitors and per account and connection for signed-in people, with a 6,000 per minute ceiling for one address, so shared networks (campus, carrier NAT) do not throttle each other. Stricter limits for registration, login and password resets run in memory, so they apply per API instance and reset on restart. A multi-instance deployment needs a shared limiter.
 
 **Moderation**
 - Moderators handle reports from **Settings → Reports → Open moderation queue**. A moderator can close a case, record a warning or remove reported InTouch content. Both parties can see the result and the operator can review objections received through support. For staffing, automatic filtering and store requirements, see the public registration and moderation notes.
 - No automated action on repeated reports (e.g. shadow-ban, temporary suspension).
+- Groups have a single admin who manages links and members. The role passes to the longest-standing member when the admin leaves or deletes their account, but there is no way to hand it over on purpose, to appoint several admins or to ban someone beyond removal plus turning links off. Treat group links like a shared password.
+- Messages are encrypted for every member's device, so a member without a registered device key (for example someone who joined through a link but never opened the app) makes sending fail for the whole group until an admin removes them. The member list does not yet show who is missing a key.
 
 **Infrastructure**
 - The cleanup job for expired story/snap media currently runs as a simple `setInterval` in the API process — for multi-instance deployments this should become a dedicated, coordinated worker/cron job.
@@ -300,7 +303,6 @@ Known limitations and next steps before this project should be run in production
 - Postgres still uses the development-only `app`/`app` credentials. Do not expose this dev configuration to an untrusted network.
 
 **Product/Legal**
-- Project code is marked AGPL-3.0-only; `LICENSE` uses an SPDX identifier and links to the full canonical text rather than embedding it. Consider including the complete text for easier offline review and license detection.
 - No age verification or minor-safety measures.
 
 **Other**

@@ -55,6 +55,10 @@ export default defineConfig({
       env: {
         BOOTSTRAP_INVITE_CODE,
         NODE_ENV: "development",
+        // Every fresh browser context announces a new device key, far more often than real users do.
+        DEVICE_KEY_REGISTRATION_LIMIT: "1000",
+        // Keys of earlier test contexts become replaceable within seconds instead of two months.
+        DEVICE_KEY_STALE_SECONDS: "5",
         DATABASE_URL: testDatabaseUrl(),
         CORS_ORIGIN: web,
         PATH: process.env.PATH ?? "",
