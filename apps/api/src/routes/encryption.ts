@@ -13,7 +13,7 @@ const MAX_DEVICE_KEYS = 10;
 const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 const removalLimiter = createRateLimiter({ windowMs: 15 * 60_000, max: 30 });
 // A key that no device has announced for this long belongs to cleared browser data or a retired device.
-const STALE_KEY_MS = 60 * 24 * 60 * 60_000;
+const STALE_KEY_MS = env.deviceKeyStaleSeconds * 1000;
 // An active device refreshes its "last seen" time at most this often.
 const LAST_SEEN_REFRESH_MS = 6 * 60 * 60_000;
 // Only new keys are limited. Announcing a known key again is cheap and happens on every app start.

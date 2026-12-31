@@ -1035,6 +1035,8 @@ test("Security lists encrypted devices and frees a slot when an account reaches 
       data: fingerprints.map((fingerprint, index) => ({
         userId: user.id, fingerprint, format: "hpke-xwing-v1",
         publicKey: Buffer.alloc(1216, index).toString("base64"), createdAt: new Date(Date.UTC(2026, 10, 1 + index)),
+        // The test server replaces keys after seconds of silence; these must count as in use.
+        lastSeenAt: new Date(Date.now() + 60 * 60_000),
       })),
     });
     await context.request.post(`${API}/users/me/update-notice/acknowledge`);

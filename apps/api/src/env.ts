@@ -57,6 +57,8 @@ export const env = {
   allowPrivateAiUrls: nodeEnv !== "production" && process.env.ALLOW_PRIVATE_AI_URLS === "true",
   // New device keys per user and 15 minutes. Only test setups outside production may raise it.
   deviceKeyRegistrationLimit: nodeEnv !== "production" ? Math.max(1, Number(process.env.DEVICE_KEY_REGISTRATION_LIMIT) || 30) : 30,
+  // A device key unseen for this long may be replaced when an account is full. Only test setups outside production may shorten it.
+  deviceKeyStaleSeconds: nodeEnv !== "production" ? Math.max(1, Number(process.env.DEVICE_KEY_STALE_SECONDS) || 60 * 24 * 3600) : 60 * 24 * 3600,
   s3Endpoint: process.env.S3_ENDPOINT ?? "http://localhost:8333",
   s3Bucket: process.env.S3_BUCKET ?? "media",
   s3Region: process.env.S3_REGION ?? "us-east-1",

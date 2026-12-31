@@ -26,7 +26,8 @@ test("a new device only replaces keys unused for two months, and known keys can 
     const devices = Array.from({ length: 10 }, newKey);
     for (const device of devices) expect((await announce(device)).status()).toBe(201);
 
-    // Every device is in use, so a new one waits until the owner removes one.
+    // Every device is in use, so a new one waits until the owner removes one. The test server shortens "unused" to seconds.
+    await database.encryptionKey.updateMany({ where: { userId: user.id }, data: { lastSeenAt: new Date(Date.now() + 60 * 60_000) } });
     const added = newKey();
     const refused = await announce(added);
     expect(refused.status()).toBe(409);
